@@ -836,12 +836,17 @@ def test_a_ticket_set_on_a_private_ticket_is_not_refused(canopy_env: CanopyEnv, 
     assert ticket_set(conn, {"comment": "999"}) == []
 
 
+@pytest.mark.parametrize("private", [False, True], ids=["public", "private"])
 @pytest.mark.parametrize("cursor", ["4127", "999999999999999999999"])
 def test_a_message_cursor_that_names_no_message_of_the_ticket_is_unobserved(
     observed: sqlite3.Connection,
     cursor: str,
+    *,
+    private: bool,
 ) -> None:
     # Taken, it would hide every later reply of the operator's: their ids are smaller.
+    if private:
+        assert operator("start", KEY) == 0
     assert operator("reply", KEY, "Go ahead.") == 0
     why = f"message cursor {cursor} is the id of no message on {KEY} this tick had read"
     cursors = {"message": cursor}
@@ -854,7 +859,14 @@ def test_a_message_cursor_that_names_no_message_of_the_ticket_is_unobserved(
     assert present(db.get_ticket(observed, KEY)).last_message_id is None
 
 
-def test_a_message_cursor_naming_another_tickets_message_is_unobserved(observed: sqlite3.Connection) -> None:
+@pytest.mark.parametrize("private", [False, True], ids=["public", "private"])
+def test_a_message_cursor_naming_another_tickets_message_is_unobserved(
+    observed: sqlite3.Connection,
+    *,
+    private: bool,
+) -> None:
+    if private:
+        assert operator("start", KEY) == 0
     db.touch_ticket(observed, "PROJ-2", "repo")
     observed.commit()
     assert operator("reply", "PROJ-2", "Go ahead.") == 0
@@ -863,7 +875,14 @@ def test_a_message_cursor_naming_another_tickets_message_is_unobserved(observed:
     assert action == "refused:unobserved"
 
 
-def test_a_message_sent_since_the_tick_read_the_journal_is_unobserved(observed: sqlite3.Connection) -> None:
+@pytest.mark.parametrize("private", [False, True], ids=["public", "private"])
+def test_a_message_sent_since_the_tick_read_the_journal_is_unobserved(
+    observed: sqlite3.Connection,
+    *,
+    private: bool,
+) -> None:
+    if private:
+        assert operator("start", KEY) == 0
     # The overseer was not shown it, so it cannot have handled it.
     with in_tick(observed, ends_ok=True) as tick_id:
         assert operator("reply", KEY, "Wait, use the new name.") == 0
@@ -872,7 +891,14 @@ def test_a_message_sent_since_the_tick_read_the_journal_is_unobserved(observed: 
         assert [action for action, _ in decisions(observed, tick_id)] == ["refused:unobserved"]
 
 
-def test_a_message_cursor_moves_on_and_never_back(observed: sqlite3.Connection) -> None:
+@pytest.mark.parametrize("private", [False, True], ids=["public", "private"])
+def test_a_message_cursor_moves_on_and_never_back(
+    observed: sqlite3.Connection,
+    *,
+    private: bool,
+) -> None:
+    if private:
+        assert operator("start", KEY) == 0
     for text in ("Go ahead.", "And bump the version."):
         assert operator("reply", KEY, text) == 0
     first, second = (str(m.id) for m in conversation.operator_messages_after(observed, KEY, 0))
@@ -882,6 +908,45 @@ def test_a_message_cursor_moves_on_and_never_back(observed: sqlite3.Connection) 
     assert action == "refused:unobserved"
     assert reason.startswith(f"message cursor {first} is before {KEY}'s present one, {second}")
     assert str(present(db.get_ticket(observed, KEY)).last_message_id) == second
+
+
+@pytest.mark.parametrize(
+    ("reason", "name", "repo", "repos"),
+    [
+        pytest.param("reply", "comment", None, ["repo"], id="a ticket's cursor"),
+        pytest.param("ci", "ci", None, ["repo"], id="a unit's cursor"),
+        pytest.param("ci", "ci", "repo", ["repo"], id="a unit's cursor, its repository named"),
+        pytest.param("ci", "ci", None, ["repo", "repo"], id="a unit's cursor, its repository dispatched twice"),
+    ],
+)
+def test_a_ticket_set_passes_nothing_a_run_not_started_yet_handles(
+    observed: sqlite3.Connection,
+    reason: str,
+    name: str,
+    repo: str | None,
+    repos: Sequence[str],
+) -> None:
+    """Moved, it had the start refuse the run for handling nothing new, though no worker had."""
+    if name == "comment":
+        cursor = comment(observed, "200", "acc-1", LATER, "Go ahead.")
+    else:
+        check(observed, "build", "completed", "failure", run_id=12)
+        cursor = number_of(observed, NumberedItem.CHECK_RUN, 12)
+    cursors = {name: str(cursor)}
+    named = {} if repo is None else {"repo": repo}
+    with in_tick(observed, ends_ok=True) as tick_id:
+        move = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason(reason)], cursors=cursors, repo=repos)
+        said = overseer_calls(move)
+        assert not said.error, said.text
+        assert overseer_calls(ticket_sets(KEY, cursors=cursors, **named)).error
+        assert [action for action, _ in decisions(observed, tick_id)] == ["refused:not_started"]
+
+
+def test_a_stopped_tickets_message_cursor_is_not_what_refuses_its_dispatch(observed: sqlite3.Connection) -> None:
+    assert operator("start", KEY) == 0
+    assert operator("stop", KEY) == 0
+    action, _ = dispatched(observed, kind="resume", reasons=["reply"], cursors={"message": "4127"})
+    assert action == "refused:stopped"
 
 
 def test_a_message_cursor_already_past_every_message_may_move_back(observed: sqlite3.Connection) -> None:

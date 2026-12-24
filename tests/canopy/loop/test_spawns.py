@@ -37,6 +37,8 @@ from tests.canopy.helpers import (
     overseer_calls,
     overseer_said,
     present,
+    tick_starts,
+    ticket_sets,
     tracker_holds,
     wait_for_run,
     waits,
@@ -344,6 +346,32 @@ def test_a_dead_ticks_run_the_operator_stopped_handled_its_reply_only_if_it_was_
         assert (recorded.status, actions, moved) == (RecordedStatus.STARTED, ["dispatch:resume"], answer)
     else:
         assert (recorded.status, actions, moved) == (RecordedStatus.UNSTARTED, [], None)
+
+
+@pytest.mark.usefixtures("git_pool")
+@pytest.mark.parametrize("private", [False, True], ids=["public", "private"])
+def test_a_ticket_set_moves_no_cursor_past_what_a_run_not_started_yet_handles(
+    scenario: Scenario,
+    *,
+    private: bool,
+) -> None:
+    """Moved, it had the start refuse the run, with the reply it was for, and the newer one, counted as handled."""
+    answer = answered(scenario)
+    if private:
+        scenario.operator("start", KEY)
+    scenario.operator("reply", KEY, "And bump the version.")
+    newer = conversation.operator_messages_after(scenario.conn, KEY, answer)[-1].id
+    with pushes(), in_tick(scenario.conn) as tick_id:
+        dispatch_reply(answer)
+        for cursor in (answer, newer):
+            assert overseer_calls(ticket_sets(KEY, cursors={"message": str(cursor)})).error
+        tick_starts(tick_id=tick_id)
+        assert wait_for_run(scenario.conn, 2).status is RunStatus.DONE
+        # Once it has started, the overseer may say the newer one needs nothing.
+        assert present(db.get_ticket(scenario.conn, KEY)).last_message_id == answer
+        assert not overseer_calls(ticket_sets(KEY, cursors={"message": str(newer)})).error
+    actions = [d.action for d in db.decisions_for_tick(scenario.conn, tick_id)]
+    assert actions == ["refused:not_started", "refused:not_started", "dispatch:resume"]
 
 
 def test_a_review_and_a_chore_a_dead_tick_started_have_their_decisions_recorded_by_the_next(

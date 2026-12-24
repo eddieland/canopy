@@ -52,7 +52,7 @@ from canopy.core import (
     records,
     vocab,
 )
-from canopy.core.vocab import RecordedStatus, ResumeReason, RunKind, TicketState, TickStatus
+from canopy.core.vocab import RecordedKind, RecordedStatus, ResumeReason, RunKind, TicketState, TickStatus
 from canopy.infra import logs
 from canopy.loop import attention, claims, done_comments, harness, harness_dispatches
 from canopy.reviews import findings
@@ -1036,8 +1036,9 @@ def ticket_set(ctx: Context, request: TicketSets) -> Outcome[TicketsUpdated]:
         Refused: CANOPY_TICK_ID names no running tick, or a setting is refused: its `repo` is not a repository in this
             workspace, it is about a ticket the journal has no record of, it sets a unit's phase or cursor with no
             `repo` and the ticket has no one unit, it is inside a tick the harness decided the ticket in, it marks done
-            a ticket whose run said work remains, or a cursor names no item observed or passes one the state block left
-            out, each of which is recorded. Nothing else in the call is then recorded.
+            a ticket whose run said work remains, or a cursor names no item observed, passes one the state block left
+            out, or passes what a run not started yet handles, each of which is recorded. Nothing else in the call is
+            then recorded.
     """
     current = running_tick(ctx)
     several = len(request.tickets) > 1
@@ -1175,11 +1176,13 @@ def _check_cursors(
 
     Raises:
         Refused: A cursor names no item observed, or passes one the state block left out, or `passed` names what the
-            review cursor does not pass, or leaves out feedback it passes; the refusal is recorded.
+            review cursor does not pass, or leaves out feedback it passes, or a cursor passes what a run asked for and
+            not started yet handles; the refusal is recorded.
     """
     db.touch_ticket(ctx.conn, key, ctx.repo)
     now = datetime.now(UTC)
     try:
+        _refuse_ahead_of_run(ctx, key, repo, cursors)
         claims.check_cursors(ctx, tick_id, now, key=key, repo=repo, cursors=cursors)
         review = cursors.get("review")
         return claims.passed_over(ctx, tick_id, now, key=key, repo=repo, cursor=review, passed=passed)
@@ -1187,6 +1190,30 @@ def _check_cursors(
         db.record_decision(ctx.conn, tick_id, key, f"refused:{r.guard}", r.reason)
         logs.for_tick(tick_id).info("ticket-set refused", extra={"ticket": key, "guard": r.guard, "reason": r.reason})
         raise Refused(f"ticket-set refused ({r.guard}): {r.reason}; the refusal was recorded") from None
+
+
+def _refuse_ahead_of_run(ctx: Context, key: str, repo: str | None, cursors: Mapping[str, str]) -> None:
+    """Refuse a cursor of `key`'s, or of its unit in `repo`, at or past the one a dispatch not started yet carries.
+
+    The start checks the dispatch's claims again (DESIGN §40): with the ticket's cursor there already, it would refuse
+    the run for covering nothing new, and what the run was to handle would count as handled.
+
+    Raises:
+        dispatch.Refusal: `not_started`.
+    """
+    for waiting in recorded_runs.holding(ctx.conn):
+        if waiting.kind is not RecordedKind.DISPATCH or waiting.ticket_key != key:
+            continue
+        asked = Dispatch.model_validate(recorded_runs.request_of(waiting))
+        for name, carried in asked.cursors.items():
+            # One that carries a unit's cursor names that unit's repository alone.
+            of_it = name in db.TICKET_CURSORS or {mapped_repo(ctx, r) for r in asked.repos} == {repo}
+            if of_it and name in cursors and int(cursors[name]) >= int(carried):
+                raise dispatch.Refusal(
+                    "not_started",
+                    f"{name} cursor {cursors[name]}: the run you asked for on {key} has not started, and moves it to "
+                    f"{carried} as it does; what is newer stays new for the next tick",
+                )
 
 
 # The running tick, which every verb needs (D020).
