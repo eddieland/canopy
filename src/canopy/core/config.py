@@ -705,6 +705,17 @@ def _approval_level(value: object) -> object:
     return value
 
 
+#: The most runs `policy.outage_runs` may name, and the longest hold `policy.outage_hold_minutes` may set: a day.
+OUTAGE_RUNS_CEILING: Final = 20
+OUTAGE_HOLD_CEILING: Final = 24 * 60
+
+
+def _outage_runs(value: int) -> int:
+    if value == 1:
+        raise ValueError("must be 0, which is off, or at least 2: an outage's runs are on two tickets or more")
+    return value
+
+
 class Policy(Section):
     """The `[policy]` table: attempt limits and cooldowns. A limit counts every run of that kind a ticket has had."""
 
@@ -762,6 +773,18 @@ class Policy(Section):
         Tighten.LOWER,
         Field(ge=1, le=ATTACHMENTS_TOTAL_KIB_CEILING),
     ] = 1024
+    #: How many of the newest runs to end, failed before their agent made a tool call or spent anything, on two
+    #: tickets or more, hold every dispatch (DESIGN §15): an outage of the agent's runtime, such as a rate limit or its
+    #: provider down, then spends one attempt a hold, not every ticket's. 0, the default, is off; otherwise at least 2.
+    #: Private, as the runtime and its quota are the operator's.
+    outage_runs: Annotated[
+        StrictInt,
+        Scope.PRIVATE,
+        Field(ge=0, le=OUTAGE_RUNS_CEILING),
+        AfterValidator(_outage_runs),
+    ] = 0
+    #: How long dispatches are held from the newest of those runs' end; the run after it is let through to try.
+    outage_hold_minutes: Annotated[StrictInt, Scope.PRIVATE, Field(ge=1, le=OUTAGE_HOLD_CEILING)] = 30
 
     def planner_approves(self) -> bool:
         """Return whether a planner may say its plan needs no review, at any level (DESIGN §25).

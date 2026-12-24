@@ -30,7 +30,7 @@ def test_the_ticks_list_is_the_latest_newest_first_with_how_many_decisions_each(
     # Tick 1 also records the history's and the small tickets' `done` decisions, which no older tick can.
     assert (first["id"], first["decisions"], first["summary"]) == (
         1,
-        5 + len(history.TICKETS) + len(insights.TICKETS),
+        6 + len(history.TICKETS) + len(insights.TICKETS),
         "dispatched 2, waiting on 1:\n- ABC-099 implement\n- ABC-103 implement",
     )
     # The header's tick carries the count too, so the stream sends it again as a running tick records decisions.
@@ -66,7 +66,9 @@ def test_a_tick_page_is_what_canopy_decisions_prints(backend: Backend) -> None:
 
     first = c.get("/api/ticks/1").json()["decisions"]
     assert [d["subject"] for d in first[:5]] == ["ABC-102", "ABC-100 (web)", "ABC-099 (web)", "chore:deps", "api"]
-    assert [d["action"] for d in first[5:]] == ["done"] * (len(history.TICKETS) + len(insights.TICKETS))
+    # One about the workspace names nothing.
+    assert (first[5]["subject"], first[5]["action"]) == ("-", "attention:runtime_failing")
+    assert [d["action"] for d in first[6:]] == ["done"] * (len(history.TICKETS) + len(insights.TICKETS))
 
 
 def test_a_tick_page_names_the_ticks_either_side_dry_runs_included_and_steps_over_a_gap(ctx: Context) -> None:

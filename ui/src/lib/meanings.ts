@@ -51,6 +51,8 @@ export const REASON_MEANINGS: Readonly<Record<string, string>> = {
     bad_persona: 'A run or a review was refused: its persona’s file is one canopy will not put in a prompt.',
     model_missing: 'The runtime does not list the model chosen, so nothing runs on it: choose another, or fix it.',
     model_list_failed: 'The runtime’s list of models could not be read, so nothing runs: fix the runtime.',
+    runtime_failing:
+        'The newest runs failed before their agents did anything, so canopy holds new runs a while, then tries one.',
     git_too_old: 'The git on PATH is too old for canopy’s commit hooks: upgrade it.',
     trial_ended: 'A model trial drew its last ticket: read `canopy trial report worker`, then remove the trial.',
     task_ticket_unrecorded: 'A task’s run named a ticket canopy did not record: reply to the task, or start it.',

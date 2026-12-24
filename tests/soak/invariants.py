@@ -13,14 +13,17 @@ that shows the finding (`play`'s `findings`), until the fix makes it one of the 
 
 from __future__ import annotations
 
+import itertools
 import json
 import sqlite3
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
+from datetime import timedelta
+from operator import itemgetter
 from pathlib import Path
 from typing import Any, Final, Literal
 
-from canopy.core import config
+from canopy.core import config, db
 from canopy.infra import procs
 from canopy.loop import attention, harness
 from tests.soak.world import World
@@ -425,6 +428,42 @@ def attempt_limits_hold(world: World) -> Iterator[str]:
         if limit is not None and row["n"] > limit + row["granted"]:
             allowed = f"the limit is {limit}, with {row['granted']} granted"
             yield f"{row['ticket_key']} in {row['repo']} has had {row['n']} {row['kind']} runs, and {allowed}"
+
+
+@invariant("DESIGN §15: while the runtime fails no run starts for a while, then one at a time to try it")
+def no_run_starts_while_the_runtime_fails(world: World) -> Iterator[str]:
+    # Read apart from canopy's own `policy.outage`: for each run, what the journal said when it started.
+    policy = config.load(world.env.root).policy
+    if not policy.outage_runs:
+        return
+    runs = rows(world, "SELECT * FROM runs ORDER BY started_at, id")
+    ended = sorted((r for r in runs if r["ended_at"]), key=itemgetter("ended_at", "id"), reverse=True)
+    for run in runs:
+        started = db.parse_time(run["started_at"])
+        # Which runs had ended by a time that a clock set back showed twice, the journal cannot say.
+        if any(since <= started <= until for since, until in world.clock.twice):
+            continue
+        # A run that got to work showed that the runtime answers, whenever it did: the journal keeps no time of it.
+        worked = (r["started_at"] for r in runs if r["id"] < run["id"] and (r["tool_calls"] or r["cost_usd"]))
+        answered = max(worked, default="")
+        before = (r for r in ended if answered < r["ended_at"] < run["started_at"])
+        failed = list(itertools.takewhile(_never_worked, before))
+        if len(failed) < policy.outage_runs or len({r["ticket_key"] for r in failed}) < 2:
+            continue
+        last = failed[0]
+        since = [r for r in runs if last["ended_at"] <= r["started_at"] and r["id"] < run["id"]]
+        until = db.parse_time(last["ended_at"]) + timedelta(minutes=policy.outage_hold_minutes)
+        if started < until:
+            yield f"run {run['id']} started at {run['started_at']}, and run {last['id']}'s failure held all to {until}"
+        for other in since:
+            if other["ended_at"] is None or other["ended_at"] > run["started_at"]:
+                yield f"run {run['id']} started while run {other['id']} tried a runtime that was failing"
+
+
+def _never_worked(run: sqlite3.Row) -> bool:
+    """Whether the runtime failed `run` before its agent did anything, as its row says."""
+    said = str(json.loads(run["result_json"] or "{}").get("harness"))
+    return run["status"] == "unknown" and not run["tool_calls"] and not run["cost_usd"] and "the runtime" in said
 
 
 # The journal

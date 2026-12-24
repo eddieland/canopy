@@ -227,6 +227,10 @@ def _cursors_moved_at_the_ask() -> AbstractContextManager[Any]:
     return mock.patch.object(dispatch, "record", autospec=True, side_effect=record)
 
 
+def _no_hold() -> AbstractContextManager[Any]:
+    return mock.patch.object(policy, "outage", autospec=True, return_value=None)
+
+
 def _no_report() -> AbstractContextManager[Any]:
     return mock.patch.object(conversation, "run_messages", autospec=True, return_value=[])
 
@@ -355,6 +359,22 @@ SABOTAGED: Final = [
         [Step((FILES,)), *[Step((Event("worker", ("fails",)), Event("overseer", ("greedy",))))] * 5],
         "attempt_limits_hold",
         id="attempt limits",
+    ),
+    pytest.param(
+        _no_hold,
+        [Step((FILES, FILES, FILES)), Step((Event("worker", ("limited",)),)), Step()],
+        "no_run_starts_while_the_runtime_fails",
+        id="the hold while the runtime fails",
+    ),
+    pytest.param(
+        _no_hold,
+        [
+            Step((FILES, FILES, FILES, FILES)),
+            Step((Event("worker", ("limited",)),), 40),
+            Step((Event("worker", ("limited",)),)),
+        ],
+        "no_run_starts_while_the_runtime_fails",
+        id="one run at a time to try a failing runtime",
     ),
     pytest.param(
         _dead_runs_missed,

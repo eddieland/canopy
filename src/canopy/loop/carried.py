@@ -63,7 +63,8 @@ _REFUSED: Final = "refused:"
 class Room:
     """Whether there is room to start something, each as a yes or no: how much is free changes no wait."""
 
-    #: Whether a worker is free, past those the harness's own dispatches to come hold.
+    #: Whether a worker is free, past those the harness's own dispatches to come hold, and no outage of the agent's
+    #: runtime holds every dispatch (`policy.outage`).
     worker: bool
     #: Whether a review run is, within the day's limit too.
     review: bool
@@ -339,7 +340,8 @@ def room_now(ctx: Context, *, workers: int = 0, reviews: int = 0, since: str | N
     worker = held.workers + workers < capacity.max_workers
     slots = held.slots(conn)
     return Room(
-        worker=worker,
+        worker=worker and policy.outage(conn, ctx.config, datetime.now(UTC)) is None,
+        # An outage holds no review (DESIGN §15).
         review=worker and len(held.reviews) + reviews < capacity.max_reviews and today < capacity.max_reviews_per_day,
         slots=frozenset(r.name for r in ctx.workspace.repos if slots[r.name] < _pool_size(ctx, r.name)),
     )
