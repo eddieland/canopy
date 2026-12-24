@@ -13,7 +13,7 @@ alone are older than they would be in a real journal.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
 from canopy.core import exploration_brief, exploration_budget, records
@@ -301,6 +301,9 @@ class _Exploration:
     seen_end: bool = True
     #: What each source's copy held in its newest round: files, files left out, and why it could not be read.
     copied: Mapping[str, tuple[int, int, str | None]] | None = None
+    #: Of each source more than one round holds, how many files each round was given, and how many none can be: a source
+    #: not named here was given whole.
+    given: Mapping[str, tuple[int, int]] = field(default_factory=dict[str, tuple[int, int]])
 
 
 _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
@@ -392,6 +395,7 @@ _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
         # They read version 5 and advised while round 9 ran, which made version 6: that one they have not read.
         seen_version=OPEN_VERSIONS - 1,
         copied={"notes": (38, 2, None), "tickets": (4, 0, None)},
+        given={"notes": (21, 1)},
     ),
     _Exploration(
         id=STUCK,
@@ -650,6 +654,8 @@ def _round(
             # Only the newest round's copy met the source that is gone.
             "left_out": copied.get(name, (0, 0, None))[1],
             "problem": copied.get(name, (0, 0, None))[2] if newest else None,
+            "given": [f"file-{i}.md" for i in range(e.given.get(name, (copied.get(name, (0,))[0],))[0])],
+            "too_large": [f"large-{i}.md" for i in range(e.given.get(name, (0, 0))[1])],
         }
         for name in e.sources
     ]

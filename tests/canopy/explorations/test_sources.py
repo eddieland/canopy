@@ -122,6 +122,27 @@ def test_each_bound_holds(conn: sqlite3.Connection, tmp_path: Path) -> None:
         assert (sorted(source.files), source.bytes, source.left_out) == (["a.md", "c.md"], 6, 2)
 
 
+def test_a_file_no_round_can_hold_is_hashed_and_takes_no_room(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    large = sourced(tmp_path, {f"{n}.md": "x" * 40 for n in range(4)}, "large")
+    small = sourced(tmp_path, {"a.md": "alpha"}, "small")
+    desk = tmp_path / "desk"
+    with mock.patch.object(sources, "MAX_TEXT_BYTES", 20), mock.patch.object(sources, "MAX_ROUND_BYTES", 100):
+        [one, two] = copied(conn, desk, large, small).sources
+    # What is only hashed is bounded too, and what is past that is counted.
+    assert (sorted(one.files), one.too_large, one.left_out) == (["0.md", "1.md"], {"0.md", "1.md"}, 2)
+    assert (sorted(two.files), two.too_large, two.left_out) == (["a.md"], set(), 0)
+    assert desk_files(desk) == {"small/a.md": "alpha"}
+
+
+def test_a_large_source_leaves_room_for_the_ones_after_it(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    large = sourced(tmp_path, {f"{n:03}.md": "x" * 10 for n in range(20)}, "large")
+    small = sourced(tmp_path, {"a.md": "alpha"}, "small")
+    with mock.patch.object(sources, "MAX_ROUND_BYTES", 160):
+        [one, two] = copied(conn, tmp_path / "desk", large, small).sources
+    assert (len(one.files), one.left_out) == (15, 5)
+    assert (sorted(two.files), two.left_out) == (["a.md"], 0)
+
+
 def test_a_missing_source_is_named_and_the_others_still_read(conn: sqlite3.Connection, tmp_path: Path) -> None:
     docs = sourced(tmp_path, {"a.md": "alpha"})
     snapshot = copied(conn, tmp_path / "desk", docs, explorations.Source("gone", str(tmp_path / "gone")))

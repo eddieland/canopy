@@ -150,7 +150,8 @@ _ARTIFACT_TOOLS_MARKER: Final = "  # canopy: artifact tools\n"
 #: The line of the shipped worker definition the allow of the store's skill is rendered at, after its deny.
 _ARTIFACT_SKILL_MARKER: Final = "    # canopy: artifact skill\n"
 _ARTIFACT_SKILL: Final = "canopy-artifacts"
-#: The agents canopy ships, each of which is rendered with the store's server.
+#: The agents canopy ships that are rendered with the store's server: every one but an exploration's round, whose
+#: definition denies every tool of every server by one rule.
 _AGENTS: Final = (WORKER, PRIVATE_WORKER, PLANNER, REVIEWER, OVERSEER, CHORE)
 #: The line of the shipped reviewer's and overseer's definitions their temperature is rendered at.
 _TEMPERATURE_MARKER: Final = "# canopy: temperature\n"

@@ -1378,7 +1378,7 @@ def render_task(
 def render_exploration(config: Config, values: Mapping[str, str | None]) -> str:
     """Return an exploration round's prompt (DESIGN §47) with every `{{NAME}}` replaced from `values`.
 
-    It must carry `REQUIRED_EXPLORATION`. A round is canopy's chore agent on a prompt canopy writes: no standing
+    It must carry `REQUIRED_EXPLORATION`. A round is an agent of its own on a prompt canopy writes: no standing
     instructions, notice, or persona reaches it, only the exploration's own question and advice.
 
     Returns:

@@ -196,7 +196,8 @@ class Standing:
 
     #: The brief's last version; `exploration_brief.EMPTY` before the first round.
     brief: Brief
-    #: Each named source as canopy copied it for this round: every file's path inside it, with the file's sha256.
+    #: Each named source as this round was given it: the path inside it of every file whose text its message holds,
+    #: with the file's sha256.
     sources: Mapping[str, Mapping[str, str]]
     #: The `(source, path)` of each file an earlier round read.
     read: AbstractSet[tuple[str, str]]
@@ -408,8 +409,8 @@ def _reads_refusal(report: Report, standing: Standing) -> str | None:
             return f"`reads[{i}].source` names none of this exploration's sources: {named}"
         if read.path not in files:
             return (
-                f"`reads[{i}].path` names no file of the source `{read.source}` as this round has it: a read is a "
-                "file your message lists, by its path there"
+                f"`reads[{i}].path` names no file of the source `{read.source}` this round was given: a read is a "
+                "file whose text your message holds, by its path there"
             )
     return None
 

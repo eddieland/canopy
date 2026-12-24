@@ -45,9 +45,11 @@ def test_an_exploration_is_shown_with_its_brief_its_digest_and_its_history(backe
     assert shown["question"].startswith("Why did checkout conversion drop")
     assert shown["until"].startswith("Done when one cause")
     assert (shown["cadence"], shown["status_reason"]) == ("1d", None)
-    assert [(s["name"], s["files"], s["left_out"], s["problem"]) for s in shown["sources"]] == [
-        ("notes", 38, 2, None),
-        ("tickets", 4, 0, None),
+    said = ("name", "files", "left_out", "given", "too_large", "problem")
+    assert [tuple(s[key] for key in said) for s in shown["sources"]] == [
+        # More than one round holds, so the last was given some of it, and one file no round can be.
+        ("notes", 38, 2, 21, 1, None),
+        ("tickets", 4, 0, 4, 0, None),
     ]
     brief = shown["brief"]
     assert (brief["version"], brief["max_size"]) == (mock_explorations.OPEN_VERSIONS, exploration_brief.MAX_BRIEF_CHARS)
@@ -99,6 +101,8 @@ def test_each_standing_says_why_and_a_new_one_has_no_brief(backend: Backend) -> 
             "path": "/home/mock-operator/notes/onboarding-interviews",
             "files": None,
             "left_out": None,
+            "given": None,
+            "too_large": None,
             "problem": None,
         },
     ]
@@ -153,7 +157,15 @@ def test_what_a_round_and_the_operator_wrote_is_sent_as_text_without_control_cha
     assert c.get(f"/api/explorations/{found.id}/versions/1").status_code == 404
     # The source's snapshot is whatever the round kept; one that kept none says nothing of the copy.
     assert shown["sources"] == [
-        {"name": "notes", "path": "/srv/notes", "files": None, "left_out": None, "problem": None},
+        {
+            "name": "notes",
+            "path": "/srv/notes",
+            "files": None,
+            "left_out": None,
+            "given": None,
+            "too_large": None,
+            "problem": None,
+        },
     ]
 
 

@@ -125,7 +125,7 @@ class TranscriptPrompt(Model):
     """The message canopy gave the runtime to start the session (DESIGN §22).
 
     The first model call's input, but for the agent's definition and the runtime's own system prompt and tools, which
-    nothing records.
+    nothing records. An exploration's round was sent the text of its sources after it, which canopy does not keep.
     """
 
     text: str

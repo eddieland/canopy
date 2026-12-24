@@ -875,7 +875,8 @@ class Capacity(Section):
     #: Task runs at once, within max_workers; 0 starts none (DESIGN §36). The workspace file may only lower it.
     max_tasks: Annotated[Count, Scope.SHARED, Tighten.LOWER] = 1
     #: Rounds of explorations at once, each a chore run, within max_chores; 0, the default, starts none (DESIGN §47).
-    #: Leave it 0 until a round has an agent definition of its own, closed to every tool but its result (ROADMAP M78).
+    #: A round sends the text of the sources the operator named to the model provider, and reaches no tool but its
+    #: result (TRUST_MODEL T6). Leave it 0 until the operator's live check of the rounds has passed (ROADMAP M78).
     max_explorations: Annotated[Count, Scope.PRIVATE] = 0
     # Slots in each repository's pool, in a workspace: `canopy workspace sync` creates and removes slots to match, and
     # no lease grows a pool past it. None leaves the pools unmanaged, as treehouse's own `max_trees` has them. Names in
@@ -1157,9 +1158,9 @@ class Runtime(Section):
     allow_bash: Annotated[dict[BashRole, BashAllows], Scope.PRIVATE] = {}
     #: Each agent's model, `provider/model`, or `provider/model@variant` at one of its variants, by its role: `worker`
     #: (both workers, and a task's runs), `planner`, `reviewer`, `overseer`, and `chore` (every chore without a `model`
-    #: of its own). canopy writes it into the agent's definition; an agent not named runs on the runtime's default.
-    #: Private: it chooses what the operator's spend buys, and which provider is sent the ticket and the code (DESIGN
-    #: §13, TRUST_MODEL T7).
+    #: of its own, and every exploration's round). canopy writes it into the agent's definition; an agent not named runs
+    #: on the runtime's default. Private: it chooses what the operator's spend buys, and which provider is sent the
+    #: ticket and the code (DESIGN §13, TRUST_MODEL T7).
     models: Annotated[dict[ModelRole, ModelId], Scope.PRIVATE] = {}
     #: Shell globs of models to leave out of the lists canopy shows, `canopy models` and the web UI's model menus,
     #: each matched against `provider/model` and `provider/model@variant`: `github-copilot/*` hides a provider,

@@ -99,6 +99,11 @@ def with_agent(command: str, agent: str) -> str:
     return _shared.with_agent(command, agent)
 
 
+def agents_named(command: str) -> int:
+    """Return how many times `command` names an agent to run, where `with_agent` replaces the first alone."""
+    return _shared.agents_named(command)
+
+
 def model_option(words: Sequence[str], *, run_args: bool = False) -> str | None:
     """Return the first of `words`, a command's, that passes the runtime a model or a variant, or None when none does.
 

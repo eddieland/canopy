@@ -277,7 +277,9 @@ describe('ExplorationSources', () => {
                 ]}
             />,
         )
-        expect(screen.getByText('38 files, 2 left out')).toBeTruthy()
+        expect(
+            screen.getByText('38 files, 2 left out, 21 given to the last round, 1 too large for any round'),
+        ).toBeTruthy()
         expect(screen.getByText('not copied yet')).toBeTruthy()
         expect(screen.getByText('not read: nothing is at the path')).toBeTruthy()
     })

@@ -1,11 +1,12 @@
-"""A round's copy of its exploration's sources (DESIGN §47): what its agent reads, and the hash of every file.
+"""A round's copy of its exploration's sources (DESIGN §47): what its message is made from, and the hash of every file.
 
-Before a round canopy copies each source the operator named into the round's desk, `desk/sources/<name>/`, and the
-agent reads the copies, never the operator's files. What a source holds is whatever anyone wrote there, so the copy is
-made in code and bounded (TRUST_MODEL T3): regular files of UTF-8 text only, never through a link, never a hidden file
-or one the runtime would read as its config or instructions, each file, each source, and the round bounded in files
-and bytes. What is left out is counted, never named to the agent. The copies are removed when the round is settled
-(`clear`): what the journal remembers of a file is its hash.
+Before a round canopy copies each source the operator named into the round's desk, `desk/sources/<name>/`, and gives
+the agent the text of the copies in its message (`texts`), never the operator's files. What a source holds is whatever
+anyone wrote there, so the copy is made in code and bounded (TRUST_MODEL T3): regular files of UTF-8 text only, never
+through a link, never a hidden file or one the runtime would read as its config or instructions, each file, each
+source, and the round bounded in files and bytes. What is left out is counted, never named to the agent. The copies
+are removed before the agent starts, and again when the round is settled (`clear`): what the journal remembers of a
+file is its hash.
 """
 
 from __future__ import annotations
@@ -25,17 +26,25 @@ from canopy.core import exploration_brief, explorations, memory_text
 from canopy.runtime import project_config
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
     from canopy.core import records
     from canopy.runtime.implementation import Version
 
-#: The most bytes of one file a round is given: a larger file is left out, never cut.
+#: The most bytes of one file canopy copies: a larger file is left out, never cut.
 MAX_FILE_BYTES: Final = 512 * 1024
-#: The most files of one source a round is given.
+#: The most bytes of the sources' text one round's message holds, as the message writes it (`texts`): some 65,000
+#: tokens of English, which leaves room for the rest of a round in the smallest context canopy's agents are likely to
+#: run in. A file past it alone is hashed and named, never copied: no round could be given it.
+MAX_TEXT_BYTES: Final = 256 * 1024
+#: The most files of one source canopy copies.
 MAX_SOURCE_FILES: Final = 400
-#: The most bytes a round is given, over all its sources.
+#: The most bytes canopy copies for a round, over all its sources: more than a round's message holds
+#: (`MAX_TEXT_BYTES`), so that what does not fit one round is known by name, and comes round in another. The files it
+#: only hashes, past `MAX_TEXT_BYTES` alone, have as much again.
 MAX_ROUND_BYTES: Final = 16 * 1024 * 1024
+#: The part of `MAX_ROUND_BYTES` kept for each source not yet copied, so that a large one leaves room for the next.
+_KEPT_FOR_EACH: Final = 16
 #: The most entries of a round's sources canopy looks at: past it the walk ends, and the rest is left out.
 MAX_ENTRIES: Final = 20_000
 #: How many directories deep canopy walks a source: what lies deeper is left out, and counted once.
@@ -56,7 +65,7 @@ class Copied:
 
     #: The name the operator gave the source.
     name: str
-    #: Each file copied, by its path inside the source, with the sha256 of its bytes.
+    #: Each file canopy read, by its path inside the source, with the sha256 of its bytes: copied, but for `too_large`.
     files: Mapping[str, str]
     #: The bytes of those files.
     bytes: int
@@ -65,6 +74,8 @@ class Copied:
     left_out: int
     #: Why the source could not be read, in canopy's words; None when it could.
     problem: str | None
+    #: The paths of `files` past `MAX_TEXT_BYTES` alone, which were hashed and not copied.
+    too_large: Collection[str] = frozenset()
 
     @property
     def digest(self) -> str:
@@ -98,12 +109,15 @@ class Snapshot:
         """Return why each source could not be read, or holds nothing canopy copies, in canopy's words."""
         return "; ".join(f"{s.name}: {s.problem or 'it holds no file canopy copies'}" for s in self.sources)
 
-    def to_json(self) -> str:
+    def to_json(self, *, given: Collection[tuple[str, str]], too_large: Collection[tuple[str, str]]) -> str:
         """Write it as the journal keeps a round's snapshot (`exploration_rounds.sources_json`).
+
+        `given` is each file whose text the round's message holds, and `too_large` each no message could, as a source's
+        name and a path inside it.
 
         Returns:
             A JSON array with, for each source, its `name`, `digest`, the count of its `files`, its `bytes`, its
-            `left_out`, its `problem`, and `hashes`, each file's sha256 by its path.
+            `left_out`, its `problem`, `hashes`, each file's sha256 by its path, and the paths `given` and `too_large`.
         """
         return json.dumps(
             [
@@ -115,6 +129,8 @@ class Snapshot:
                     "left_out": s.left_out,
                     "problem": s.problem,
                     "hashes": dict(sorted(s.files.items())),
+                    "given": sorted(path for path in s.files if (s.name, path) in given),
+                    "too_large": sorted(path for path in s.files if (s.name, path) in too_large),
                 }
                 for s in self.sources
             ],
@@ -152,7 +168,7 @@ def snapshot(exploration: records.Exploration, desk: Path, *, version: Version) 
 
     Args:
         exploration: The exploration whose sources to copy.
-        desk: Where its round's agent starts.
+        desk: Where its round's agent starts, once the copies are gone.
         version: The runtime's version, which names the files it would read as config or instructions.
 
     Returns:
@@ -168,9 +184,11 @@ def snapshot(exploration: records.Exploration, desk: Path, *, version: Version) 
     desk.chmod(0o700)
     root = desk / SOURCES_DIR
     root.mkdir(mode=0o700)
-    budget = _Budget(version, bytes_left=MAX_ROUND_BYTES, entries_left=MAX_ENTRIES)
+    budget = _Budget(version, bytes_left=MAX_ROUND_BYTES, hashed_left=MAX_ROUND_BYTES, entries_left=MAX_ENTRIES)
     copied: list[Copied] = []
-    for source in explorations.sources_of(exploration):
+    named = explorations.sources_of(exploration)
+    for later, source in zip(reversed(range(len(named))), named, strict=True):
+        budget.kept = later * (MAX_ROUND_BYTES // _KEPT_FOR_EACH)
         into = root / source.name
         into.mkdir(mode=0o700)
         copied.append(_copy_source(source, into, budget))
@@ -223,7 +241,11 @@ class _Budget:
 
     version: Version
     bytes_left: int
+    #: The bytes it may still read of files it only hashes.
+    hashed_left: int
     entries_left: int
+    #: The part of `bytes_left` that is kept for the sources after this one.
+    kept: int = 0
 
 
 @dataclass
@@ -231,6 +253,7 @@ class _Taken:
     """What was copied of one source so far."""
 
     files: dict[str, str] = field(default_factory=dict)
+    too_large: set[str] = field(default_factory=set)
     bytes: int = 0
     left_out: int = 0
 
@@ -238,7 +261,7 @@ class _Taken:
 def _copy_source(source: explorations.Source, into: Path, budget: _Budget) -> Copied:
     taken = _Taken()
     problem = _copy_root(Path(source.path), into, taken, budget)
-    return Copied(source.name, taken.files, taken.bytes, taken.left_out, problem)
+    return Copied(source.name, taken.files, taken.bytes, taken.left_out, problem, frozenset(taken.too_large))
 
 
 def _copy_root(path: Path, into: Path, taken: _Taken, budget: _Budget) -> str | None:  # noqa: PLR0911  (a reason each)
@@ -354,19 +377,26 @@ def _walked(entry: os.DirEntry[str]) -> bool | None:
 
 
 def _copy_file(fd: int, name: str, rel: str, *, into: Path, taken: _Taken, budget: _Budget) -> None:
-    """Copy the file `name` of the directory open at `fd` to `into/rel`, or count it as left out."""
+    """Copy the file `name` of the directory open at `fd` to `into/rel`, or count it as left out.
+
+    One no round's message could hold is hashed and not copied, and takes nothing of what the others may.
+    """
     text = _read(fd, name, rel, taken, budget)
     if text is None:
         taken.left_out += 1
         return
+    taken.files[rel] = hashlib.sha256(text).hexdigest()
+    taken.bytes += len(text)
+    if len(text) > MAX_TEXT_BYTES:
+        taken.too_large.add(rel)
+        budget.hashed_left -= len(text)
+        return
+    budget.bytes_left -= len(text)
     target = into / rel
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(out, "wb") as f:
         f.write(text)
-    taken.files[rel] = hashlib.sha256(text).hexdigest()
-    taken.bytes += len(text)
-    budget.bytes_left -= len(text)
 
 
 def _read(fd: int, name: str, rel: str, taken: _Taken, budget: _Budget) -> bytes | None:  # noqa: PLR0911  (a rule each)
@@ -394,7 +424,8 @@ def _read(fd: int, name: str, rel: str, taken: _Taken, budget: _Budget) -> bytes
             raw = f.read(MAX_FILE_BYTES + 1)
         except OSError:
             return None
-    if len(raw) > min(MAX_FILE_BYTES, budget.bytes_left) or b"\0" in raw:
+    left = budget.hashed_left if len(raw) > MAX_TEXT_BYTES else budget.bytes_left - budget.kept
+    if len(raw) > min(MAX_FILE_BYTES, left) or b"\0" in raw:
         return None
     try:
         raw.decode("utf-8")

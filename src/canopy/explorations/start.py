@@ -4,7 +4,11 @@ A live tick starts a due round in code, before the overseer, which never sees an
 (TRUST_MODEL T3): nothing with `capacity.max_explorations` 0, one round per exploration at a time, at most
 `max_explorations` at once and within `capacity.max_chores`, never past the exploration's budget, and never sooner
 than its time between rounds unless the operator advised since. `prepare` does everything for one round but start its
-process: the copy of the sources, the rows, the prompt, and what the round's report will be held to.
+process: the copy of the sources, the choice of the files whose text it is given, the rows, the prompt, and what the
+round's report will be held to.
+
+A round runs `runtime.chore_cmd` with an agent of its own, `canopy-exploration`, which is denied every tool but its
+result (TRUST_MODEL T6), so the prompt names every file it is not given: nothing it could call would tell it.
 """
 
 from __future__ import annotations
@@ -29,29 +33,51 @@ from canopy.core import (
     prompts,
     run_result,
 )
+from canopy.core.config import PROMPT
 from canopy.core.memory_text import visible
 from canopy.core.vocab import ChoreRunStatus, ExplorationStatus
-from canopy.explorations import sources
+from canopy.explorations import sources, texts
 from canopy.infra import lock, logs, procs
-from canopy.runtime import project_config
+from canopy.runtime import agents, invocation, project_config
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
-    from canopy.core import records
+    from canopy.core import config, records
     from canopy.core.context import Context
     from canopy.core.exploration_result import Standing
 
-#: The most lines of the record of reads a round's prompt carries, and the most files it lists as not yet read.
+#: The most lines of the record of reads a round's prompt carries, the most files it lists as not yet read, and the
+#: most it names, over all its sources, of those whose text it is not given: the rest are counted.
 MAX_LEDGER: Final = 60
 MAX_FRESH: Final = 40
+MAX_NOT_GIVEN: Final = 100
+#: Why no round starts of an exploration whose every file is past what one message holds, after what it says of them.
+TOO_LARGE: Final = f"fits the {sources.MAX_TEXT_BYTES // 1024} KiB of text a round is given"
 #: How many earlier rounds a round's prompt carries.
 MAX_ROUNDS_SHOWN: Final = 5
 #: The suffix of the file beside a round's log that holds what its report is held to (`exploration_result.Standing`).
 STANDING_SUFFIX: Final = ".standing"
-#: Why no round starts while the chores' command runs another agent: a round's reach is that agent's (TRUST_MODEL T6).
-OTHER_AGENT: Final = "`runtime.chore_cmd` does not run `canopy-chore`, the one agent a round is given to"
+#: Why no round starts while the chores' command runs another agent, or none canopy reads the events of: a round runs
+#: that command with its own agent in the chores' place, and only canopy's is known to be written for it.
+OTHER_AGENT: Final = "`runtime.chore_cmd` does not run `canopy-chore`, whose place in it a round's own agent takes"
+#: Why no round starts while the chores' command names more than one agent, a wrapper's and the runtime's: only
+#: one would be the round's own, and nothing says which of them runs.
+TWO_AGENTS: Final = "`runtime.chore_cmd` passes `--agent` more than once, so canopy cannot tell which one a round runs"
+#: Why no round starts while the chores' command takes its prompt as an argument, which every process on the machine can
+#: read and which is too short for the sources' text.
+PROMPT_ARGUMENT: Final = (
+    "`runtime.chore_cmd` passes the prompt as an argument, and a round's holds the sources' text: take `{prompt}` out"
+)
+
+
+#: What the prompt kept beside a round's log ends with, and the message does not: that the sources' text is not kept.
+NOT_KEPT: Final = """
+## Not kept here
+
+The message went on with the text of the files this round was given. canopy keeps no copy of it.
+"""
 
 
 class NotStarted(Exception):  # noqa: N818  (an outcome the tick logs, not an error)
@@ -65,10 +91,10 @@ class Prepared:
     #: The round, running, and its chore run's id.
     round: records.ExplorationRound
     run_id: int
-    #: The prompt its agent is started with, and what its report is held to.
+    #: The prompt its agent is started with, but for the sources' text, and what its report is held to.
     prompt: str
     standing: Standing
-    #: Where its agent starts: the directory that holds the copies of the sources.
+    #: The directory that holds the copies of the sources, and where its agent starts once they are gone.
     desk: Path
     #: The files beside the run's log that hold the prompt and the standing.
     prompt_path: Path
@@ -95,9 +121,9 @@ def start_due(ctx: Context, tick_id: int, log: logs.TickAdapter) -> list[Started
 
     Serialized with dispatches and chore runs by the dispatch lock, so two cannot both pass a capacity check. An
     exploration whose budget is used up is left `spent` and starts nothing; one no source of which can be read or
-    copied, or whose desk a git checkout encloses, is left `stuck`, as each is while `runtime.chore_cmd` runs another
-    agent than canopy's. A round the capacity holds waits for a later tick,
-    and records nothing. One exploration's failure, whatever it is, never keeps the others' rounds from starting.
+    copied, or whose desk a git checkout encloses, is left `stuck`, as each is while `runtime.chore_cmd` is one no round
+    runs (`command`). A round the capacity holds waits for a later tick, and records nothing. One exploration's
+    failure, whatever it is, never keeps the others' rounds from starting.
 
     Returns:
         The rounds started, in the order of their explorations' ids.
@@ -143,9 +169,10 @@ def prepare(
 ) -> Prepared:
     """Do everything for the next round of `exploration` but start its process (DESIGN §47).
 
-    Copies its sources into its desk; records the round's chore run and the round, with the duties it owes; and writes
-    the prompt and the `Standing` beside the run's log. The caller holds the dispatch lock and has checked the budget
-    and the capacity. `round.settle` ends what this begins, given what the round's agent reported.
+    Copies its sources into its desk and chooses the files whose text its message is to hold; records the round's
+    chore run and the round, with the duties it owes; and writes the prompt and the `Standing` beside the run's log.
+    The caller holds the dispatch lock and has checked the budget and the capacity. `round.settle` ends what this
+    begins, given what the round's agent reported.
 
     Args:
         ctx: The workspace.
@@ -157,12 +184,15 @@ def prepare(
         The round, ready for `canopy _explore`.
 
     Raises:
-        NotStarted: the chores' command runs another agent, a git checkout encloses its desk, its sources could not be
-            copied, or none of them holds a file canopy copies, each of which leaves it `stuck`; it is no longer open,
-            or a round of it runs; or the prompt could not be rendered or written, which closes the round `failed`.
+        NotStarted: the chores' command is one no round runs, a git checkout encloses its desk, its sources could not be
+            copied, or none of them holds a file a round can be given, each of which leaves it `stuck`; it is no longer
+            open, or a round of it runs; or the prompt could not be rendered or written, which closes the round
+            `failed`.
     """
-    if not chore_start.runs_chore_agent(ctx.config.runtime.chore_cmd):
-        raise NotStarted(_stuck(ctx, exploration, OTHER_AGENT))
+    try:
+        template = command(ctx.config)
+    except NotStarted as e:
+        raise NotStarted(_stuck(ctx, exploration, str(e))) from None
     desk = sources.desk_of(ctx.state_dir, exploration.id)
     # Before anything is copied: the runtime would take the checkout as the round's project (TRUST_MODEL T4).
     checkout = project_config.enclosing_checkout(desk)
@@ -171,15 +201,24 @@ def prepare(
         raise NotStarted(_stuck(ctx, exploration, refused))
     try:
         snapshot = sources.snapshot(exploration, desk, version=ctx.config.runtime.version)
-    except OSError as e:
+        chosen = texts.choose(
+            snapshot,
+            desk,
+            turns=exploration_rounds.turns_of(ctx.conn, exploration.id),
+            advice="\n".join(m.body for m in explorations.pending_advice(ctx.conn, exploration.id)),
+        )
+    except (OSError, texts.ChangedError) as e:
         sources.clear(desk)
         # The error's own text, never its file's name: a name in a source is whatever anyone called a file.
-        why = e.strerror or type(e).__name__
+        why = (e.strerror or type(e).__name__) if isinstance(e, OSError) else str(e)
         raise NotStarted(_stuck(ctx, exploration, f"its sources could not be copied: {why}")) from None
     if not snapshot.readable:
         sources.clear(desk)
         raise NotStarted(_stuck(ctx, exploration, f"no source could be read: {snapshot.problems()}"))
-    model = agent_models.of_template(ctx.config.runtime.models, ctx.config.runtime.chore_cmd)
+    if not chosen.given:
+        sources.clear(desk)
+        raise NotStarted(_stuck(ctx, exploration, f"no file canopy could read of its sources {TOO_LARGE}"))
+    model = agent_models.of_template(ctx.config.runtime.models, template)
     started_at = db.format_time(now) if now is not None else db.now()
     try:
         with db.transaction(ctx.conn):
@@ -195,7 +234,7 @@ def prepare(
                 exploration.id,
                 run_id=run_id,
                 tick_id=tick_id,
-                sources_json=snapshot.to_json(),
+                sources_json=snapshot.to_json(given=chosen.given, too_large=chosen.too_large),
                 started_at=started_at,
             )
     except exploration_rounds.NotStarted as e:
@@ -207,7 +246,7 @@ def prepare(
         standing = exploration_rounds.standing_of(ctx.conn, made)
         prompt = render(ctx, exploration, made, standing)
         prompt_path, standing_path = prompt_file(log_path), standing_file(log_path)
-        logs.write_private(prompt_path, prompt)
+        logs.write_private(prompt_path, prompt + NOT_KEPT)
         logs.write_private(standing_path, standing.to_json())
     except (OSError, prompts.PromptError) as e:
         note = f"could not start the round: {e}"
@@ -217,8 +256,32 @@ def prepare(
     return Prepared(made, run_id, prompt, standing, desk, prompt_path, standing_path)
 
 
+def command(cfg: config.Config) -> str:
+    """Return the command template a round runs: `runtime.chore_cmd`, with the round's own agent in the chores' place.
+
+    So what the operator put around the chores' agent, a sandbox among it, is around a round's too, while the round's
+    reach is its own definition's, whatever the chores' allows (TRUST_MODEL T6).
+
+    Raises:
+        NotStarted: the command runs another agent than the chores', names more than one, or takes the prompt as an
+            argument.
+    """
+    template = cfg.runtime.chore_cmd
+    if not chore_start.runs_chore_agent(template):
+        raise NotStarted(OTHER_AGENT)
+    if invocation.agents_named(template) > 1:
+        raise NotStarted(TWO_AGENTS)
+    if PROMPT in template:
+        raise NotStarted(PROMPT_ARGUMENT)
+    return invocation.with_agent(template, agents.EXPLORATION)
+
+
 def prompt_file(log_path: Path) -> Path:
-    """Return the file holding a round's rendered prompt: beside its log at `log_path`, as `<run_id>.prompt`."""
+    """Return the file holding a round's rendered prompt: beside its log at `log_path`, as `<run_id>.prompt`.
+
+    It is the prompt without the text of the sources, which `round` adds as the agent starts in place of `NOT_KEPT`:
+    canopy keeps the file for as long as the log, and keeps no copy of a source.
+    """
     return log_path.with_suffix(".prompt")
 
 
@@ -237,7 +300,8 @@ def render(
 
     The question, the stopping rule, and the advice are the operator's, and given as instructions. The rest is data
     and given as JSON, each text of a round's with its hidden characters named: the brief, the last rounds, what was
-    read, and the sources as copied.
+    read, and the sources as copied, with the files the round is not given. The sources' text itself is not in it
+    (`texts.section`).
 
     Raises:
         PromptError: the prompt file cannot be rendered.
@@ -253,7 +317,7 @@ def render(
         "VERSION": str(version),
         "BRIEF": _data(json.loads(exploration_brief.stored(standing.brief))),
         "ROUNDS": _data(_rounds(conn, made)),
-        "LEDGER": _data(_ledger(conn, exploration.id, standing)),
+        "LEDGER": _data(_ledger(conn, exploration.id, exploration_rounds.hashes_of(made))),
         "SOURCES": _data(_sources(conn, made, standing)),
         "ROUND": str(made.n),
         "MAX_ROUNDS": str(exploration.max_rounds),
@@ -290,15 +354,22 @@ def _rounds(conn: sqlite3.Connection, made: records.ExplorationRound) -> list[di
     return shown
 
 
-def _ledger(conn: sqlite3.Connection, exploration_id: int, standing: Standing) -> dict[str, object]:
-    """Return what earlier rounds read, each file's newest read first, at most `MAX_LEDGER`, and the count left out."""
+def _ledger(
+    conn: sqlite3.Connection,
+    exploration_id: int,
+    copied: Mapping[str, Mapping[str, str]],
+) -> dict[str, object]:
+    """Return what earlier rounds read, each file's newest read first, at most `MAX_LEDGER`, and the count left out.
+
+    A file whose hash is not the one `copied` for this round, given to the round or not, is marked as changed.
+    """
     newest: dict[tuple[str, str], records.ExplorationRead] = {}
     for read in exploration_rounds.reads_of(conn, exploration_id):
         newest.setdefault((read.source, read.path), read)
     lines: list[dict[str, object]] = []
     for (source, path), read in list(newest.items())[:MAX_LEDGER]:
         line: dict[str, object] = {"source": source, "path": path, "gist": visible(read.gist)}
-        if standing.sources.get(source, {}).get(path) != read.sha256:
+        if copied.get(source, {}).get(path) != read.sha256:
             line["changed"] = True
         lines.append(line)
     return {"read": lines, "more": max(0, len(newest) - MAX_LEDGER)}
@@ -309,14 +380,25 @@ def _sources(
     made: records.ExplorationRound,
     standing: Standing,
 ) -> Sequence[dict[str, object]]:
-    """Return each source as copied for `made`, with its files no round read as they are now, `MAX_FRESH` in all."""
+    """Return each source as copied for `made`, with what of it the round is given, and what it is not.
+
+    That is how many files it is given, `fresh`, those of them no round read as they are now, `MAX_FRESH` over all the
+    sources, and the files it is not given: `too_large`, those no round can be, and `waiting`, the rest, together
+    `MAX_NOT_GIVEN` over all the sources. What is past a bound is counted, so nothing is left unsaid.
+    """
     read = {(r.source, r.path, r.sha256) for r in exploration_rounds.reads_of(conn, made.exploration_id)}
-    room = MAX_FRESH
+    room, naming = MAX_FRESH, MAX_NOT_GIVEN
+    copied = exploration_rounds.hashes_of(made)
     shown: list[dict[str, object]] = []
     for source in json.loads(made.sources_json):
         name = str(source["name"])
-        fresh = [path for path, sha in sorted(standing.sources.get(name, {}).items()) if (name, path, sha) not in read]
+        given = standing.sources.get(name, {})
+        fresh = [path for path, sha in sorted(given.items()) if (name, path, sha) not in read]
+        too_large = sorted(source["too_large"])
+        waiting = sorted(copied[name].keys() - given.keys() - set(too_large))
         listed, room = fresh[:room], max(0, room - len(fresh))
+        named_large, naming = too_large[:naming], max(0, naming - len(too_large))
+        named, naming = waiting[:naming], max(0, naming - len(waiting))
         shown.append(
             {
                 "name": name,
@@ -324,8 +406,13 @@ def _sources(
                 "bytes": source["bytes"],
                 "left_out": source["left_out"],
                 "problem": source["problem"],
+                "given": len(given),
                 "fresh": listed,
                 "fresh_more": len(fresh) - len(listed),
+                "too_large": named_large,
+                "too_large_more": len(too_large) - len(named_large),
+                "waiting": named,
+                "waiting_more": len(waiting) - len(named),
             },
         )
     return shown
@@ -359,7 +446,7 @@ def _held(ctx: Context) -> str | None:
 
 
 def _model_usable(ctx: Context, log: logs.TickAdapter) -> bool:
-    """Look the chore agent's chosen model up in the runtime's list, as a chore's start does (DESIGN §13).
+    """Look the model config chooses for the rounds, the chores', up in the runtime's list, as a chore's start does.
 
     One that cannot be used is never fallen back from: every round waits until it is back, and the wait is logged.
 

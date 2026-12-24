@@ -30,6 +30,7 @@ _OFFERED: Final[Mapping[str, tuple[Mapping[str, str], Sequence[str]]]] = {
     agents.PLANNER: ({"github": "some", "jira": "all"}, _READS),
     agents.REVIEWER: ({"github": "some", "jira": "all"}, _READS),
     agents.CHORE: ({"github": "all"}, _WRITES),
+    agents.EXPLORATION: ({}, ()),
 }
 
 

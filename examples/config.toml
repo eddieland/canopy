@@ -39,8 +39,8 @@ max_chores = 1
 # Runs of your one-off tasks (`canopy task submit`) at once, within max_workers; 0 starts none (DESIGN §36).
 # max_tasks = 1
 # Rounds of your explorations (`canopy exploration open`) at once, each a chore run, within max_chores; 0, the
-# default, starts none (DESIGN §47). Leave it at 0 for now: a round still runs as the chore agent, which can call the
-# read tools of your MCP servers, and an agent closed to them comes first (ROADMAP M78).
+# default, starts none (DESIGN §47). A round sends the text of the files you named to your model provider and has no
+# tool but its result. Leave it at 0 until the live check of ROADMAP M78 has passed.
 # max_explorations = 0
 # Slots in each repository's pool. `canopy workspace sync` makes and removes slots to match, and no run grows a pool
 # past it. Unset leaves the pools to treehouse's own max_trees (DESIGN §18).
@@ -76,7 +76,8 @@ worker_cmd   = '''env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent
     --title={title} {prompt}'''
 # A ticket you started with `canopy start` runs `private_worker_cmd`: worker_cmd's default with
 # `--agent canopy-worker-private`, an agent that cannot write to the tracker (DESIGN §22).
-# Chores run this unless they set their own `cmd` (DESIGN §19).
+# Chores run this unless they set their own `cmd` (DESIGN §19). An exploration's round runs it too, with its own agent
+# in canopy-chore's place, and only with no {prompt} in it: the prompt then goes on stdin, as by default (DESIGN §47).
 chore_cmd    = '''env OPENCODE_CONFIG_DIR={definitions_dir} opencode run --agent canopy-chore --format json
     --title={title} {prompt}'''
 # The planner writes a ticket's plan before its first implement, reading only (DESIGN §25).
@@ -144,7 +145,7 @@ worker_timeout_minutes = 45
 # planner = "provider/model"
 # reviewer = "provider/other-model@high"
 # overseer = "provider/model"
-# chore = "provider/model"      # every chore without a model of its own
+# chore = "provider/model"      # every chore without a model of its own, and your explorations' rounds
 
 # Optional: a ticket's workers on a model chosen by the size of its approved plan, in place of runtime.models.worker.
 # The first rule whose every fact holds chooses, once, at the ticket's first implement after its plan is approved; its

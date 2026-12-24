@@ -89,6 +89,10 @@ class ExplorationSource(Model):
     """How many files the newest round's copy of it held; None while no round has copied it."""
     left_out: int | None = None
     """How many files that copy left out: past a bound, not text, hidden, or behind a link. None as `files` is."""
+    given: int | None = None
+    """How many of `files` that round was given the text of; the rest wait for later rounds. None as `files` is."""
+    too_large: int | None = None
+    """How many of `files` no round can be given, each past what one round holds alone. None as `files` is."""
     problem: str | None = None
     """Why that round could not read it, in canopy's words; None when it could."""
 

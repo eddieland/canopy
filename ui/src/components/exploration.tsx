@@ -435,13 +435,24 @@ export function ExplorationSources({ sources }: { sources: ExplorationSource[] }
     )
 }
 
-// What the newest round's copy of a source held, in a few words.
+// What the newest round's copy of a source held, and what of it the round was given, in a few words. A copy whose every
+// file was given says no more: the counts are for the operator whose source is more than one round holds.
 function copiedText(source: ExplorationSource): string {
     if (source.files === null) {
         return 'not copied yet'
     }
     const files = source.files === 1 ? '1 file' : `${String(source.files)} files`
-    return source.left_out !== null && source.left_out > 0 ? `${files}, ${String(source.left_out)} left out` : files
+    const counts = [files]
+    if (source.left_out !== null && source.left_out > 0) {
+        counts.push(`${String(source.left_out)} left out`)
+    }
+    if (source.given !== null && source.given < source.files) {
+        counts.push(`${String(source.given)} given to the last round`)
+    }
+    if (source.too_large !== null && source.too_large > 0) {
+        counts.push(`${String(source.too_large)} too large for any round`)
+    }
+    return counts.join(', ')
 }
 
 /**

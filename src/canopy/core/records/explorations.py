@@ -62,8 +62,8 @@ class ExplorationRound(Row):
     tick_id: int | None
     #: The newest of the operator's advice when it started; None when there was none.
     message_id: int | None
-    #: The snapshot of its sources it read, a JSON array of `{"name", "digest", "files", "bytes", "left_out",
-    #: "problem"}`.
+    #: The snapshot of its sources, a JSON array of `{"name", "digest", "files", "bytes", "left_out", "problem",
+    #: "hashes", "given", "too_large"}`: what canopy copied, and which files' text the round was given.
     sources_json: str
     #: What it had to do beside its own next step, `{"answer": [message ids], "refute": key or null, "prune": bool}`.
     duties_json: str

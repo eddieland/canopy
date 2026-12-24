@@ -11,6 +11,8 @@ took it, and where the exploration stands is derived here in code, from typed co
 from __future__ import annotations
 
 import json
+from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
@@ -19,6 +21,7 @@ from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Mapping
 
     from canopy.core.exploration_brief import Brief
     from canopy.core.exploration_result import Report, Standing
@@ -40,6 +43,26 @@ _RUN_STATUS: Final = {
     RoundOutcome.FAILED: ChoreRunStatus.FAILED,
     RoundOutcome.REFUSED: ChoreRunStatus.UNKNOWN,
 }
+
+
+@dataclass(frozen=True)
+class Turns:
+    """Whose turn it is among the files of an exploration's sources, from what its earlier rounds were given."""
+
+    #: How many rounds that left a report canopy kept were given each file as it is now, by source, path, and sha256.
+    used: Mapping[tuple[str, str, str], int]
+    #: The round each file, by source and path, has waited since: the last one given it, whatever it held then and
+    #: however the round ended, or, for one no round was given, the round before the first that could have been.
+    waited_since: Mapping[tuple[str, str], int]
+    #: The last round there was, which a file no round saw has waited since; 0 for none.
+    last: int
+
+    def key(self, source: str, path: str, sha: str) -> tuple[int, int]:
+        """Return what orders the file: used least as it is first, then waiting longest.
+
+        By the wait, a file that changes every day, or a new one every day, cannot hold back one that never changes.
+        """
+        return self.used.get((source, path, sha), 0), self.waited_since.get((source, path), self.last)
 
 
 class NotStarted(Exception):  # noqa: N818  (an outcome the tick logs, not an error)
@@ -85,6 +108,37 @@ def reads_of(conn: sqlite3.Connection, exploration_id: int) -> list[records.Expl
 def hashes_of(found: records.ExplorationRound) -> dict[str, dict[str, str]]:
     """Return each source's files with their hashes as round `found`'s snapshot holds them, by the source's name."""
     return {str(s["name"]): dict(s.get("hashes") or {}) for s in json.loads(found.sources_json)}
+
+
+def given_of(found: records.ExplorationRound) -> dict[str, dict[str, str]]:
+    """Return the files whose text round `found` was given, with their hashes, by the source's name (DESIGN §47).
+
+    Never more than its snapshot holds: the files past what one round's message holds were copied, and not given.
+    """
+    named = {str(s["name"]): frozenset(s.get("given") or ()) for s in json.loads(found.sources_json)}
+    return {
+        source: {path: sha for path, sha in files.items() if path in named[source]}
+        for source, files in hashes_of(found).items()
+    }
+
+
+def turns_of(conn: sqlite3.Connection, exploration_id: int) -> Turns:
+    """Return which files exploration `exploration_id`'s rounds were given, which decides whose turn is next (§47)."""
+    used: Counter[tuple[str, str, str]] = Counter()
+    waited_since: dict[tuple[str, str], int] = {}
+    n = 0
+    for found in explorations.rounds_of(conn, exploration_id):
+        given = given_of(found)
+        for source, files in hashes_of(found).items():
+            for path, sha in files.items():
+                if path in given[source]:
+                    waited_since[source, path] = found.n
+                    if found.outcome not in _NOTHING:
+                        used[source, path, sha] += 1
+                else:
+                    waited_since.setdefault((source, path), n)
+        n = found.n
+    return Turns(used, waited_since, n)
 
 
 def due(conn: sqlite3.Connection, now: datetime) -> list[records.Exploration]:
@@ -178,15 +232,16 @@ def begin(
 def standing_of(conn: sqlite3.Connection, found: records.ExplorationRound) -> Standing:
     """Return what the running round `found` starts from, read from what canopy itself recorded (DESIGN §47).
 
-    The brief's newest version, every key ruled out, the round's snapshot, the files earlier rounds read, and the
-    duties its row holds. `settle` holds the round's report to this, never to a file an agent could reach.
+    The brief's newest version, every key ruled out, the files whose text the round was given, the files earlier
+    rounds read, and the duties its row holds. `settle` holds the round's report to this, never to a file an agent could
+    reach.
     """
     duties = json.loads(found.duties_json)
     _, brief = current(conn, found.exploration_id)
     earlier = [r for r in reads_of(conn, found.exploration_id) if r.round_id != found.id]
     return exploration_result.Standing(
         brief=brief,
-        sources=hashes_of(found),
+        sources=given_of(found),
         read=frozenset((r.source, r.path) for r in earlier),
         advice=tuple(int(i) for i in duties.get("answer", ())),
         refute=duties.get("refute"),

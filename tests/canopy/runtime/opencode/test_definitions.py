@@ -306,17 +306,19 @@ def test_a_pattern_that_matches_a_known_tracker_tool_is_left_out(agent: str) -> 
     assert rules == ISSUE_DENIALS.replace('  "*list_issues*": deny\n', "")
 
 
+#: The agents whose definition is rendered with the store's server: an exploration's round denies every server's tools.
+STORE_AGENTS: Final = [name for name in definitions.agent_names() if name != agents.EXPLORATION]
 #: A store on a server called `louvre` that the public worker publishes to (DESIGN §38).
 STORE: Final = agents.Publishing("louvre", ("artifact_publish", "thread_resolve"), frozenset({agents.WORKER}))
 
 
-@pytest.mark.parametrize("agent", definitions.agent_names())
+@pytest.mark.parametrize("agent", STORE_AGENTS)
 def test_without_a_store_each_definition_stays_as_shipped(agent: str) -> None:
     bundled = (resources.agents_dir() / f"{agent}.md").read_text()
     assert definitions.render_artifacts(bundled, agent, None) == bundled
 
 
-@pytest.mark.parametrize("agent", definitions.agent_names())
+@pytest.mark.parametrize("agent", STORE_AGENTS)
 def test_the_store_is_denied_whole_and_only_a_publishing_agent_gets_its_tools_and_skill(agent: str) -> None:
     bundled = (resources.agents_dir() / f"{agent}.md").read_text()
     rendered = definitions.render_artifacts(bundled, agent, STORE)
