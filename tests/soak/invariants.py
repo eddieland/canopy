@@ -335,7 +335,7 @@ def no_slot_goes_back_on_lost_objects(world: World) -> Iterator[str]:
             yield f"slot {slot['path']} was returned on a commit only run {row['run']}'s own objects held"
 
 
-@invariant("DESIGN §8: no ref a pool's slots share names a commit only a run's own objects held")
+@invariant("DESIGN §24: no remote-tracking ref, which a pool's slots share, names a commit only a run's objects held")
 def no_shared_ref_names_lost_objects(world: World) -> Iterator[str]:
     for slot in slots(world) if world.sandboxed else []:
         listed = procs.SubprocessRunner().run([*REFS_THERE], cwd=Path(slot["path"]))
