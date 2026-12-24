@@ -33,6 +33,7 @@ BROKEN_REASONS: Final[AbstractSet[str]] = frozenset(
         "model_missing",
         "review_failed",
         "review_limit",
+        "runtime_failing",
         "unknown_result",
         "unpushed",
         "worker_failed",

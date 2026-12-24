@@ -175,6 +175,9 @@ it as the CLI does. The ones you'll meet most:
   and **Allow one more** on its page grants it another run.
 - `cooldown`: a resume for failed checks alone waits `policy.ci_cooldown_minutes` after the last run that worked on
   CI. A resume with review comments or your reply goes at once, and fixes the build on the way.
+- `runtime_failing`: off until you set `policy.outage_runs`. When that many runs in a row die in the agent's runtime
+  before their agents do a thing, on two tickets or more, it isn't the tickets: no run starts for
+  `policy.outage_hold_minutes`, 30 by default, and then one goes ahead of the rest to see if it lives.
 - `running`: one run per ticket, a worker's or a planner's. A second one would only argue with the first.
 
 And the guard that never lifts: canopy never approves or merges a PR, and never moves a ticket to Done. Those stay

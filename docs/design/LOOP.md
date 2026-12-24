@@ -154,9 +154,10 @@ base wait; one that ran none cost nothing and leaves the count as it was, unless
 (step 4), which starts the count again as the overseer's run would have. The timer is the overseer's second look at
 what it was left and waited on, since the polls see the rest; its runs on a quiet queue then come cold (§40). Whatever
 pacing chose, the wait ends at the earliest harness gate ahead: the CI cooldown's end (§8), a chore coming due (§19), a
-PR head settling (§21), or a notice lapsing (§8); a gate already open sets no deadline, so it cannot make the loop
-spin. A run ending ends the wait, so a long wait never sits on canopy's own work, and the world, such as CI going red,
-is seen within a poll. Each tick records whether it was idle and what ended the wait before it, for spend (§11).
+PR head settling (§21), a notice lapsing (§8), or the hold while the agent's runtime fails ending (§15); a gate already
+open sets no deadline, so it cannot make the loop spin. A run ending ends the wait, so a long wait never sits on
+canopy's own work, and the world, such as CI going red, is seen within a poll. Each tick records whether it was idle and
+what ended the wait before it, for spend (§11).
 
 ## 7. Ticket phases and next actions
 

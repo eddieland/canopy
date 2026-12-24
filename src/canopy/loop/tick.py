@@ -398,6 +398,7 @@ def _render(
         chores=chores,
         reviews=reviews,
         notices=notice.recent(ctx.conn, now),
+        outage=policy.outage(ctx.conn, ctx.config, now),
         private=private,
         operator=operator,
         planned=planned,

@@ -13,28 +13,15 @@ import pytest
 
 from canopy.core import health
 from canopy.core.vocab import Decider, RunStatus
+from canopy.loop import pacing
 from canopy.runs import policy
-from tests.canopy.helpers import Script, waits, worker_does
-from tests.canopy.scenario_helpers import Scenario, Ticked, dispatches
+from tests.canopy.helpers import Script, context, waits, worker_does
+from tests.canopy.scenario_helpers import RATE_LIMITED, Scenario, Ticked, dispatches, limited
 
-#: An `error` event's `error` that either runtime names as `RATE_LIMITED`: OpenCode 1 by its `name` and `data`'s
-#: message, 2 by its `type` and message.
-ERROR: Final = {
-    "name": "RateLimitError",
-    "type": "RateLimitError",
-    "message": "Too many requests.",
-    "data": {"message": "Too many requests."},
-}
-RATE_LIMITED: Final = "RateLimitError: Too many requests."
 #: The worker's note when the runtime fails it before it starts work.
 NOTE: Final = f"the worker reported no result; the runtime reported {RATE_LIMITED}"
 
 pytestmark = pytest.mark.usefixtures("git_pool")
-
-
-def limited() -> Script:
-    """The worker's runtime fails it before its first tool call, spending nothing, and reports a rate limit."""
-    return worker_does(result="", exit_code=1, step_cost="0", errors=json.dumps([ERROR]))
 
 
 def outage(scenario: Scenario, *keys: str) -> None:
@@ -78,11 +65,49 @@ def test_the_workspace_is_told_while_it_holds_and_the_run_after_it_tries_again(s
     assert scenario.run(dispatches("PROJ-5")).status == RunStatus.DONE
 
 
+def test_the_overseer_is_told_of_the_hold_while_it_stands(scenario: Scenario) -> None:
+    outage(scenario, "PROJ-1", "PROJ-2", "PROJ-3")
+    every = waits("PROJ-1", "PROJ-2", "PROJ-3")
+    scenario.tick(*every, dry_run=True)
+    ctx = context(scenario.env)
+    held = policy.outage(ctx.conn, ctx.config, datetime.now(UTC))
+    assert held is not None
+    assert scenario.state()["dispatches_held"] == {"until": f"{held.until:%Y-%m-%dT%H:%MZ}"}
+
+    scenario.time_passes(minutes=31)
+    scenario.tick(*every, dry_run=True)
+    assert "dispatches_held" not in scenario.state()
+    probe = scenario.starts(dispatches("PROJ-4"), worker=limited())
+    scenario.tick(*every, *waits("PROJ-4"), dry_run=True)
+    assert scenario.state()["dispatches_held"] == {"probe_run": probe.row.id}
+    probe.finishes()
+
+
+def test_the_end_of_the_hold_is_a_gate_and_one_that_ended_is_none(scenario: Scenario) -> None:
+    """What the hold kept back goes as it ends, not at the end of a wait that idle ticks made long (DESIGN §6)."""
+    outage(scenario, "PROJ-1", "PROJ-2", "PROJ-3")
+    ctx = context(scenario.env)
+    now = datetime.now(UTC)
+    held = policy.outage(ctx.conn, ctx.config, now)
+    assert held is not None
+    assert pacing.gate(ctx, now) == held.until
+    assert pacing.gate(ctx, held.until) is None
+
+
 def test_a_probe_that_fails_the_same_way_holds_again(scenario: Scenario) -> None:
     outage(scenario, "PROJ-1", "PROJ-2", "PROJ-3")
     scenario.time_passes(minutes=31)
     scenario.run(dispatches("PROJ-4"), worker=limited())
     assert scenario.refuses(dispatches("PROJ-5"))[0][0] == f"refused:{policy.RUNTIME_FAILING}"
+
+
+def test_a_probe_whose_process_died_holds_nothing_once_a_tick_closes_it(scenario: Scenario) -> None:
+    """Its row says it runs until a tick sees that it does not, so the hold is never longer than that."""
+    outage(scenario, "PROJ-1", "PROJ-2", "PROJ-3")
+    scenario.time_passes(minutes=31)
+    scenario.starts(dispatches("PROJ-4"), worker=limited()).dies()
+    scenario.tick(*waits("PROJ-1", "PROJ-2", "PROJ-3", "PROJ-4"))
+    assert scenario.run(dispatches("PROJ-5")).status == RunStatus.DONE
 
 
 def test_a_wait_from_the_hold_is_not_repeated_once_it_ends(scenario: Scenario) -> None:

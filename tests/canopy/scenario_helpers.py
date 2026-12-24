@@ -234,6 +234,16 @@ BLOCKER_BRANCH: Final = "agent/PROJ-9-base"
 #: refusal says why, the story keeps whole.
 TOLD_LINES: Final = 2
 
+#: An `error` event's `error` that either runtime names as `RATE_LIMITED`: OpenCode 1 by its `name` and `data`'s
+#: message, 2 by its `type` and message.
+_RATE_LIMIT: Final = {
+    "name": "RateLimitError",
+    "type": "RateLimitError",
+    "message": "Too many requests.",
+    "data": {"message": "Too many requests."},
+}
+RATE_LIMITED: Final = "RateLimitError: Too many requests."
+
 #: How long a held worker, or a test waiting on one, waits before it gives up.
 HOLD_TIMEOUT: Final = 60
 #: How long a test waits on a chore run to end.
@@ -1181,6 +1191,11 @@ def asks(question: str = QUESTION) -> Script:
 def fails(summary: str = "could not build") -> Script:
     """The worker pushes nothing and reports it failed, saying `summary`."""
     return worker_does(result=json.dumps({"status": "failed", "summary": summary}))
+
+
+def limited() -> Script:
+    """The worker's runtime fails it before its first tool call, spending nothing, and reports a rate limit."""
+    return worker_does(result="", exit_code=1, step_cost="0", errors=json.dumps([_RATE_LIMIT]))
 
 
 def reads_messages(worker: Script) -> Script:
