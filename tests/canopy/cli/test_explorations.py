@@ -13,9 +13,19 @@ from unittest import mock
 
 import pytest
 
-from canopy.core import explorations
-from canopy.core.vocab import ExplorationStatus, RoundOutcome
-from tests.canopy.exploration_helpers import FLAT, QUESTION, a_round, a_version, answered
+from canopy.core import exploration_brief, explorations, records
+from canopy.core.exploration_brief import Brief
+from canopy.core.vocab import Confidence, ExplorationStatus, RoundOutcome
+from tests.canopy.exploration_helpers import (
+    FLAT,
+    QUESTION,
+    a_round,
+    a_version,
+    answered,
+    brief,
+    candidate,
+    dead_end,
+)
 from tests.canopy.helpers import in_run, present
 from tests.canopy.scenario_helpers import Scenario
 
@@ -41,6 +51,18 @@ def open_one(scenario: Scenario, notes: Path, *args: str) -> str:
 def a_message(scenario: Scenario) -> int:
     """The id of the newest advice to exploration 1."""
     return explorations.advice_of(scenario.conn, 1)[-1].id
+
+
+def revises(scenario: Scenario, found: Brief) -> None:
+    """A round of exploration 1 that revised its brief to `found`, kept as its next version."""
+    row = a_version(scenario.conn, a_round(scenario.conn, 1, outcome=RoundOutcome.REVISED), leading=found.leading)
+    kept = records.update(records.ExplorationBrief).set(brief_json=exploration_brief.stored(found))
+    kept.where("id = ?", row.id).run(scenario.conn)
+
+
+def seen(scenario: Scenario) -> int:
+    """The version of exploration 1's brief the operator has read."""
+    return present(explorations.get(scenario.conn, 1)).seen_version
 
 
 # Opening and listing
@@ -178,13 +200,14 @@ def test_an_exploration_is_shown_with_its_rounds_and_its_advice_answered_or_not(
     answered(scenario.conn, second, cache, "Read: its key holds the date,\nso every night misses.")
     scenario.operator("reply", REF, "Ignore the Windows builders.")
     a_round(scenario.conn, 1, outcome=None)
+    assert explorations.mark_read(scenario.conn, 1) == 1
     scenario.time_passes(hours=2)
     shown = scenario.operator("show", REF).out
     assert shown.startswith(
         f"{REF}: open, opened 2h ago via cli\n"
         "  a round every 1d\n"
         "  budget 3 of 20 rounds, $0.25 of $5.00 (1 of its rounds reported a cost)\n"
-        "  brief at version 1; you have read none\n"
+        "  brief at version 1; you have read version 1\n"
         "\nQuestion:\n"
         f"    {QUESTION}\n"
         "\nDone when:\n"
@@ -241,6 +264,82 @@ def test_an_exploration_that_does_not_stand_open_is_shown_with_why(scenario: Sce
 
 def test_showing_an_exploration_canopy_does_not_have_fails(scenario: Scenario) -> None:
     assert "canopy has no exploration:4" in scenario.operator("show", "exploration:4", code=1).err
+
+
+# Reading the brief
+
+#: The brief a first round leaves, and what a second makes of it: the cache leads, and the runners are ruled out.
+FIRST: Final = brief(candidates=[candidate("cache"), candidate("runners")])
+SECOND: Final = brief(
+    "The cache is rebuilt every night.",
+    leading="cache",
+    confidence=Confidence.MEDIUM,
+    candidates=[candidate("cache")],
+    dead_ends=[dead_end("runners", "Slow runners\x1b[2J", why="the runners were idle")],
+)
+
+
+def test_the_brief_is_printed_and_reading_the_newest_marks_it_read(scenario: Scenario, notes: Path) -> None:
+    """The first line says which version of how many; the rest is the brief as canopy renders it."""
+    open_one(scenario, notes)
+    assert (
+        scenario.operator("exploration", "brief", REF).out == f"{REF} has no brief yet: its first round writes one.\n"
+    )
+    revises(scenario, FIRST)
+    revises(scenario, SECOND)
+    said = scenario.operator("exploration", "brief", REF).out
+    assert said.startswith(f"{REF}'s brief, version 2 of 2, now marked read\n\n## What we think now\n\n")
+    assert "\x1b" not in said
+    assert said.endswith("## Dead ends\n\n- Slow runners<U+001B>\\[2J (`runners`): the runners were idle\n")
+    assert seen(scenario) == 2
+
+
+def test_peeking_at_the_brief_or_reading_an_earlier_version_marks_nothing_read(scenario: Scenario, notes: Path) -> None:
+    """`--peek` reads the newest and `--version` the one named, and the operator has still read none."""
+    open_one(scenario, notes)
+    revises(scenario, FIRST)
+    revises(scenario, SECOND)
+    peeked = scenario.operator("exploration", "brief", REF, "--peek").out
+    assert peeked.startswith(f"{REF}'s brief, version 2 of 2\n\n## What we think now\n\n> The cache is rebuilt")
+    earlier = scenario.operator("exploration", "brief", REF, "--version", "1").out
+    assert earlier.startswith(f"{REF}'s brief, version 1 of 2\n\n## What we think now\n\n")
+    assert earlier.endswith("## Dead ends\n\nNone yet.\n")
+    assert seen(scenario) == 0
+    refused = scenario.operator("exploration", "brief", REF, "--version", "3", code=1).err
+    assert f"{REF}'s brief has no version 3; its newest is version 2" in refused
+    assert "canopy has no exploration:4" in scenario.operator("exploration", "brief", "exploration:4", code=1).err
+    assert "exploration brief refused (bad_ref)" in scenario.operator("exploration", "brief", "task:1", code=1).err
+
+
+def test_inside_a_run_the_brief_is_read_and_never_marked_read(scenario: Scenario, notes: Path) -> None:
+    """An agent cannot hide a change of view from the operator: only `--peek` reads there (TRUST_MODEL T1)."""
+    open_one(scenario, notes)
+    revises(scenario, FIRST)
+    with in_run(7):
+        assert "exploration brief refused (inside_run)" in scenario.operator("exploration", "brief", REF, code=1).err
+        assert scenario.operator("exploration", "brief", REF, "--peek").out.startswith(
+            f"{REF}'s brief, version 1 of 1\n",
+        )
+    assert seen(scenario) == 0
+
+
+def test_showing_an_exploration_says_what_changed_since_the_version_last_read(scenario: Scenario, notes: Path) -> None:
+    """The digest's lines are shown while a version is newer than the one read, a title of the brief's on one line."""
+    open_one(scenario, notes)
+    revises(scenario, FIRST)
+    scenario.operator("exploration", "brief", REF)
+    assert "New since you last read" not in scenario.operator("show", REF).out
+    revises(scenario, SECOND)
+    shown = scenario.operator("show", REF).out
+    assert "\x1b" not in shown
+    assert (
+        "\nNew since you last read (version 1 -> 2):\n"
+        "  Leading idea: The cache idea, where there was none\n"
+        "  Confidence: medium, was low\n"
+        "  Ruled out: Slow runners [2J (the runners were idle)\n"
+        "  Rounds since: 1\n"
+        "\nSources (1):\n"
+    ) in shown
 
 
 # Advising

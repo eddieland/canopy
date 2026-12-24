@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Final
 import click
 
 from canopy.cli.common import CliError, open_context
-from canopy.core import conversation, exploration_budget, explorations
+from canopy.core import conversation, exploration_brief, exploration_budget, exploration_versions, explorations
 from canopy.core.items import age
 from canopy.core.vocab import ExplorationStatus
 from canopy.infra import logs
@@ -159,10 +159,46 @@ def cmd_exploration_budget(click_ctx: click.Context, ref: str, rounds: int | Non
     return 0
 
 
+@exploration_group.command("brief")
+@click.argument("ref", metavar="exploration:N")
+@click.option("--version", type=int, metavar="N", help="An earlier version of it, by its number. Marks nothing read.")
+@click.option("--peek", is_flag=True, help="Read the newest version without marking it read.")
+@click.pass_context
+def cmd_exploration_brief(click_ctx: click.Context, ref: str, version: int | None, *, peek: bool) -> int:
+    """Print exploration exploration:N's brief: what it thinks now, its candidates, open questions, and dead ends.
+
+    Reading the newest version marks it read, so `canopy show` then says what changed since; `--peek` and
+    `--version` mark nothing.
+    """
+    exploration_id = _exploration(ref, "brief")
+    ctx = open_context(click_ctx)
+    if explorations.get(ctx.conn, exploration_id) is None:
+        raise CliError(f"canopy has no {_ref(exploration_id)}")
+    marks = version is None and not peek
+    try:
+        read = explorations.mark_read if marks else explorations.newest_version
+        newest = read(ctx.conn, exploration_id)
+    except conversation.Refused as r:
+        raise CliError(f"exploration brief refused ({r.guard}): {r.reason}; --peek reads it") from None
+    if not newest:
+        click.echo(f"{_ref(exploration_id)} has no brief yet: its first round writes one.")
+        return 0
+    shown = newest if version is None else version
+    brief = exploration_versions.at(ctx.conn, exploration_id, shown)
+    if brief is None:
+        raise CliError(f"{_ref(exploration_id)}'s brief has no version {shown}; its newest is version {newest}")
+    marked = ", now marked read" if marks else ""
+    click.echo(f"{_ref(exploration_id)}'s brief, version {shown} of {newest}{marked}\n")
+    # The brief is a model's text, rendered as text; no character of it moves the cursor.
+    click.echo(printable(exploration_brief.render(brief)), nl=False)
+    return 0
+
+
 def show(ctx: Context, exploration_id: int) -> None:
     """Print exploration `exploration_id`: where it stands, its question, its sources, each round, and its advice.
 
-    Each word of the operator's advice is shown with the answer a round gave it beneath, or that none has yet.
+    What its brief changed since the version the operator last read is said beneath its question, while one is
+    newer. Each word of the operator's advice is shown with the answer a round gave it beneath, or that none has yet.
 
     Raises:
         CliError: canopy has no such exploration.
@@ -182,6 +218,12 @@ def show(ctx: Context, exploration_id: int) -> None:
     _show_text("Question", found.question)
     if found.until is not None:
         _show_text("Done when", found.until)
+    digest = exploration_versions.digest(ctx.conn, found.id)
+    if digest.version > digest.since and digest.lines:
+        click.echo(f"\nNew since you last read (version {digest.since} -> {digest.version}):")
+        for line in digest.lines:
+            # Titles in a line are the brief's, a model's text.
+            click.echo(f"  {one_line(line)}")
     sources = explorations.sources_of(found)
     click.echo(f"\nSources ({len(sources)}):")
     for source in sources:
