@@ -84,12 +84,12 @@ Each rule answers one way an exploration goes wrong:
   out; an idea refuted no longer leads. canopy checks that the attempt is there, not that it was a good one: that
   is the operator's reading, and later a critic's (Open).
 
-What a round did is typed, never read out of its prose. A run of rounds that bring nothing new that canopy counts,
-no file not read before, no evidence, candidate, or question added or closed, the leading idea and its confidence as
-they were, leaves the exploration stuck, and the reason says which it was: rounds that failed or were refused, or
-rounds that found nothing new. So a broken setup is never heard as quiet. An exploration is **stuck** when it
-cannot go on without the operator: a round said so, with its question; no source could be read; or a rule above
-stopped it.
+What a round did is typed, never read out of its prose. A run of rounds that bring nothing new that canopy counts, no
+file not read before, no evidence, candidate, or question added or closed, the leading idea and its confidence as they
+were, leaves the exploration stuck, and the reason says which it was: rounds that failed or were refused, or rounds
+that found nothing new, and how many were which when both. So a broken setup is never heard as quiet. An exploration
+is **stuck** when it cannot go on without the operator: a round said so, with its question; no source could be read;
+or a rule above stopped it.
 
 ### Advice
 
