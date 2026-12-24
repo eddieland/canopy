@@ -1263,7 +1263,7 @@ def _fixtures(conn: sqlite3.Connection, root: Path) -> None:
     _models(conn)
 
 
-#: What a tick says of an agent's runtime that fails (`policy.Outage.detail`), as the item's detail and the refusal's.
+#: What a tick says of an agent's runtime that fails (`policy.Outage.detail`), as its item's detail.
 FAILING: Final = (
     "the last 3 runs ended with an error from the runtime before their agent made a tool call or spent anything, on "
     "ABC-100, ABC-103, so the agent's runtime may be failing; no run is dispatched until 2026-10-08T10:20:00.000Z, and "
@@ -1311,9 +1311,8 @@ def _decisions(conn: sqlite3.Connection) -> None:
             "wait",
             "no new commit since the last review",
         ),
-        # Last, though tick 1's, so the others keep their ids: the runtime was failing then (DESIGN §15), and no more.
+        # Last, though tick 1's, so the others keep their ids: the runtime was failing then (DESIGN §15), not now.
         (1, -120, None, None, None, None, f"attention:{policy.RUNTIME_FAILING}", FAILING),
-        (1, -120, "ABC-103", None, None, None, f"refused:{policy.RUNTIME_FAILING}", FAILING),
     )
     for tick_id, when, key, repo, chore, pr, action, rationale in decisions:
         records.insert(
