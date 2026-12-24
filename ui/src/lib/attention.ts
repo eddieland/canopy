@@ -19,7 +19,8 @@ const MODEL_REASONS = new Set(['model_missing', 'model_list_failed'])
 const MODELS_COMMAND = 'canopy models'
 
 // Reasons raised because something broke: a run, a run refused its model, a chore, a review, the overseer's `canopy`,
-// or the disk (§14). A reason not named here or below, the overseer's phase-table reasons included, is `other`.
+// the disk, or the agent's runtime (§14). A reason not named here or below, the overseer's phase-table reasons
+// included, is `other`.
 const FAILED = new Set([
     ...MODEL_REASONS,
     'crashed',
@@ -32,6 +33,7 @@ const FAILED = new Set([
     'review_limit',
     'canopy_unavailable',
     'disk_low',
+    'runtime_failing',
     'epic_plan_failed',
 ])
 

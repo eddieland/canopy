@@ -90,6 +90,7 @@ _SLOTS: Final[Mapping[str, str]] = {
             "review_late",
             "review_limit",
             "review_rebuttal",
+            "runtime_failing",
         ),
         "stuck",
     ),

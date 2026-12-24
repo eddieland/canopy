@@ -56,7 +56,7 @@ from canopy.core.context import db_path
 from canopy.core.items import Item
 from canopy.core.vocab import Decider, NumberedItem, PassReason, ReviewItem, RunKind, RunStatus
 from canopy.infra import resources
-from canopy.runs import epic_runs
+from canopy.runs import epic_runs, policy
 from canopy.runtime.report import ModelList
 from canopy.serve.backend import Backend, Granted, Limit, Reloading
 from canopy.serve.mock import (
@@ -1268,6 +1268,14 @@ def _fixtures(conn: sqlite3.Connection, root: Path) -> None:
     _models(conn)
 
 
+#: What a tick says of an agent's runtime that fails (`policy.Outage.detail`), as its item's detail.
+FAILING: Final = (
+    "the last 3 runs ended with an error from the runtime before their agent made a tool call or spent anything, on "
+    "ABC-100, ABC-103, so the agent's runtime may be failing; no run is dispatched until 2026-10-08T10:20:00.000Z, and "
+    "the run after that is let through to try it (run 36 is the newest to fail)"
+)
+
+
 def _decisions(conn: sqlite3.Connection) -> None:
     decisions = (
         # tick, at, ticket, repo, chore, pr, action, rationale
@@ -1308,6 +1316,8 @@ def _decisions(conn: sqlite3.Connection) -> None:
             "wait",
             "no new commit since the last review",
         ),
+        # Last, though tick 1's, so the others keep their ids: the runtime was failing then (DESIGN §15), not now.
+        (1, -120, None, None, None, None, f"attention:{policy.RUNTIME_FAILING}", FAILING),
     )
     for tick_id, when, key, repo, chore, pr, action, rationale in decisions:
         records.insert(

@@ -68,6 +68,7 @@ class OverseerState(TypedDict):
     It has `chores` only when chores are configured, `reviews` only when reviews are on, `notices` only when the
     operator set a notice lately, `harness` only when the harness decided a ticket this tick, and `dispatches_to_come`
     only when it dispatches after the overseer (DESIGN §37).
+    `dispatches_held` is there only while the agent's runtime looks to be failing (DESIGN §15).
     `observations` is the world as the connectors last read it (DESIGN §35). As rendered, `tickets` leave out every
     key, at any depth, whose value is null or an empty list or object, as the overseer's prompt says once.
     """
@@ -86,6 +87,7 @@ class OverseerState(TypedDict):
     chores: NotRequired[list[ChoreSummary]]
     reviews: NotRequired[ReviewsSection]
     notices: NotRequired[list[NoticeState]]
+    dispatches_held: NotRequired[HoldState]
     attention: list[OpenItem]
     observations: ObservationsState
     capacity: CapacityState
@@ -265,6 +267,13 @@ class NoticeState(TypedDict):
     in_force: bool
 
 
+class HoldState(TypedDict):
+    """Why every dispatch is refused `runtime_failing` (DESIGN §15): until when, or the run that tries the runtime."""
+
+    until: NotRequired[str]
+    probe_run: NotRequired[int]
+
+
 def build(
     config: Config,
     repo_root: Path,
@@ -292,6 +301,7 @@ def build(
     chores: list[ChoreSummary],
     reviews: ReviewsSection | None,
     notices: Sequence[Notice] = (),
+    outage: policy.Outage | None = None,
     private: Mapping[str, conversation.PrivateSection] | None = None,
     operator: Mapping[str, conversation.OperatorSection] | None = None,
     planned: Mapping[str, plans.PlanState] | None = None,
@@ -315,19 +325,19 @@ def build(
     configured chores with a `when` (DESIGN §19, §37); with none, the block has no `chores` key, exactly as before
     chores existed. `notices` are the operator's notices in force or ended lately (`notice.recent`), newest
     first; the block keeps an ended one only while a check it may hold could stand (`_notices`), and with none, has no
-    `notices` key. `private` holds each private ticket's conversation state, by
-    key (DESIGN §22); a public ticket has no `private` key. `operator` holds a public ticket's operator messages
-    newer than its message cursor, by key; a ticket without any has no `operator` key (DESIGN §7, D089). `planned`
-    holds a ticket's plan, by key: whether it needs one, its plan attempts and limit, and its newest plan's id,
-    status, and time, never its text (DESIGN §25); a ticket plans do not touch has no `plan` key. `feedback_planned`
-    holds a ticket's feedback plan, by key, likewise; a ticket feedback plans do not touch has no `feedback_plan` key
-    (DESIGN §32). `attention` is the open items the overseer recorded (`attention.for_overseer`), so it sees what
-    leaving one out drops (ROADMAP M28). `operator_sent` holds, by PR, the comments
-    and reviews the operator sent through canopy (`drafts.sent_by_pr`); a unit whose PR has none has no
-    `operator_sent` key (DESIGN §29). `observations` is what the connectors last read of every ticket the block lists
-    or the query returned, each subject fresh, stale, or unobserved (`observations.section`, DESIGN §35). `numbered`
-    holds the items the cursors name, by journal number. `relabeled` holds, by key, when a queue label was added to a
-    ticket after its latest run found it not authorized (`relabel.lifted`): its run's `relabeled_at`.
+    `notices` key. `outage` is the failing runtime that holds every dispatch (`policy.outage`); with none, the block has
+    no `dispatches_held` key. `private` holds each private ticket's conversation state, by key (DESIGN §22); a public
+    ticket has no `private` key. `operator` holds a public ticket's operator messages newer than its message cursor, by
+    key; a ticket without any has no `operator` key (DESIGN §7, D089). `planned` holds a ticket's plan, by key: whether
+    it needs one, its plan attempts and limit, and its newest plan's id, status, and time, never its text (DESIGN §25);
+    a ticket plans do not touch has no `plan` key. `feedback_planned` holds a ticket's feedback plan, by key, likewise;
+    a ticket feedback plans do not touch has no `feedback_plan` key (DESIGN §32). `attention` is the open items the
+    overseer recorded (`attention.for_overseer`), so it sees what leaving one out drops (ROADMAP M28). `operator_sent`
+    holds, by PR, the comments and reviews the operator sent through canopy (`drafts.sent_by_pr`); a unit whose PR has
+    none has no `operator_sent` key (DESIGN §29). `observations` is what the connectors last read of every ticket the
+    block lists or the query returned, each subject fresh, stale, or unobserved (`observations.section`, DESIGN §35).
+    `numbered` holds the items the cursors name, by journal number. `relabeled` holds, by key, when a queue label was
+    added to a ticket after its latest run found it not authorized (`relabel.lifted`): its run's `relabeled_at`.
 
     Returns:
         The state block's JSON, before it is rendered.
@@ -453,6 +463,8 @@ def build(
         # The operator's notices, in force or lately ended: a failed check that ran while one was in force, and that it
         # explains, is held, not fixed (DESIGN §7).
         **({"notices": shown} if shown else {}),
+        # Why a dispatch would be refused whatever the ticket, so the overseer waits rather than asks (DESIGN §15).
+        **({"dispatches_held": _hold(outage)} if outage is not None else {}),
         # What the overseer keeps on the attention list by recording it again: leaving one out resolves it (§14).
         "attention": attention or [],
         # What changes every tick comes last, after what changes rarely, for a runtime that caches part of a message
@@ -767,6 +779,15 @@ def _by_unit(reviews: ReviewsSection, tickets: Sequence[TicketState]) -> object:
         rest = {k: v for k, v in pr.items() if k not in {"url", "ticket"}}
         prs.append(pr if repo is None else {"ticket": pr["ticket"], "repo": repo, **rest})
     return _compact({**reviews, "prs": prs})
+
+
+def _hold(outage: policy.Outage) -> HoldState:
+    """What holds every dispatch, as the state block carries it.
+
+    Returns:
+        The run that tries the runtime, once one does, else when the hold ends.
+    """
+    return {"until": db.format_time(outage.until)} if outage.probe is None else {"probe_run": outage.probe}
 
 
 def _notices(

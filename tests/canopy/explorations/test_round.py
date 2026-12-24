@@ -347,6 +347,21 @@ def test_the_round_runs_the_chores_agent_with_the_chores_server_alone(
     assert present(chore_runs.get_chore_run(ctx.conn, prepared.run_id)).status == ChoreRunStatus.OK
 
 
+def test_a_round_started_before_the_chores_command_changed_runs_no_other_agent(
+    scenario: Scenario,
+    tmp_path: Path,
+) -> None:
+    ctx = context(scenario.env)
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES))
+    prepared = start.prepare(ctx, exploration, tick_id=None)
+    ran = len(agent_runs(scenario.agent_log))
+    scenario.configures(runtime={"chore_cmd": ctx.config.runtime.chore_cmd.replace("canopy-chore", "my-agent")})
+    main(["_explore", str(prepared.round.id)], runner=InlineRunner())
+    settled = present(exploration_rounds.get(ctx.conn, prepared.round.id))
+    assert (settled.outcome, settled.summary) == (RoundOutcome.FAILED, start.OTHER_AGENT)
+    assert len(agent_runs(scenario.agent_log)) == ran
+
+
 def test_the_result_tool_refuses_mid_run_what_the_harness_would(scenario: Scenario, tmp_path: Path) -> None:
     ctx = context(scenario.env)
     exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES))

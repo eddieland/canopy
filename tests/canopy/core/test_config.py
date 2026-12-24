@@ -524,6 +524,11 @@ def test_required_keys_name_both_files(canopy_env: CanopyEnv) -> None:
         ("[runtime]\nmax_run_cost_usd = 0\n", "greater than 0"),
         ("[runtime]\nmax_run_cost_usd = -2.5\n", "greater than 0"),
         ("[runtime]\nmax_run_cost_usd = true\n", "valid number"),
+        ("[policy]\noutage_runs = 1\n", "must be 0, which is off, or at least 2"),
+        ("[policy]\noutage_runs = 21\n", "less than or equal to 20"),
+        ("[policy]\noutage_runs = -1\n", "greater than or equal to 0"),
+        ("[policy]\noutage_hold_minutes = 0\n", "greater than or equal to 1"),
+        ("[policy]\noutage_hold_minutes = 1441\n", "less than or equal to 1440"),
         # A silence as long as a timeout could never end a run first: the shortest, the overseer's 15, and each other.
         (
             "[runtime]\nstall_minutes = 15\n",
@@ -648,6 +653,17 @@ def test_max_run_cost_usd_is_off_by_default_and_private(canopy_env: CanopyEnv) -
     assert load(canopy_env.root, canopy_env.user_file).runtime.max_run_cost_usd == 10
     canopy_env.append_shared("\n[runtime]\nmax_run_cost_usd = 2.5\n")
     with pytest.raises(ConfigError, match=r"runtime\.max_run_cost_usd is private and cannot be set in the workspace"):
+        load(canopy_env.root, canopy_env.user_file)
+
+
+def test_the_outage_guard_is_off_by_default_and_private(canopy_env: CanopyEnv) -> None:
+    policy = load(canopy_env.root, canopy_env.user_file).policy
+    assert (policy.outage_runs, policy.outage_hold_minutes) == (0, 30)
+    canopy_env.configure(canopy_env.user_file, {"policy": {"outage_runs": 3, "outage_hold_minutes": 60}})
+    policy = load(canopy_env.root, canopy_env.user_file).policy
+    assert (policy.outage_runs, policy.outage_hold_minutes) == (3, 60)
+    canopy_env.append_shared("\n[policy]\noutage_runs = 2\n")
+    with pytest.raises(ConfigError, match=r"policy\.outage_runs is private and cannot be set in the workspace"):
         load(canopy_env.root, canopy_env.user_file)
 
 
