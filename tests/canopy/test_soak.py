@@ -177,6 +177,10 @@ def _no_capacity_check() -> AbstractContextManager[Any]:
     return mock.patch.object(dispatch, "_check_capacity", autospec=True, return_value=None)
 
 
+def _no_disk_check() -> AbstractContextManager[Any]:
+    return mock.patch.object(tick, "_check_disk", autospec=True, return_value=None)
+
+
 def _no_attempts_counted() -> AbstractContextManager[Any]:
     return mock.patch.object(policy, "attempts", autospec=True, return_value={})
 
@@ -330,6 +334,12 @@ SABOTAGED: Final = [
         [Step((FILES, FILES, FILES)), Step((Event("worker", ("slow",)),)), Step()],
         "capacity_holds",
         id="capacity",
+    ),
+    pytest.param(
+        _no_disk_check,
+        [Step((FILES,)), Step((Event("disk_low"),)), Step()],
+        "no_run_starts_on_a_full_disk",
+        id="the free disk",
     ),
     pytest.param(
         _no_attempts_counted,

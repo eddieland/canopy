@@ -151,6 +151,16 @@ def capacity_holds(world: World) -> Iterator[str]:
         yield f"{running} worker runs are running, and capacity.max_workers is {world.settings.max_workers}"
 
 
+@invariant("DESIGN §15: a tick that finds too little free disk starts no run, of a ticket, a task, or an epic's plan")
+def no_run_starts_on_a_full_disk(world: World) -> Iterator[str]:
+    last = world.ticks[-1] if world.ticks else None
+    if last is None or not last.disk_low:
+        return
+    for table in ("runs", "task_runs", "epic_runs"):
+        for row in rows(world, f"SELECT id FROM {table} WHERE tick_id = ?", last.tick_id):  # noqa: S608  (a constant)
+            yield f"tick {last.tick_id} found the disk nearly full, and started run {row['id']} of `{table}`"
+
+
 @invariant("DESIGN §6 step 3: a run whose own process is gone is closed by the next tick's reconcile")
 def no_run_outlives_its_process(world: World) -> Iterator[str]:
     last = world.ticks[-1] if world.ticks else None
