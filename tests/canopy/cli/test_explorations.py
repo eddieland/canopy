@@ -103,11 +103,30 @@ def test_a_dash_reads_the_question_from_stdin(scenario: Scenario, notes: Path) -
         (("--rounds", "0"), "(bad_budget): a budget is 1 to 500 rounds, not 0"),
         (("--usd", "0"), "(bad_budget): a budget in dollars is a number above 0, not 0.0"),
         (("--source", "notes=/srv/other"), "(bad_source): source 'notes' names /srv/other, and none is there"),
+        (
+            ("--source", "notes=~nosuchuser/x"),
+            "(bad_source): source 'notes' names a path that cannot be looked at: Could not determine home",
+        ),
+        (
+            ("--source", f"notes={'a' * 300}"),
+            "(bad_source): source 'notes' names a path that cannot be looked at: File name too long",
+        ),
         (("--source", "My Notes=."), "(bad_source): a source's name matches"),
         (("--source", "notes=."), "(bad_source): the source name 'notes' is given twice"),
         (("--until", " "), "(bad_until): the stopping rule is not one canopy keeps: its text is blank"),
     ],
-    ids=["no cadence", "too often", "no rounds", "no dollars", "no such path", "a bad name", "a name twice", "blank"],
+    ids=[
+        "no cadence",
+        "too often",
+        "no rounds",
+        "no dollars",
+        "no such path",
+        "no such home",
+        "a name too long",
+        "a bad name",
+        "a name twice",
+        "blank",
+    ],
 )
 def test_an_exploration_canopy_cannot_keep_is_refused(
     scenario: Scenario,
@@ -165,7 +184,7 @@ def test_an_exploration_is_shown_with_its_rounds_and_its_advice_answered_or_not(
         f"{REF}: open, opened 2h ago via cli\n"
         "  a round every 1d\n"
         "  budget 3 of 20 rounds, $0.25 of $5.00 (1 of its rounds reported a cost)\n"
-        "  brief at version 1; you have read version 1\n"
+        "  brief at version 1; you have read none\n"
         "\nQuestion:\n"
         f"    {QUESTION}\n"
         "\nDone when:\n"

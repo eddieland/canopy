@@ -254,10 +254,16 @@ def _resolved(source: explorations.Source) -> explorations.Source:
     """Return `source` with its path made absolute, as the journal keeps it: `~` expanded, links followed.
 
     Raises:
-        CliError: nothing is at the path.
+        CliError: nothing is at the path, or it cannot be looked at.
     """
-    path = Path(source.path).expanduser().resolve()
-    if not path.exists():
+    try:
+        path = Path(source.path).expanduser().resolve()
+        there = path.exists()
+    except (OSError, RuntimeError) as e:
+        said = e.strerror if isinstance(e, OSError) else e
+        why = f"source {source.name!r} names a path that cannot be looked at: {said}"
+        raise CliError(f"exploration open refused (bad_source): {why}") from None
+    if not there:
         raise CliError(f"exploration open refused (bad_source): source {source.name!r} names {path}, and none is there")
     return explorations.Source(source.name, str(path))
 
