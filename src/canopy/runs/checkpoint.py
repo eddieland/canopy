@@ -33,6 +33,10 @@ class SetupError(Exception):
     """A git step before or after the agent failed, or something else the run needed before its agent started."""
 
 
+class TimedOutError(SetupError):
+    """A git step was ended at its timeout, so whatever it asked of origin may still be done."""
+
+
 @dataclass(frozen=True)
 class Start:
     """Where a run's slot started: HEAD's commit, how many entries HEAD's reflog then had, and origin's branch.
@@ -85,7 +89,8 @@ class Git:
             git's result.
 
         Raises:
-            SetupError: git could not start, or timed out.
+            SetupError: git could not start.
+            TimedOutError: git timed out.
         """
         try:
             result = self.runner.run(
@@ -99,7 +104,7 @@ class Git:
         except procs.ProcError as e:
             raise SetupError(f"{self.where}git {_step(args)}: {e}") from e
         if result.timed_out:
-            raise SetupError(f"{self.where}git {_step(args)} timed out")
+            raise TimedOutError(f"{self.where}git {_step(args)} timed out")
         return result
 
     def ok(self, *args: str) -> bool:
@@ -265,6 +270,7 @@ def push_kick(git: Git, branch: str, head: str) -> None:
 
     Raises:
         SetupError: the push failed, as when origin's branch moved since.
+        TimedOutError: the push timed out, and origin may still take it.
     """
     pushed = _push(git, branch, head)
     if not pushed.ok:
