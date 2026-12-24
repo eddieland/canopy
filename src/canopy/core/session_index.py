@@ -284,7 +284,12 @@ def read_only(state_dir: Path) -> Iterator[sqlite3.Connection]:
     Raises:
         sqlite3.Error: there is no index, or it cannot be read.
     """
-    conn = sqlite3.connect(f"{path(state_dir).absolute().as_uri()}?mode=ro", uri=True, timeout=5.0)
+    conn = sqlite3.connect(
+        f"{path(state_dir).absolute().as_uri()}?mode=ro",
+        uri=True,
+        timeout=5.0,
+        factory=sql.Connection,
+    )
     try:
         yield conn
     finally:
@@ -390,7 +395,7 @@ def _current(state_dir: Path, setting: str) -> sqlite3.Connection | None:
 def _connect(state_dir: Path) -> sqlite3.Connection:
     at = path(state_dir)
     at.touch(mode=0o600)
-    conn = sqlite3.connect(at, timeout=5.0)
+    conn = sqlite3.connect(at, timeout=5.0, factory=sql.Connection)
     try:
         # A cache: what a crash loses is read again.
         sql.execute(conn, sql.frag("PRAGMA journal_mode = WAL"))

@@ -83,7 +83,7 @@ repository's `AGENTS.md` still applies and holds the rules that span the codebas
   before the last row. A query of some columns, or of a join, is read as a `records.View` defined beside it, its query
   started by `records.view`, which selects the view's fields by name or the columns written out; a table's rows with
   a column or two beside them are a subclass of its row type, as `db.ShownRun` is of `records.Run`. Nothing outside
-  `core/orm.py` fetches a cursor's rows or names `sqlite3.Row`; `tests/canopy/test_layers.py` fails otherwise.
+  `canopy_sql.orm` fetches a cursor's rows or names `sqlite3.Row`; `tests/canopy/test_layers.py` fails otherwise.
 - Every table has a row type, and a new table gets its row type in the PR that adds it, in its domain's module of
   `core/records/`. `tests/canopy/core/test_records.py` holds each row type to its table, so a migration that adds a
   column to a typed table adds the field too. A status, kind, or phase column is a field of its `core/vocab.py` enum, so

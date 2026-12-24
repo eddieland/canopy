@@ -249,7 +249,7 @@ def _snippet(text: str, words: Sequence[str]) -> list[Mark]:
         return []
     picked = flat[:MAX_SNIPPET]
     terms = [_term(w) for w in words]
-    with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+    with contextlib.closing(sqlite3.connect(":memory:", factory=sql.Connection)) as conn:
         sql.execute(conn, sql.frag("CREATE VIRTUAL TABLE t USING fts5(body, tokenize='porter unicode61')"))
         sql.execute(conn, sql.frag("INSERT INTO t (body) VALUES (?)", flat))
         snippet = (

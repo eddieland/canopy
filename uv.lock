@@ -18,6 +18,7 @@ members = [
     "eddieland-canopy-mcp",
     "eddieland-canopy-notify-slack",
     "eddieland-canopy-sandbox",
+    "eddieland-canopy-sql",
 ]
 
 [[package]]
@@ -235,6 +236,7 @@ dependencies = [
     { name = "eddieland-canopy-mcp" },
     { name = "eddieland-canopy-notify-slack" },
     { name = "eddieland-canopy-sandbox" },
+    { name = "eddieland-canopy-sql" },
     { name = "fastapi" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-sdk" },
@@ -278,6 +280,7 @@ requires-dist = [
     { name = "eddieland-canopy-mcp", editable = "packages/canopy-mcp" },
     { name = "eddieland-canopy-notify-slack", editable = "packages/canopy-notify-slack" },
     { name = "eddieland-canopy-sandbox", editable = "packages/canopy-sandbox" },
+    { name = "eddieland-canopy-sql", editable = "packages/canopy-sql" },
     { name = "fastapi", specifier = ">=0.165.0" },
     { name = "opentelemetry-api", specifier = ">=1.45.2" },
     { name = "opentelemetry-sdk", specifier = ">=1.45.1" },
@@ -394,6 +397,10 @@ requires-dist = [
 [[package]]
 name = "eddieland-canopy-sandbox"
 source = { editable = "packages/canopy-sandbox" }
+
+[[package]]
+name = "eddieland-canopy-sql"
+source = { editable = "packages/canopy-sql" }
 
 [[package]]
 name = "editorconfig-checker"
