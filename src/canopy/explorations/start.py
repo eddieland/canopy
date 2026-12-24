@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from canopy.chores import history
+from canopy.chores import start as chore_start
 from canopy.core import (
     agent_models,
     chore_runs,
@@ -49,6 +50,8 @@ MAX_FRESH: Final = 40
 MAX_ROUNDS_SHOWN: Final = 5
 #: The suffix of the file beside a round's log that holds what its report is held to (`exploration_result.Standing`).
 STANDING_SUFFIX: Final = ".standing"
+#: Why no round starts while the chores' command runs another agent: a round's reach is that agent's (TRUST_MODEL T6).
+OTHER_AGENT: Final = "`runtime.chore_cmd` does not run `canopy-chore`, the one agent a round is given to"
 
 
 class NotStarted(Exception):  # noqa: N818  (an outcome the tick logs, not an error)
@@ -92,7 +95,8 @@ def start_due(ctx: Context, tick_id: int, log: logs.TickAdapter) -> list[Started
 
     Serialized with dispatches and chore runs by the dispatch lock, so two cannot both pass a capacity check. An
     exploration whose budget is used up is left `spent` and starts nothing; one no source of which can be read or
-    copied, or whose desk a git checkout encloses, is left `stuck`. A round the capacity holds waits for a later tick,
+    copied, or whose desk a git checkout encloses, is left `stuck`, as each is while `runtime.chore_cmd` runs another
+    agent than canopy's. A round the capacity holds waits for a later tick,
     and records nothing. One exploration's failure, whatever it is, never keeps the others' rounds from starting.
 
     Returns:
@@ -153,10 +157,12 @@ def prepare(
         The round, ready for `canopy _explore`.
 
     Raises:
-        NotStarted: a git checkout encloses its desk, its sources could not be copied, or none of them holds a file
-            canopy copies, each of which leaves it `stuck`; it is no longer open, or a round of it runs; or the prompt
-            could not be rendered or written, which closes the round `failed`.
+        NotStarted: the chores' command runs another agent, a git checkout encloses its desk, its sources could not be
+            copied, or none of them holds a file canopy copies, each of which leaves it `stuck`; it is no longer open,
+            or a round of it runs; or the prompt could not be rendered or written, which closes the round `failed`.
     """
+    if not chore_start.runs_chore_agent(ctx.config.runtime.chore_cmd):
+        raise NotStarted(_stuck(ctx, exploration, OTHER_AGENT))
     desk = sources.desk_of(ctx.state_dir, exploration.id)
     # Before anything is copied: the runtime would take the checkout as the round's project (TRUST_MODEL T4).
     checkout = project_config.enclosing_checkout(desk)

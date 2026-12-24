@@ -229,3 +229,19 @@ def test_sources_that_cannot_be_copied_leave_it_stuck_and_the_others_still_start
         "its sources could not be copied: No space left on device",
     )
     assert present(explorations.get(ctx.conn, broken.id)).status is ExplorationStatus.OPEN
+
+
+def test_no_round_starts_while_the_chores_command_runs_another_agent(
+    scenario: Scenario,
+    tmp_path: Path,
+    spawned: list[list[str]],
+) -> None:
+    """A round's reach is `canopy-chore`'s: an agent of the operator's may hold a shell, so none is given a round."""
+    cmd = context(scenario.env).config.runtime.chore_cmd
+    scenario.configures(runtime={"chore_cmd": cmd.replace("canopy-chore", "my-agent")})
+    ctx = allowed(scenario)
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES))
+    assert start_due(ctx) == []
+    assert (spawned, explorations.rounds_of(ctx.conn, exploration.id)) == ([], [])
+    found = present(explorations.get(ctx.conn, exploration.id))
+    assert (found.status, found.status_reason) == (ExplorationStatus.STUCK, start.OTHER_AGENT)

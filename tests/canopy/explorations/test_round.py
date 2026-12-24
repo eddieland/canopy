@@ -268,9 +268,10 @@ def test_what_a_round_left_as_its_process_died_goes_but_never_a_running_rounds_c
     prepared = start.prepare(ctx, exploration, tick_id=None)
     copies, lifelock = prepared.desk / sources.SOURCES_DIR, prepared.prompt_path.with_suffix(".lock")
     lifelock.touch()
-    # Settled in the journal alone: the process died before it cleared the desk and dropped its lifelock.
-    exploration_rounds.settle(ctx.conn, prepared.round.id, first(), note="")
-    assert copies.is_dir()
+    # The tick died after it copied the next round's sources and before it recorded the round.
+    exploration_round.settle(ctx, prepared.round.id, first())
+    assert not copies.exists(), "a round's copies go as it is settled"
+    copies.mkdir()
     assert exploration_round.settle_dead(ctx, log) == []
     assert (lifelock.exists(), copies.exists()) == (False, False)
     # The next round runs on the same desk: the first one's lifelock, left again, takes none of its copies.
@@ -278,6 +279,48 @@ def test_what_a_round_left_as_its_process_died_goes_but_never_a_running_rounds_c
     lifelock.touch()
     assert exploration_round.settle_dead(ctx, log) == []
     assert (lifelock.exists(), copies.is_dir()) == (False, True)
+    # Nor does the first one's process, should it settle its round again.
+    exploration_round.settle(ctx, prepared.round.id, None)
+    assert copies.is_dir()
+    # A stopped exploration's are gone too, though no round of it follows to empty the desk.
+    exploration_round.stop_running(ctx, exploration.id)
+    explorations.stop(ctx.conn, exploration.id)
+    copies.mkdir()
+    exploration_round.settle_dead(ctx, log)
+    assert not copies.exists()
+
+
+def test_a_round_whose_process_dies_as_it_settles_is_settled_by_the_next_tick(
+    ctx: Context,
+    exploration: records.Exploration,
+) -> None:
+    prepared = start.prepare(ctx, exploration, tick_id=None)
+    dies = mock.patch.object(exploration_rounds, "settle", autospec=True, side_effect=KeyboardInterrupt)
+    with dies, pytest.raises(KeyboardInterrupt):
+        exploration_round.settle(ctx, prepared.round.id, first())
+    assert not (prepared.desk / sources.SOURCES_DIR).exists()
+    log = logs.for_tick(None)
+    chore_reconcile.run(ctx, log)
+    assert exploration_round.settle_dead(ctx, log) == [prepared.round.id]
+
+
+def test_a_stop_kills_a_process_that_claims_the_round_as_it_is_stopped(
+    ctx: Context,
+    exploration: records.Exploration,
+) -> None:
+    prepared = start.prepare(ctx, exploration, tick_id=None)
+    clear = sources.clear
+
+    def claims(desk: Path) -> None:
+        assert db.claim_run(ctx.conn, "chore_runs", prepared.run_id, 424242)
+        clear(desk)
+
+    with (
+        mock.patch.object(sources, "clear", autospec=True, side_effect=claims),
+        mock.patch.object(exploration_round.procs, "kill_group", autospec=True) as kill,
+    ):
+        exploration_round.stop_running(ctx, exploration.id)
+    assert [call.args for call in kill.call_args_list] == [(424242,)]
 
 
 def test_the_round_runs_the_chores_agent_with_the_chores_server_alone(

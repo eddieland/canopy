@@ -13,7 +13,7 @@ from canopy.explorations import round as exploration_round
 from canopy.infra import procs
 from canopy.loop import pacing, repeat
 from tests.canopy.exploration_helpers import QUESTION, a_round, advised, opened, sourced
-from tests.canopy.helpers import FakeTime, console, context, last_tick, overseer_does
+from tests.canopy.helpers import FakeTime, console, context, last_tick, overseer_does, present
 from tests.canopy.scenario_helpers import Scenario
 
 FILES: Final = {"a.md": "the cache misses nightly"}
@@ -48,26 +48,72 @@ def test_no_round_starts_with_too_little_free_disk(scenario: Scenario, tmp_path:
     assert explorations.rounds_of(scenario.conn, exploration.id) == []
 
 
-def test_only_the_operators_acts_on_an_open_exploration_wake_the_loop_and_only_while_rounds_may_start(
+def test_what_makes_a_round_due_at_once_wakes_the_loop_and_only_while_rounds_may_start(
     scenario: Scenario,
     tmp_path: Path,
 ) -> None:
-    before = db.format_time(datetime.now(UTC) - timedelta(minutes=1))
-    exploration = opened(scenario.conn, QUESTION, sourced(tmp_path, FILES))
-    assert not pacing.explorations_moved(context(scenario.env), before), "off, which no round is waited for"
+    conn = scenario.conn
+
+    def moved() -> bool:
+        """Whether the operator asked for a round this minute; then a minute passes."""
+        since = db.format_time(datetime.now(UTC) - timedelta(seconds=30))
+        asked = pacing.explorations_moved(ctx, since)
+        scenario.time_passes(minutes=1)
+        return asked
+
+    exploration = opened(conn, QUESTION, sourced(tmp_path, FILES), max_rounds=1)
+    ctx = context(scenario.env)
+    assert not moved(), "off, which no round is waited for"
+    conn.execute("UPDATE explorations SET opened_at = ?", (db.now(),))
     scenario.configures(capacity={"max_explorations": 1})
     ctx = context(scenario.env)
-    assert pacing.explorations_moved(ctx, before)
-    # Later than all of that, a round or canopy leaves it stuck: that asks for no round.
-    scenario.conn.execute("UPDATE explorations SET opened_at = ?, status_at = ?", (OLD, OLD))
-    assert not pacing.explorations_moved(ctx, before)
-    explorations.set_status(scenario.conn, exploration.id, ExplorationStatus.STUCK, "a round asks you a question")
-    assert not pacing.explorations_moved(ctx, before)
-    # The operator's reply opens it again.
+    assert moved()
+    assert not moved(), "once"
+    a_round(conn, exploration.id)
+    explorations.set_status(conn, exploration.id, ExplorationStatus.SPENT, "it has run 1 of its 1 rounds")
+    assert not moved()
+    # More budget opens it again, and its next round waits for its time, as any does.
+    explorations.set_budget(conn, exploration.id, max_rounds=3)
+    assert not moved()
+    advised(conn, exploration.id, "Look at the nightly's log.")
+    assert moved()
+    # A round that began since took the advice with it.
+    advised(conn, exploration.id, "And at the disk.")
+    a_round(conn, exploration.id)
+    conn.execute("UPDATE exploration_rounds SET message_id = (SELECT max(id) FROM messages) WHERE n = 2")
+    assert not moved()
+    explorations.stop(conn, exploration.id)
+    assert not moved()
+
+
+def test_a_budget_that_lets_waiting_advice_be_read_wakes_the_loop(scenario: Scenario, tmp_path: Path) -> None:
+    scenario.configures(capacity={"max_explorations": 1})
+    exploration = opened(scenario.conn, QUESTION, sourced(tmp_path, FILES), max_rounds=1)
+    a_round(scenario.conn, exploration.id)
+    explorations.set_status(scenario.conn, exploration.id, ExplorationStatus.SPENT, "it has run 1 of its 1 rounds")
     advised(scenario.conn, exploration.id, "Look at the nightly's log.")
-    assert pacing.explorations_moved(ctx, before)
-    explorations.stop(scenario.conn, exploration.id)
-    assert not pacing.explorations_moved(ctx, before)
+    scenario.time_passes(minutes=1)
+    since = db.format_time(datetime.now(UTC) - timedelta(seconds=30))
+    ctx = context(scenario.env)
+    assert not pacing.explorations_moved(ctx, since)
+    explorations.set_budget(scenario.conn, exploration.id, max_rounds=2)
+    assert pacing.explorations_moved(ctx, since)
+
+
+def test_advice_sent_while_a_tick_works_is_not_missed(scenario: Scenario, tmp_path: Path) -> None:
+    """A tick starts its rounds before it reads the journal: advice between the two waits for the next tick's."""
+    scenario.configures(capacity={"max_explorations": 1})
+    exploration = opened(scenario.conn, QUESTION, sourced(tmp_path, FILES))
+    a_round(scenario.conn, exploration.id)
+    scenario.time_passes(minutes=5)
+    scenario.tick(dry_run=True)
+    tick = last_tick(scenario.conn)
+    ctx = context(scenario.env)
+    assert not pacing.explorations_moved(ctx, present(tick.read_at))
+    advised(scenario.conn, exploration.id, "Look at the nightly's log.")
+    scenario.conn.execute("UPDATE messages SET at = ?", (tick.started_at,))
+    scenario.conn.execute("UPDATE ticks SET started_at = ?", (OLD,))
+    assert pacing.explorations_moved(ctx, present(tick.read_at))
 
 
 def test_advice_ends_the_loops_wait(scenario: Scenario, tmp_path: Path) -> None:
