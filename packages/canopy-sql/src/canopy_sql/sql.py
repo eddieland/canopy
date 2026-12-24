@@ -2,7 +2,7 @@
 
 Every query a program makes is built here and run through `execute` or `execute_many`. A statement is written clause
 by clause, in SQL, and each clause's text is a `LiteralString`: SQL written in the program's code, never a string built
-at run time. A value goes in as a `?` and is bound by sqlite3; a piece of SQL built elsewhere, a
+at run time. A value goes in as a `?` and is bound by the driver; a piece of SQL built elsewhere, a
 subquery or a condition, goes in as a `{}` and keeps its own values. A table or column name chosen at run time comes
 from a `Literal` type, which the type checker holds to the names it lists, or through `name`, which takes only an
 identifier. So no clause can carry text that came from outside the program's code, and the type checker
@@ -22,20 +22,27 @@ finished by each caller. A statement run once per row, by `execute_many`, takes 
 
 A clause's text is read for its slots once, the first time it is used, and kept: a program writes each in its code, so
 there are a few hundred, and a query built on every call pays for its values alone.
+
+What this module writes itself, SQLite and Postgres both read, but for a clause whose method says which has it. What a
+program writes in a clause is as portable as the program makes it. A statement runs on a `Connection`: a
+`sqlite3.Connection` as it is, or a few lines over a psycopg one, which puts `for_psycopg` between the two.
 """
 
 from __future__ import annotations
 
 import functools
 import re
-import sqlite3
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import Field, dataclass
+from datetime import datetime
 from enum import Enum
-from typing import Any, ClassVar, Final, LiteralString, Self, override
+from typing import Any, ClassVar, Final, LiteralString, Protocol, Self, override
 
-#: A value sqlite3 binds to a `?`. A `StrEnum` member is a `str`, and a `bool` an `int`.
+#: A value every driver binds to a `?`. A `StrEnum` member is a `str`, and a `bool` an `int`.
 type Value = str | int | float | bytes | None
+#: A value only some bind, so it goes in a `{}`, by `value`: a time, or a JSON object. A `?` refuses one to the type
+#: checker, as sqlite3 would bind a `datetime` as text of its own format, whatever the column holds.
+type Rich = datetime | Mapping[str, object]
 
 
 class PerRow(Enum):
@@ -47,7 +54,7 @@ class PerRow(Enum):
 #: A value bound from each row a statement is run for, by `execute_many`, in the order the `ROW`s appear.
 ROW: Final = PerRow.ROW
 #: What a fragment binds to its `?`s: a value, or a `ROW` that `execute_many` fills.
-type Bound = Value | PerRow
+type Bound = Value | Rich | PerRow
 
 
 class Composable:
@@ -93,6 +100,51 @@ class Fragment(Composable):
         return self
 
 
+class Cursor(Protocol):
+    """What a statement run gives back, as sqlite3's cursor and psycopg's both are."""
+
+    @property
+    def description(self) -> Sequence[Any] | None:
+        """The columns its rows have, each a sequence whose first item is the column's name."""
+        ...
+
+    @property
+    def rowcount(self) -> int:
+        """How many rows the statement wrote."""
+        ...
+
+    def fetchone(self) -> tuple[Any, ...] | None:
+        """The next row, or None."""
+        ...
+
+    def fetchall(self) -> list[Any]:
+        """The rows not read yet."""
+        ...
+
+    def close(self) -> None:
+        """End the statement."""
+        ...
+
+    def __iter__(self) -> Iterator[Any]:
+        """Each row not read yet."""
+        ...
+
+
+class Connection[C: Cursor](Protocol):
+    """What a statement runs on: a `sqlite3.Connection`, or a program's own over another driver.
+
+    It is given the SQL with a `?` per value, and its cursor gives each row as a tuple.
+    """
+
+    def execute(self, text: str, params: Sequence[Any], /) -> C:
+        """Run `text`, binding `params`."""
+        ...
+
+    def executemany(self, text: str, params: Iterable[Sequence[Any]], /) -> C:
+        """Run `text` once for each of `params`."""
+        ...
+
+
 def frag(text: LiteralString, *args: Arg) -> Fragment:
     """Build a piece of SQL from `text`, filling its `?`s with values and its `{}`s with pieces of SQL.
 
@@ -103,6 +155,15 @@ def frag(text: LiteralString, *args: Arg) -> Fragment:
         The fragment.
     """
     return _fill(text, args)
+
+
+def value(held: Rich) -> Fragment:
+    """Return a `?` bound to a time or a JSON object, for a `{}`, where the program's `Connection` binds one.
+
+    Returns:
+        The value, as a fragment.
+    """
+    return Fragment("?", (held,))
 
 
 def name(identifier: LiteralString) -> Fragment:
@@ -120,22 +181,26 @@ def name(identifier: LiteralString) -> Fragment:
 def in_(column: LiteralString, values: Collection[Value]) -> Fragment:
     """Return `column IN (?, ...)`, a `?` per value.
 
-    No values give `IN ()`, which SQLite reads as matching nothing.
+    No values give a condition that is false: only SQLite reads `IN ()`.
 
     Returns:
         The condition.
     """
+    if not values:
+        return _NEVER
     return Fragment(f"{column} IN ({', '.join('?' * len(values))})", tuple(values))
 
 
 def not_in(column: LiteralString, values: Collection[Value]) -> Fragment:
     """Return `column NOT IN (?, ...)`, a `?` per value.
 
-    No values give `NOT IN ()`, which SQLite reads as matching every row. A NULL in `column` matches neither.
+    No values give a condition that is true, of a NULL in `column` too; with any, a NULL matches neither.
 
     Returns:
         The condition.
     """
+    if not values:
+        return _ALWAYS
     return Fragment(f"{column} NOT IN ({', '.join('?' * len(values))})", tuple(values))
 
 
@@ -145,7 +210,7 @@ def any_of(*conditions: Composable) -> Fragment:
     Returns:
         The condition.
     """
-    return _joined(" OR ", conditions, empty="0")
+    return _joined(" OR ", conditions, empty=_NEVER)
 
 
 def all_of(*conditions: Composable) -> Fragment:
@@ -154,7 +219,7 @@ def all_of(*conditions: Composable) -> Fragment:
     Returns:
         The condition.
     """
-    return _joined(" AND ", conditions, empty="1")
+    return _joined(" AND ", conditions, empty=_ALWAYS)
 
 
 def union(*selects: Composable, every: bool = False) -> Fragment:
@@ -166,10 +231,14 @@ def union(*selects: Composable, every: bool = False) -> Fragment:
         The compound select.
 
     Raises:
-        ValueError: One of `selects` has an ORDER BY, LIMIT, or OFFSET of its own, which SQLite refuses there.
+        ValueError: One of `selects` has an ORDER BY, LIMIT, OFFSET, or lock of its own, which neither database takes
+            there.
     """
-    if any(isinstance(s, Select) and (s.order or s.row_limit is not None or s.row_offset is not None) for s in selects):
-        msg = "a select in a UNION may not have its own ORDER BY, LIMIT, or OFFSET"
+    if any(
+        isinstance(s, Select) and (s.order or s.lock or s.row_limit is not None or s.row_offset is not None)
+        for s in selects
+    ):
+        msg = "a select in a UNION may not have its own ORDER BY, LIMIT, OFFSET, or lock"
         raise ValueError(msg)
     return _joined(" UNION ALL " if every else " UNION ", selects, empty=None, parenthesize=False)
 
@@ -230,7 +299,7 @@ def delete(table: LiteralString) -> Delete:
     return Delete(table=name(table))
 
 
-def execute(conn: sqlite3.Connection, statement: Composable) -> sqlite3.Cursor:
+def execute[C: Cursor](conn: Connection[C], statement: Composable) -> C:
     """Run `statement` on `conn`.
 
     Returns:
@@ -246,7 +315,7 @@ def execute(conn: sqlite3.Connection, statement: Composable) -> sqlite3.Cursor:
     return conn.execute(built.text, built.params)
 
 
-def execute_many(conn: sqlite3.Connection, statement: Composable, rows: Iterable[Sequence[Value]]) -> sqlite3.Cursor:
+def execute_many[C: Cursor](conn: Connection[C], statement: Composable, rows: Iterable[Sequence[Value]]) -> C:
     """Run `statement` on `conn` once for each of `rows`, each filling the statement's `ROW`s in order.
 
     Its other values are bound as they are, the same for every row.
@@ -263,6 +332,20 @@ def execute_many(conn: sqlite3.Connection, statement: Composable, rows: Iterable
         msg = "a statement run for many rows needs a ROW where a value differs per row"
         raise ValueError(msg)
     return conn.executemany(built.text, (_filled(built.params, row, wanted) for row in rows))
+
+
+# Bounded, as `_template` is.
+@functools.lru_cache(maxsize=4096)
+def for_psycopg(text: str) -> str:
+    """Rewrite a statement's `text` for psycopg, which marks a value `%s`: each `?` one, and each `%` of its own `%%`.
+
+    psycopg reads a statement so only when it is given its values, even none of them. A `?` in quotes stays; one that
+    is a Postgres operator, as jsonb's are, cannot be written in a clause: `jsonb_exists` and its kin are the same.
+
+    Returns:
+        The text.
+    """
+    return _TOKEN.sub(lambda m: "%s" if m.group() == "?" else m.group(), text.replace("%", "%%"))
 
 
 class _Statement(Composable):
@@ -340,6 +423,8 @@ class Select(_Filtered):
     #: Its LIMIT and OFFSET, bound as values.
     row_limit: int | None = None
     row_offset: int | None = None
+    #: Its FOR UPDATE, if it locks the rows it finds.
+    lock: Fragment | None = None
 
     def with_(self, cte: LiteralString, *args: Arg, recursive: bool = False) -> Self:
         """Add a common table expression, `name(columns) AS (select)`, to the WITH.
@@ -413,6 +498,18 @@ class Select(_Filtered):
         """
         return self._but(row_limit=rows, row_offset=offset)
 
+    def for_update(self, table: LiteralString | None = None, *, keys: bool = True) -> Self:
+        """Lock the rows it finds, or `table`'s alone, by its alias if it has one, until the transaction ends.
+
+        For Postgres: SQLite has no such clause, as a write there holds the whole database. Without `keys`, a row that
+        refers to a locked one may still be added: enough for an update that leaves the row's key as it is.
+
+        Returns:
+            The statement with it.
+        """
+        strength = "FOR UPDATE" if keys else "FOR NO KEY UPDATE"
+        return self._but(lock=Fragment(strength if table is None else f"{strength} OF {_identifier(table)}"))
+
     @override
     def fragment(self) -> Fragment:
         """Render the statement.
@@ -437,6 +534,7 @@ class Select(_Filtered):
             _clause("ORDER BY", self.order),
             None if self.row_limit is None else Fragment("LIMIT ?", (self.row_limit,)),
             None if self.row_offset is None else Fragment("OFFSET ?", (self.row_offset,)),
+            self.lock,
         )
 
 
@@ -486,7 +584,7 @@ class Insert(Write):
         return self._but(selected=tuple(map(_identifier, columns)), source=rows.fragment())
 
     def or_ignore(self) -> Self:
-        """Make it INSERT OR IGNORE.
+        """Make it INSERT OR IGNORE, SQLite's alone: `on_conflict` is in both.
 
         Returns:
             The statement so.
@@ -494,7 +592,7 @@ class Insert(Write):
         return self._but(resolution=" OR IGNORE")
 
     def or_replace(self) -> Self:
-        """Make it INSERT OR REPLACE.
+        """Make it INSERT OR REPLACE, SQLite's alone: `on_conflict` is in both.
 
         Returns:
             The statement so.
@@ -632,6 +730,9 @@ class Delete(Write, _Guarded):
 #: A slot, or a quoted string or identifier, whose `?`s and `{}`s are not slots.
 _TOKEN: Final = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\?|\{\}")
 _IDENTIFIER: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+#: A condition no row meets, and one every row does: Postgres takes no number for a condition, as SQLite takes `0`.
+_NEVER: Final = Fragment("1 = 0")
+_ALWAYS: Final = Fragment("1 = 1")
 
 
 def _fill(text: str, args: Sequence[Arg]) -> Fragment:
@@ -692,7 +793,7 @@ def _template(text: str) -> tuple[tuple[str, ...], str]:
     return tuple(pieces), "".join(slots)
 
 
-def _filled(params: Sequence[Bound], row: Sequence[Value], wanted: int) -> list[Value]:
+def _filled(params: Sequence[Bound], row: Sequence[Value], wanted: int) -> list[Value | Rich]:
     if len(row) != wanted:
         msg = f"a row of {len(row)} values for a statement with {wanted} ROWs"
         raise ValueError(msg)
@@ -746,7 +847,7 @@ def _joined(
     sep: str,
     pieces: Iterable[Composable],
     *,
-    empty: str | None,
+    empty: Fragment | None,
     parenthesize: bool = True,
 ) -> Fragment:
     rendered = [p.fragment() for p in pieces]
@@ -754,7 +855,7 @@ def _joined(
         if empty is None:
             msg = "nothing to join"
             raise ValueError(msg)
-        return Fragment(empty)
+        return empty
     texts = [f"({r.text})" if parenthesize else r.text for r in rendered]
     return Fragment(sep.join(texts), tuple(v for r in rendered for v in r.params))
 

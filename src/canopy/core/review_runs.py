@@ -244,7 +244,7 @@ def is_unit_pr(conn: sqlite3.Connection, key: str, pr_url: str, *, repo: str | N
 def review_runs_of_prs(conn: sqlite3.Connection, pr_urls: Sequence[str]) -> dict[str, list[records.ReviewRun]]:
     """Return the review runs of each of `pr_urls` that has any, by URL, each list newest first."""
     found: dict[str, list[records.ReviewRun]] = {}
-    # SQLite takes an empty list, `IN ()`, as matching nothing.
+    # An empty list matches nothing.
     query = _REVIEWS.where_in("pr_url", pr_urls).order_by("id DESC")
     for run in query.all(conn):
         found.setdefault(run.pr_url, []).append(run)

@@ -144,8 +144,8 @@ def _reach(scope: RunScope | None, ticket: str | None) -> sql.Fragment:
             ),
         )
     if scope.lessons:
-        # With no repository leased, `IN ()` matches none, and only a lesson for every repository is found, by a run
-        # its digest serves those.
+        # With no repository leased, the empty list matches none, and only a lesson for every repository is found, by a
+        # run its digest serves those.
         clauses.append(
             sql.frag(
                 "m.scope = ? AND m.status = ? AND ((m.repo IS NULL AND ? = 0) OR {})",
