@@ -1,4 +1,4 @@
-"""Reading and writing a SQLite database's rows through their row types: the queries, the writes, and the reader.
+"""Reading and writing a database's rows through their row types: the queries, the writes, and the reader.
 
 A query of a table's whole rows starts from its row type, which names the table and each of its columns, and ends by
 reading them as that type:
@@ -52,6 +52,7 @@ import types
 import typing
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import Field, asdict, dataclass, fields
+from datetime import datetime
 from enum import StrEnum
 from typing import Any, ClassVar, Final, LiteralString, Self, override
 
@@ -118,7 +119,7 @@ def insert[R: Row](row_type: type[R], **values: sql.Arg) -> Insert[R]:
 
     Each keyword must name one of its fields, and each value must be one that field would read back: a vocabulary's
     member for a vocabulary field, 0 or 1 for a flag, None only for a `| None` field. A piece of SQL, or a `ROW`, is
-    left for SQLite to judge.
+    left for the database to judge.
 
     Returns:
         The statement, to `run`, or to run with `returned` for the row it wrote.
@@ -162,7 +163,7 @@ def delete[R: Row](row_type: type[R]) -> Delete[R]:
     return Delete(row_type=row_type, table=sql.name(row_type.TABLE))
 
 
-def fetch_all[R: Record](conn: sqlite3.Connection, record_type: type[R], query: sql.Composable) -> list[R]:
+def fetch_all[R: Record](conn: sql.Connection[Any], record_type: type[R], query: sql.Composable) -> list[R]:
     """Run `query`, a statement built with `sql`, and build each row it returns as `record_type`.
 
     Returns:
@@ -173,7 +174,7 @@ def fetch_all[R: Record](conn: sqlite3.Connection, record_type: type[R], query: 
     return [_made(record_type, reading.names, reading.values(row)) for row in cur.fetchall()]
 
 
-def fetch_one[R: Record](conn: sqlite3.Connection, record_type: type[R], query: sql.Composable) -> R | None:
+def fetch_one[R: Record](conn: sql.Connection[Any], record_type: type[R], query: sql.Composable) -> R | None:
     """Run `query`, a statement built with `sql`, and build its first row as `record_type`.
 
     Returns:
@@ -185,10 +186,10 @@ def fetch_one[R: Record](conn: sqlite3.Connection, record_type: type[R], query: 
     return None if first is None else _made(record_type, reading.names, reading.values(first))
 
 
-def fetch_each[R: Record](conn: sqlite3.Connection, record_type: type[R], query: sql.Composable) -> Generator[R]:
+def fetch_each[R: Record](conn: sql.Connection[Any], record_type: type[R], query: sql.Composable) -> Generator[R]:
     """Run `query`, a statement built with `sql`, and build its rows as `record_type` one at a time, as each is asked.
 
-    For a read that stops before the query's last row: the rest are never read. Closing the generator, as
+    For a read that stops before the query's last row: on SQLite the rest are never read. Closing the generator, as
     `contextlib.closing` does, ends the statement, so one left early does not hold its read open in autocommit.
 
     Yields:
@@ -203,7 +204,7 @@ def fetch_each[R: Record](conn: sqlite3.Connection, record_type: type[R], query:
         cur.close()
 
 
-def fetch_value[T](conn: sqlite3.Connection, value_type: type[T], query: sql.Composable) -> T | None:
+def fetch_value[T](conn: sql.Connection[Any], value_type: type[T], query: sql.Composable) -> T | None:
     """Run `query`, a statement of one column, and read its first row's value as `value_type`.
 
     `value_type` is a type a record's field may have: int, float, str, bytes, bool for a flag, or a vocabulary.
@@ -217,7 +218,7 @@ def fetch_value[T](conn: sqlite3.Connection, value_type: type[T], query: sql.Com
     return None if first is None or first[0] is None else typing.cast("T", field.read(first[0]))
 
 
-def fetch_values[T](conn: sqlite3.Connection, value_type: type[T], query: sql.Composable) -> list[T]:
+def fetch_values[T](conn: sql.Connection[Any], value_type: type[T], query: sql.Composable) -> list[T]:
     """Run `query`, a statement of one column, and read each row's value as `value_type`, as `fetch_value` does.
 
     Returns:
@@ -231,22 +232,26 @@ def fetch_values[T](conn: sqlite3.Connection, value_type: type[T], query: sql.Co
     return [typing.cast("T", field.read(value)) for (value,) in cur.fetchall()]
 
 
-def exists(conn: sqlite3.Connection, query: sql.Composable) -> bool:
+def exists(conn: sql.Connection[Any], query: sql.Composable) -> bool:
     """Whether `query`, a statement built with `sql`, returns any row. Only its first is read.
 
     Returns:
         True when it returns one.
     """
+    # A driver may fetch every row before it gives the first, as psycopg does.
+    if isinstance(query, sql.Select) and query.row_limit is None:
+        query = query.limit(1)
     return _cursor(conn, query).fetchone() is not None
 
 
-def count(conn: sqlite3.Connection, query: sql.Composable) -> int:
-    """How many rows `query`, a SELECT built with `sql`, returns, counted by SQLite: none is read.
+def count(conn: sql.Connection[Any], query: sql.Composable) -> int:
+    """How many rows `query`, a SELECT built with `sql`, returns, counted by the database: none is read.
 
     Returns:
         The number of rows.
     """
-    [(rows,)] = _cursor(conn, sql.select("count(*)").from_("({})", query)).fetchall()
+    # Named, as Postgres before 16 wants of a subquery.
+    [(rows,)] = _cursor(conn, sql.select("count(*)").from_("({}) AS counted", query)).fetchall()
     return int(rows)
 
 
@@ -272,7 +277,7 @@ class Query[R: Record](sql.Select):
     #: The record type it reads: a row type, which names its table and columns, or a view.
     row_type: type[R]
 
-    def all(self, conn: sqlite3.Connection) -> list[R]:
+    def all(self, conn: sql.Connection[Any]) -> list[R]:
         """Run it on `conn`.
 
         Returns:
@@ -280,7 +285,7 @@ class Query[R: Record](sql.Select):
         """
         return fetch_all(conn, self.row_type, self)
 
-    def one(self, conn: sqlite3.Connection) -> R | None:
+    def one(self, conn: sql.Connection[Any]) -> R | None:
         """Run it on `conn` for its first row.
 
         Returns:
@@ -288,7 +293,7 @@ class Query[R: Record](sql.Select):
         """
         return fetch_one(conn, self.row_type, self)
 
-    def exists(self, conn: sqlite3.Connection) -> bool:
+    def exists(self, conn: sql.Connection[Any]) -> bool:
         """Run it on `conn` to learn whether it matches any row, reading none of its columns.
 
         Returns:
@@ -296,7 +301,7 @@ class Query[R: Record](sql.Select):
         """
         return exists(conn, self._rows_only())
 
-    def count(self, conn: sqlite3.Connection) -> int:
+    def count(self, conn: sql.Connection[Any]) -> int:
         """Run it on `conn` to count the rows it matches, within its LIMIT if it has one, reading none.
 
         Returns:
@@ -327,15 +332,15 @@ class _Write[R: Row](sql.Write):
     #: The row type of the table it writes, which holds its columns and values and reads back its rows.
     row_type: type[R]
 
-    def run(self, conn: sqlite3.Connection) -> sqlite3.Cursor:
+    def run[C: sql.Cursor](self, conn: sql.Connection[C]) -> C:
         """Run it on `conn`.
 
         Returns:
-            The cursor, for its row count, its last row's id, or a RETURNING's rows.
+            The cursor, for its row count, or a RETURNING's rows, or, on SQLite, its last row's id.
         """
         return sql.execute(conn, self)
 
-    def returned(self, conn: sqlite3.Connection) -> list[R]:
+    def returned(self, conn: sql.Connection[Any]) -> list[R]:
         """Run it on `conn`, returning each row it wrote: inserted, as it is now after an update, or as it was deleted.
 
         Returns:
@@ -374,7 +379,7 @@ class Insert[R: Row](_Write[R], sql.Insert):
         _check_columns(self.row_type, columns)
         return super().of_rows(columns, rows)
 
-    def many(self, conn: sqlite3.Connection, rows: Iterable[Sequence[sql.Value]]) -> sqlite3.Cursor:
+    def many[C: sql.Cursor](self, conn: sql.Connection[C], rows: Iterable[Sequence[sql.Value]]) -> C:
         """Run it on `conn` once for each of `rows`, each a value per `ROW` column, held to its field as `insert` is.
 
         Returns:
@@ -509,7 +514,7 @@ def _check_columns(row_type: type[Row], columns: Iterable[str]) -> None:
 def _check_values(row_type: type[Row], values: Mapping[str, sql.Arg]) -> None:
     """Refuse a column `row_type` has no field for, or a value its field would not read back.
 
-    A piece of SQL, or a `ROW`, is not a value here: SQLite judges what it comes to.
+    A piece of SQL, or a `ROW`, is not a value here: the database judges what it comes to.
 
     Raises:
         RowError: A column is not a field of `row_type`, or a value does not fit its field.
@@ -549,7 +554,7 @@ def _named(view_type: type[View]) -> sql.Fragment:
     return functools.reduce(lambda listed, column: sql.frag("{}, {}", listed, column), named)
 
 
-def _cursor(conn: sqlite3.Connection, query: sql.Composable) -> sqlite3.Cursor:
+def _cursor[C: sql.Cursor](conn: sql.Connection[C], query: sql.Composable) -> C:
     """Run `query`, for its rows to be read as plain tuples.
 
     Returns:
@@ -557,7 +562,8 @@ def _cursor(conn: sqlite3.Connection, query: sql.Composable) -> sqlite3.Cursor:
     """
     cur = sql.execute(conn, query)
     # A record reads its values by position: a `sqlite3.Row` per row would be made only to be taken apart again.
-    cur.row_factory = None
+    if isinstance(cur, sqlite3.Cursor):
+        cur.row_factory = None
     return cur
 
 
@@ -592,13 +598,13 @@ def _as_value(value_type: type) -> _Field:
     return field
 
 
-def _names(cur: sqlite3.Cursor) -> tuple[str, ...]:
+def _names(cur: sql.Cursor) -> tuple[str, ...]:
     """The columns a cursor's query returns, by name.
 
     Returns:
         The names, in order.
     """
-    return tuple([d[0] for d in cur.description])
+    return tuple([d[0] for d in cur.description or ()])
 
 
 # Cached: a program writes its queries in its code, so few shapes recur, and a read of one row would plan it each time.
@@ -679,16 +685,20 @@ def _field(where: str, hint: object) -> _Field:
     others = [a for a in args if a is not type(None)]
     optional = typing.get_origin(hint) in {types.UnionType, typing.Union} and type(None) in args and len(others) == 1
     inner = others[0] if optional else hint
-    if inner in {int, str, bytes}:
+    if inner in {int, str, bytes, datetime}:
         return _Field(where, (typing.cast("type", inner),), optional, None)
     if inner is float:
         return _Field(where, (float, int), optional, _real)
     if inner is bool:
-        return _Field(where, (int,), optional, functools.partial(_flag, where))
+        return _Field(where, (int, bool), optional, functools.partial(_flag, where))
     if isinstance(inner, type) and issubclass(inner, StrEnum):
         return _Field(where, (str,), optional, functools.partial(_member, where, inner))
+    if inner == Mapping[str, object]:
+        # A dict first, as a driver reads one: a value of exactly that type is checked with its whole row.
+        return _Field(where, (dict, Mapping), optional, None)
     raise RowError(
-        f"{where} is a {hint}; a row's fields are int, float, str, bytes, bool, a StrEnum, or one of them or None",
+        f"{where} is a {hint}; a row's fields are int, float, str, bytes, bool, a datetime, a Mapping[str, object], a"
+        " StrEnum, or one of them or None",
     )
 
 
@@ -702,7 +712,7 @@ def _real(value: object) -> float:
 
 
 def _flag(where: str, value: object) -> bool:
-    """A flag column's value as a bool. SQLite has no boolean: a flag is stored as 0 or 1.
+    """A flag column's value as a bool: SQLite, which has no boolean, stores 0 or 1; Postgres gives a bool.
 
     Returns:
         True for 1, False for 0.

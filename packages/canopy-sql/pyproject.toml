@@ -4,11 +4,11 @@
 name = "eddieland-canopy-sql"
 # From the latest v* tag, as canopy's is (D085), so every package canopy ships carries its version.
 dynamic = ["version"]
-description = "SQL built from literal pieces and bound values, and rows read and written as typed records, on sqlite3."
+description = "SQL built from literal pieces and bound values, and typed rows, on SQLite or Postgres."
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Edward Jones", email = "e@eddie.land" }]
-keywords = ["canopy", "orm", "sql", "sqlite"]
+keywords = ["canopy", "orm", "postgres", "sql", "sqlite"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",

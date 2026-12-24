@@ -115,8 +115,8 @@ def test_conditions_are_anded_each_in_parentheses_so_an_or_keeps_to_its_own() ->
         "SELECT * FROM ticks WHERE (status = ? OR idle = ?) AND (id > ?)",
         (Status.OK, 1, 3),
     )
-    assert rendered(sql.any_of()) == ("0", ())
-    assert rendered(sql.all_of()) == ("1", ())
+    assert rendered(sql.any_of()) == ("1 = 0", ())
+    assert rendered(sql.all_of()) == ("1 = 1", ())
     assert rendered(sql.any_of(sql.frag("a = ?", 1), sql.frag("b = ?", 2))) == ("(a = ?) OR (b = ?)", (1, 2))
 
 
@@ -293,3 +293,26 @@ def test_a_clause_read_once_is_filled_anew_each_time() -> None:
 
     assert rendered(ticks_of(Status.OK)) == ("SELECT id FROM ticks WHERE status = ? AND summary != '?'", ("ok",))
     assert rendered(ticks_of(Status.RUNNING))[1] == (Status.RUNNING,)
+
+
+def test_no_values_and_no_conditions_are_conditions_either_database_reads(conn: sqlite3.Connection) -> None:
+    started(conn, 2)
+    ticks = sql.select("count(*)").from_("ticks")
+    for matching, condition in ((0, sql.in_("summary", ())), (0, sql.any_of()), (2, sql.not_in("summary", ()))):
+        assert condition.fragment().text in {"1 = 0", "1 = 1"}
+        assert sql.execute(conn, ticks.where("{}", condition)).fetchone() == (matching,)
+
+
+def test_a_select_locks_its_rows_after_every_other_clause() -> None:
+    held = sql.select("*").from_("ticks t").for_update().where("id = ?", 7).limit(1)
+    assert rendered(held) == ("SELECT * FROM ticks t WHERE id = ? LIMIT ? FOR UPDATE", (7, 1))
+    assert rendered(held.for_update("t", keys=False))[0].endswith("LIMIT ? FOR NO KEY UPDATE OF t")
+    with pytest.raises(ValueError, match="is not a table or column name"):
+        held.for_update("t; DROP TABLE ticks")
+
+
+def test_a_statement_for_psycopg_marks_its_values_and_no_percent_sign_or_quoted_mark() -> None:
+    found = sql.select("id % 2, ?", "50%").from_("ticks").where("summary LIKE '100%?' AND \"odd?\" = ?", 1)
+    text, params = rendered(found)
+    assert sql.for_psycopg(text) == ("SELECT id %% 2, %s FROM ticks WHERE summary LIKE '100%%?' AND \"odd?\" = %s")
+    assert params == ("50%", 1)

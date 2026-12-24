@@ -2,8 +2,8 @@
 
 How canopy writes and reads its journal (D125), for any program with a database of its own: `canopy_sql.sql` builds
 statements from literal SQL and bound values, and `canopy_sql.orm` reads and writes rows as typed records. It is a
-library on `sqlite3`, with no command, no dependency, and no import from canopy. It opens no connection and runs no
-migration: a program brings both, and its row types.
+library for SQLite and Postgres, with no command, no dependency, and no import from canopy. It opens no connection and
+runs no migration: a program brings both, and its row types.
 
 ```python
 from dataclasses import dataclass
@@ -35,3 +35,35 @@ What it promises:
   would not read back, is refused before anything runs.
 - **A write of every row says so.** An `UPDATE` or a `DELETE` with no condition is refused unless it calls
   `everything()`.
+
+## On Postgres
+
+A statement runs on a `sqlite3.Connection` as it is. On Postgres it runs on a class of the program's own over its
+driver, a `sql.Connection`, which turns the `?`s into the driver's marks, gives rows as tuples, and binds a JSON object:
+
+```python
+class Connection:
+    def __init__(self, conn: psycopg.Connection[Any]) -> None:
+        self._conn = conn
+
+    def execute(self, text: str, params: Sequence[Any], /) -> psycopg.Cursor[TupleRow]:
+        return self._cursor().execute(sql.for_psycopg(text), [bound(p) for p in params])
+
+    def executemany(self, text: str, params: Iterable[Sequence[Any]], /) -> psycopg.Cursor[TupleRow]:
+        cur = self._cursor()
+        cur.executemany(sql.for_psycopg(text), ([bound(p) for p in row] for row in params))
+        return cur
+
+    def _cursor(self) -> psycopg.Cursor[TupleRow]:
+        return self._conn.cursor(row_factory=tuple_row)
+
+
+def bound(value: object) -> object:
+    return Jsonb(value) if isinstance(value, Mapping) else value
+```
+
+- A row type's field may then also be a `datetime`, for a `timestamptz`, or a `Mapping[str, object]`, for a `jsonb`.
+- `Select.for_update` locks the rows a query finds. SQLite has no such clause, and Postgres no `or_ignore` or
+  `or_replace`: `on_conflict` is in both.
+- A clause is the program's own SQL, so it is as portable as what the program writes there. A Postgres operator spelled
+  with a `?`, as some of jsonb's are, reads as a value's mark: use the function behind it, such as `jsonb_exists`.
