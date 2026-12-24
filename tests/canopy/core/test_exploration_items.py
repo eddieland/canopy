@@ -229,7 +229,7 @@ def test_advice_that_leaves_an_exploration_spent_does_not_read_how_it_ended(conn
     advised(conn, 1, "Look at the cache first.")
     found = explorations.get(conn, 1)
     assert found is not None
-    assert (found.status, found.seen_version, found.seen_at) == (ExplorationStatus.SPENT, 1, None)
+    assert (found.status, found.seen_version, found.seen_at) == (ExplorationStatus.SPENT, 0, None)
     assert reasons(conn) == [(REF, ENDED)]
     explorations.mark_read(conn, 1)
     assert reasons(conn) == []

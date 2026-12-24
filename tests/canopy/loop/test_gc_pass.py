@@ -143,18 +143,19 @@ def test_a_file_with_no_row_goes_only_after_an_hour(canopy_env: CanopyEnv, ctx: 
     state = canopy_env.state_dir
     young = [
         write_file(state / directory / name, 3, hours_old=0.9)
-        for directory, name in [("runs", "98.log"), ("ticks", "98.prompt"), ("chore-runs/tidy", "98.log")]
+        for directory, name in [("runs", "98.log"), ("ticks", "98.prompt"), ("explorations/1/runs", "98.log")]
     ]
     old = [
         write_file(state / directory / name, 3, hours_old=1.1)
         for directory, name in [("runs", "99.log"), ("reviews", "99.diff"), ("chore-runs/tidy", "99.prompt")]
     ]
+    old.append(write_file(state / "explorations/1/runs/99.standing", 3, hours_old=1.1))
 
     row = run_pass(ctx)
 
-    assert removed_by_kind(row) == {"unrecorded files": (3, 9)}
+    assert removed_by_kind(row) == {"unrecorded files": (4, 12)}
     assert [p.exists() for p in young] == [True, True, True]
-    assert [p.exists() for p in old] == [False, False, False]
+    assert [p.exists() for p in old] == [False] * 4
 
 
 def test_a_pass_runs_at_most_once_a_day(canopy_env: CanopyEnv, ctx: Context) -> None:

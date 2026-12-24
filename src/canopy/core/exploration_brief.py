@@ -66,8 +66,9 @@ MAX_WHY_SHOWN: Final = 120
 KEY_RE: Final = re.compile(r"[a-z][a-z0-9-]{0,39}")
 #: What Markdown reads as more than text wherever it stands, each escaped in the model's text (`render`): a backslash,
 #: which would undo an escape; a backtick, which opens a code span or a fence; an opening bracket, which a link, an
-#: image, and a link's definition start with; and the start of a tag or of an address in angle brackets.
-_INLINE_RE: Final = re.compile(r"[\\`\[]|<(?=[A-Za-z/!?])")
+#: image, and a link's definition start with; the start of a tag or of an address in angle brackets; and the start of
+#: an entity, which could name a character that hides text.
+_INLINE_RE: Final = re.compile(r"[\\`\[]|<(?=[A-Za-z/!?])|&(?=[A-Za-z#])")
 #: What opens a block of Markdown's at the start of a line: a heading, a quote, a list's item, a rule, a fence, a
 #: table's row, or the line under a heading. One alternative finds the place before such a character, the other a
 #: numbered item's digits, and `_text` puts the backslash after either.

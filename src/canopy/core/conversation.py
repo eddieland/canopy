@@ -427,8 +427,8 @@ def reply(
     (`run_inbox.HEARD`); until then it is the operator's word to its subject as any reply is.
 
     A reply to an exploration, `exploration:N`, is the operator's advice (§47), which its next round reads and
-    answers. It opens again one that is stuck or done, and marks the newest version of its brief read; one whose
-    budget is used up is left spent, and keeps the advice until the operator raises the budget. The same words sent
+    answers. It opens again one that is stuck or done; one whose budget is used up is left spent, and keeps the
+    advice until the operator raises the budget. It marks no brief read: only reading one does. The same words sent
     after another round started are new advice, and sent before one they are the advice already waiting, which opens
     again an exploration found stuck since.
 
@@ -672,37 +672,23 @@ def _advise_exploration(conn: sqlite3.Connection, exploration_id: int, replied: 
 
     Call inside the reply's transaction. One that is stuck or done is open again, so a round is due that reads the
     advice, unless its rounds have used its budget up: then it is spent, with the reason, and the advice waits until
-    the operator raises the budget, as it does for one spent already. So `open` always means within budget. The
-    operator who advises has looked, so new advice marks the newest version of its brief read; when the advice leaves
-    it spent, they have not read it since it ended, so it still tells them so (`exploration_ended`). Written here,
-    with the message, so every channel a reply comes through does it, and advice recorded is never left with an
-    exploration that waits on it unopened.
+    the operator raises the budget, as it does for one spent already. So `open` always means within budget. It marks
+    no version of its brief read: the operator may advise without having seen the newest, whose change of view they
+    must still be told. Written here, with the message, so every channel a reply comes through does it, and advice
+    recorded is never left with an exploration that waits on it unopened.
 
     Advice sent again is the message it was, and while no round has answered that one it does the same: one the
     harness found stuck since is open again, since what it waits on is this word. Once a round answered it, a
     submission sent again long after opens nothing.
     """
     now = db.now()
-    answers = records.select(records.ExplorationAnswer).where("message_id = ?", replied.message_id)
-    if not replied.new and answers.exists(conn):
+    answered = records.select(records.ExplorationAnswer).where("message_id = ?", replied.message_id)
+    if not replied.new and answered.exists(conn):
         return
     found = records.select(records.Exploration).where("id = ?", exploration_id).one(conn)
-    if found is None:
+    if found is None or found.status not in (ExplorationStatus.STUCK, ExplorationStatus.DONE):
         return
-    reopens = found.status in (ExplorationStatus.STUCK, ExplorationStatus.DONE)
-    used_up = exploration_budget.over_budget(found, exploration_budget.spent(conn, exploration_id)) if reopens else None
-    if replied.new:
-        newest = sql.frag(
-            "(SELECT coalesce(max(b.version), 0) FROM exploration_briefs b WHERE b.exploration_id = explorations.id)",
-        )
-        seen = records.update(records.Exploration).set(seen_version=newest)
-        if used_up is None:
-            # Advice that leaves it spent is read before it came to stand so: the time of the read stays, and the
-            # operator is told that it ended, with their advice waiting on a budget.
-            seen = seen.set(seen_at=now)
-        seen.where("id = ?", exploration_id).run(conn)
-    if not reopens:
-        return
+    used_up = exploration_budget.over_budget(found, exploration_budget.spent(conn, exploration_id))
     status = ExplorationStatus.OPEN if used_up is None else ExplorationStatus.SPENT
     reopened = records.update(records.Exploration).set(status=status, status_reason=used_up, status_at=now)
     reopened.where("id = ?", exploration_id).run(conn)

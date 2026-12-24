@@ -2,7 +2,8 @@
 
 Part of the canopy design, normative like all of it: a question the operator opens for canopy to research over days
 or weeks, round by round, in a brief it keeps and revises. Sections are numbered across the whole design; the
-[README](README.md) has the map. Previous: [The comment on a done ticket](DONE_COMMENTS.md).
+[README](README.md) has the map. Previous: [The comment on a done ticket](DONE_COMMENTS.md). Next:
+[Whether a change helped](EVALS.md).
 
 ## 47. Explorations
 
@@ -74,8 +75,8 @@ Each rule answers one way an exploration goes wrong:
 - **Drift.** The question is canopy's line, never part of what a round revises. Every piece of evidence cites a
   file of a named source that some round reported reading, and a reported read is of a file canopy copied for that
   round.
-- **Bloat.** Each part is bounded, and so is the whole. Near the bound, the next round must come back smaller; the
-  oldest dead ends may then leave the brief, their names still remembered.
+- **Bloat.** Each part is bounded, and so is the whole. Near the bound, a round that revises it must
+  leave it smaller; dead ends may then leave the brief, their names still remembered.
 - **Repeats.** canopy keeps what each round reported reading, by content. A round is told what was read, what it
   yielded, and which files have changed since; a read of unchanged content is recorded as a repeat, and counts as
   nothing new.

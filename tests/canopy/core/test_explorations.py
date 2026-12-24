@@ -454,7 +454,7 @@ def test_advice_to_a_stuck_or_done_exploration_whose_budget_is_used_leaves_it_sp
 
 
 def test_the_same_advice_sent_again_before_a_round_records_nothing_new(conn: sqlite3.Connection) -> None:
-    """A retry of a reply after an uncertain result is the reply it was, and marks nothing read that it had not."""
+    """A retry of a reply after an uncertain result is the reply it was."""
     opened(conn)
     first = advised(conn, 1, "Look at the cache first.")
     before = present(explorations.get(conn, 1))
@@ -498,15 +498,15 @@ def test_a_form_sent_again_after_its_advice_was_answered_opens_nothing(conn: sql
     assert explorations.pending_advice(conn, 1) == []
 
 
-def test_advice_marks_the_brief_read(conn: sqlite3.Connection) -> None:
-    """The operator who advises has looked: the newest version is the one they read."""
+def test_advice_marks_no_version_of_the_brief_read(conn: sqlite3.Connection) -> None:
+    """The operator may advise without having seen the newest version, whose change of view they must still be told."""
     opened(conn)
     a_version(conn, a_round(conn, 1, outcome=RoundOutcome.REVISED))
     a_version(conn, a_round(conn, 1, outcome=RoundOutcome.REVISED))
     assert present(explorations.get(conn, 1)).seen_version == 0
     advised(conn, 1, "Look at the cache first.")
     found = present(explorations.get(conn, 1))
-    assert (found.seen_version, found.seen_at is not None) == (2, True)
+    assert (found.seen_version, found.seen_at) == (0, None)
 
 
 def test_only_the_operator_advises_and_only_an_exploration_canopy_has(conn: sqlite3.Connection) -> None:
@@ -531,6 +531,7 @@ def test_marking_a_brief_read_records_its_newest_version(conn: sqlite3.Connectio
     opened(conn)
     assert explorations.newest_version(conn, 1) == 0
     assert explorations.mark_read(conn, 1) == 0
+    assert present(explorations.get(conn, 1)).seen_at is not None, "they looked, though there is none to read yet"
     made = a_round(conn, 1, outcome=RoundOutcome.REVISED)
     assert a_version(conn, made, leading="cold-cache").version == 1
     assert present(explorations.latest_round(conn, 1)).version == 1
@@ -548,7 +549,7 @@ def test_marking_a_brief_read_records_its_newest_version(conn: sqlite3.Connectio
 
 
 def test_the_operator_s_moves_end_the_loop_s_wait(scenario: Scenario) -> None:
-    """Opening one, advising it, a budget that opens it again, and stopping it each count; a read of it does not."""
+    """Opening one, advising it, and a budget that opens it again each ask for a round; a read or a stop does not."""
     conn = scenario.conn
     assert not explorations.moved_after(conn, a_moment_ago())
     opened(conn, max_rounds=1)
@@ -556,15 +557,16 @@ def test_the_operator_s_moves_end_the_loop_s_wait(scenario: Scenario) -> None:
     a_round(conn, 1)
     explorations.set_status(conn, 1, ExplorationStatus.SPENT, "it has run 1 of the 1 rounds its budget allows")
     for move in (
-        lambda: advised(conn, 1, "Look at the cache first."),
         lambda: explorations.set_budget(conn, 1, max_rounds=2),
-        lambda: explorations.stop(conn, 1),
+        lambda: advised(conn, 1, "Look at the cache first."),
     ):
         scenario.time_passes(minutes=1)
         explorations.mark_read(conn, 1)
         assert not explorations.moved_after(conn, a_moment_ago())
         move()
         assert explorations.moved_after(conn, a_moment_ago())
+    explorations.stop(conn, 1)
+    assert not explorations.moved_after(conn, a_moment_ago())
 
 
 def a_moment_ago() -> str:

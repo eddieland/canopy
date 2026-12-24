@@ -258,6 +258,28 @@ def test_a_round_whose_process_is_gone_is_settled_failed(ctx: Context, explorati
     assert exploration_round.settle_dead(ctx, log) == []
 
 
+def test_what_a_round_left_as_its_process_died_goes_but_never_a_running_rounds_copies(
+    scenario: Scenario,
+    tmp_path: Path,
+) -> None:
+    ctx = context(scenario.env)
+    log = logs.for_tick(None)
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES))
+    prepared = start.prepare(ctx, exploration, tick_id=None)
+    copies, lifelock = prepared.desk / sources.SOURCES_DIR, prepared.prompt_path.with_suffix(".lock")
+    lifelock.touch()
+    # Settled in the journal alone: the process died before it cleared the desk and dropped its lifelock.
+    exploration_rounds.settle(ctx.conn, prepared.round.id, first(), note="")
+    assert copies.is_dir()
+    assert exploration_round.settle_dead(ctx, log) == []
+    assert (lifelock.exists(), copies.exists()) == (False, False)
+    # The next round runs on the same desk: the first one's lifelock, left again, takes none of its copies.
+    start.prepare(ctx, present(explorations.get(ctx.conn, exploration.id)), tick_id=None)
+    lifelock.touch()
+    assert exploration_round.settle_dead(ctx, log) == []
+    assert (lifelock.exists(), copies.is_dir()) == (False, True)
+
+
 def test_the_round_runs_the_chores_agent_with_the_chores_server_alone(
     scenario: Scenario,
     tmp_path: Path,

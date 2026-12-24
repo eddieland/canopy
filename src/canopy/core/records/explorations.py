@@ -42,7 +42,7 @@ class Exploration(Row):
     opened_at: str
     #: The newest version of its brief the operator has read; 0 for none.
     seen_version: int
-    #: When they read it; None until they read one.
+    #: When they last read it, or found there was none to read; None until they looked.
     seen_at: str | None
 
 

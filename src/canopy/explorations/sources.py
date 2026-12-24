@@ -46,6 +46,8 @@ SKIPPED_DIRS: Final = frozenset({".git", ".hg", "node_modules", ".venv", "__pyca
 SOURCES_DIR: Final = "sources"
 #: Where each exploration's directory is, in the state directory: the operator's only.
 EXPLORATIONS_DIR: Final = "explorations"
+#: The directory of an exploration's that holds its rounds' logs, and what is beside each.
+RUNS_DIR: Final = "runs"
 
 
 @dataclass(frozen=True)
@@ -126,7 +128,7 @@ def desk_of(state_dir: Path, exploration_id: int) -> Path:
 
 def runs_dir(state_dir: Path, exploration_id: int) -> Path:
     """Return where exploration `exploration_id`'s rounds log, made mode 0700 with its parents if it was missing."""
-    path = state_dir / EXPLORATIONS_DIR / str(exploration_id) / "runs"
+    path = state_dir / EXPLORATIONS_DIR / str(exploration_id) / RUNS_DIR
     for made in (path.parent.parent, path.parent, path):
         made.mkdir(mode=0o700, parents=True, exist_ok=True)
     return path

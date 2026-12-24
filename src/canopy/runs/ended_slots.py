@@ -134,7 +134,8 @@ def remove_objects(ctx: Context, slot: EndedSlot, log: logs.TickAdapter) -> None
     """Remove the object directory of the run that held `slot`, tidied and returned, unless another slot needs it.
 
     A joint run's other slot that is still leased to it may name the objects, and so may one whose pool cannot be read,
-    and a worktree the operator moved out of the pool, which may be all that names the run's commits.
+    a slot of the run that is another's now, which nothing says was tidied first, and a worktree the operator moved out
+    of the pool, which may be all that names the run's commits.
     """
     for lease in slot.leases:
         try:
@@ -143,6 +144,9 @@ def remove_objects(ctx: Context, slot: EndedSlot, log: logs.TickAdapter) -> None
             log.warning("run's object directory kept", extra={**slot.fields, "repo": lease.repo, "error": str(e)})
             return
         if lease.lease_id != slot.lease_id and any(s.lease_id == lease.lease_id for s in slots):
+            return
+        another = pools.leased_to_another(slots, lease.path, lease.lease_id)
+        if another and tidy.keep_objects(slot.objects, log, slot.fields):
             return
         moved = hostgit.named_by_git_dir(lease.path, lease.link) if lease.link is not None else None
         # A slot of the pool there is not this one moved, but one made since, given the name of its git directory.

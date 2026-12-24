@@ -11,6 +11,7 @@ messages and slots, a review or a task's run with its slot, a chore with nothing
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,6 +88,30 @@ def kill_agent(table: RunTable, row: AnyRun, log: logs.TickAdapter, fields: Mapp
     pid: int | None = getattr(row, db.AGENT_PID[table])
     if pid is not None and procs.kill_group(pid):
         log.warning("killed the agent a gone process left behind", extra={**fields, "agent_pid": pid})
+
+
+def kill_started_since(
+    conn: sqlite3.Connection,
+    table: RunTable,
+    run: AnyRun,
+    log: logs.TickAdapter,
+    fields: Mapping[str, object],
+) -> None:
+    """Kill what works running run `run` in `table` now and did not when `run` was read, logged with `fields`.
+
+    A stop may read a run between its row and its spawn, and find no process to kill. A dispatch holds the dispatch
+    lock over both, so a caller that holds it, and closes the run before it lets go, leaves no process at work: one
+    that has claimed the run is killed here, and one that has not is refused.
+    """
+    # Its own process first, so it starts no agent after this.
+    for column in ("pid", db.AGENT_PID[table]):
+        now = next((r for r in db.running_runs(conn, table) if r.id == run.id), None)
+        pid: int | None = getattr(now, column, None)
+        # Never this process's own, as a run in-process by tests has.
+        if pid is None or pid == getattr(run, column) or pid in {os.getpid(), os.getpgid(0)}:
+            continue
+        if procs.kill_group(pid):
+            log.warning("killed a process started as its run was being closed", extra={**fields, column: pid})
 
 
 def crash(conn: sqlite3.Connection, table: RunTable, row: AnyRun, note: str, *, event: Event | None) -> bool:

@@ -30,9 +30,10 @@ in order:
    all the tick would ask, ended within `connect.reuse_poll_seconds`, is not run: the tick takes that poll's read, once,
    and records which; the claims check still holds each dispatch to the read's age (§35). Drafts are checked against
    what the `vcs` run read (§29). Capacity is `max_workers` less the running runs, review runs, and task runs. If the
-   pool cannot be read or a return fails, the tick fails and the overseer does not run. The tick records the newest
-   journal message it could read, which marks what was acknowledged (§22) and what idle pacing compares against, and
-   records the harness's own attention items (§14).
+   pool cannot be read, or the slot of a ticket's run being closed cannot be returned, the tick fails and the overseer
+   does not run. A slot whose run ended before is kept instead (§8 step 6), so one slot never stops every tick. The tick
+   records the newest journal message it could read, which marks what was acknowledged (§22) and what idle pacing
+   compares against, and records the harness's own attention items (§14).
 
 4. **Render the state block**, the overseer's whole message: one JSON object holding what the overseer needs to decide
    every ticket left to it (§37), ordered from what changes rarely to what changes every tick so the provider can
@@ -98,9 +99,10 @@ Every kind of detached run shares this lifecycle and crash rule; a new kind join
 3. Run a tick exactly as `canopy tick` does. An error the tick does not handle is logged, and the loop goes on.
 4. Print what the tick did and what the overseer cost (§13).
 5. Wait the configured interval, lengthened after idle ticks and ended at a gate (Idle pacing, below). An operator
-   message (§22), a review request (§21), a run ending, or a poll that sees something new (below) ends the wait early,
-   but never sooner than `loop.min_gap_minutes` after the tick started, which bounds how often the overseer runs. The
-   operator can end the wait by hand. During the wait the loop polls the connectors (Ticks and polls, below).
+   message (§22), a review request (§21), an exploration opened or advised (§47), a run ending, or a poll that sees
+   something new (below) ends the wait early, but never sooner than `loop.min_gap_minutes` after the tick started,
+   which bounds how often the overseer runs. The operator can end the wait by hand. During the wait the loop polls the
+   connectors (Ticks and polls, below).
 6. Repeat from 3 until the operator stops the loop or a set number of ticks has run.
 
 Pausing holds the loop's ticks while the web UI and workers go on. The pause is a journal fact (§11) that outlives the

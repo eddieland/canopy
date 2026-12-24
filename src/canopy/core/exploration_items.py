@@ -2,8 +2,8 @@
 
 An exploration reaches the operator in three cases, each decided here from what the journal holds, never by a round:
 its view changed since the version of its brief they last read, it is stuck, or it ended and they have not read it
-since. This module writes nothing: an item opens with its cause and goes when the operator reads the brief, advises
-the exploration, or stops it.
+since. This module writes nothing: a changed view and an end go when the operator reads the brief, a stuck one
+when they advise it, and any when they stop it.
 
 An item's words are canopy's, around the exploration's reference, counts, version numbers, and a brief's confidence:
 never its question, an idea's key or title, or anything else an agent or a source wrote. A sink may carry an item's
