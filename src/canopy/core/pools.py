@@ -162,8 +162,8 @@ def held_by_another(pool: Pool, path: Path, lease_id: str) -> bool:
     """Whether the slot at `path` is someone else's now, as `leased_to_another` says of the slots `pool` lists.
 
     Returns:
-        True if so, and nothing in it may be touched; False when the pool cannot be read, as whatever is done in the
-        slot next will say.
+        True if so, and nothing in it may be touched. False when the pool cannot be read: the slot is then taken for
+        the run's own, as it nearly always is, and is tidied.
     """
     try:
         return leased_to_another(pool.status(), path, lease_id)

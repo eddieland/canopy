@@ -131,7 +131,7 @@ def _put_back(slot: Path, link: bytes, log: logs.TickAdapter, fields: Mapping[st
             hostgit.restore_link(slot, link)
         except OSError as e:
             failed = {**fields, "error": str(e)}
-            log.error("slot's .git link changed and was not put back; slot kept", extra=failed)  # noqa: TRY400
+            log.error("slot's .git link changed and was not put back", extra=failed)  # noqa: TRY400
             return False
         log.warning("slot's .git link changed during the run; put back", extra=dict(fields))
     if hostgit.commondir_moved(slot, link):
@@ -139,7 +139,7 @@ def _put_back(slot: Path, link: bytes, log: logs.TickAdapter, fields: Mapping[st
             hostgit.restore_commondir(slot, link)
         except OSError as e:
             failed = {**fields, "error": str(e)}
-            log.error("slot's commondir changed and was not put back; slot kept", extra=failed)  # noqa: TRY400
+            log.error("slot's commondir changed and was not put back", extra=failed)  # noqa: TRY400
             return False
         log.warning("slot's commondir changed during the run; put back", extra=dict(fields))
     return True

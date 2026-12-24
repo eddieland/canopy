@@ -597,6 +597,22 @@ def test_a_git_file_a_dead_run_changed_is_put_back_in_a_slot_another_has_now(
     assert "work.txt" in git("diff", "--cached", "--name-only", cwd=path)
 
 
+def test_a_git_file_is_not_put_back_in_a_slot_moved_away_whose_path_another_worktree_has(
+    worktree_pool: tuple[Path, list[Path]],
+    tmp_path: Path,
+) -> None:
+    """The run's link names the git directory of the slot that moved: written here, git would act on that one."""
+    primary, [slot, _] = worktree_pool
+    link = present(hostgit.read_link(slot))
+    git("worktree", "move", str(slot), str(tmp_path / "moved"), cwd=primary)
+    git("worktree", "add", "--quiet", "--detach", str(slot), cwd=primary)
+    another = present(hostgit.read_link(slot))
+    assert another != link
+
+    tidy.restore_git_file(slot, link, logs.for_tick(None), {})
+    assert hostgit.read_link(slot) == another
+
+
 @pytest.mark.parametrize(("table", "start"), LEASING)
 @pytest.mark.usefixtures("git_pool", "agent_log")
 def test_objects_kept_for_a_slot_that_is_another_s_outlast_a_close_cut_short(
