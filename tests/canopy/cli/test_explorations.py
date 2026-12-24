@@ -200,13 +200,14 @@ def test_an_exploration_is_shown_with_its_rounds_and_its_advice_answered_or_not(
     answered(scenario.conn, second, cache, "Read: its key holds the date,\nso every night misses.")
     scenario.operator("reply", REF, "Ignore the Windows builders.")
     a_round(scenario.conn, 1, outcome=None)
+    assert explorations.mark_read(scenario.conn, 1) == 1
     scenario.time_passes(hours=2)
     shown = scenario.operator("show", REF).out
     assert shown.startswith(
         f"{REF}: open, opened 2h ago via cli\n"
         "  a round every 1d\n"
         "  budget 3 of 20 rounds, $0.25 of $5.00 (1 of its rounds reported a cost)\n"
-        "  brief at version 1; you have read none\n"
+        "  brief at version 1; you have read version 1\n"
         "\nQuestion:\n"
         f"    {QUESTION}\n"
         "\nDone when:\n"

@@ -234,7 +234,7 @@ def test_a_failed_round_carries_no_brief() -> None:
 
 
 def test_the_idea_that_led_is_put_to_a_refutation() -> None:
-    """Each round tries to refute its own leading idea, whatever else it did, unless it is stuck or failed."""
+    """Each round tries to refute its own leading idea, unless it failed, or is stuck and leaves the brief as it was."""
     missing = (
         "the idea that led, `a`, has no `refutation`: each round tries to refute the leading idea, and says how that "
         "came out"
@@ -248,6 +248,9 @@ def test_the_idea_that_led_is_put_to_a_refutation() -> None:
     assert refusal(revised(SURER, refutation=refutation("a", "weakened")), SECOND_ROUND) is None
     assert refusal(report("unchanged", refutation=refutation("a")), SECOND_ROUND) is None
     assert refusal(report("stuck", question="Which log?"), SECOND_ROUND) is None
+    # A stuck round that revises the brief owes what any revision does, or it could swap the idea that leads untested.
+    assert refusal(report("stuck", question="Which log?", brief=SURER), SECOND_ROUND) == missing
+    assert refusal(report("stuck", question="Which log?", refutation=refutation("b")), SECOND_ROUND) is not None
     assert refusal(report("failed", summary="Could not."), SECOND_ROUND) is None
     # With no idea leading, there is nothing to refute.
     assert refusal(report("unchanged"), standing(FIRST.model_copy(update={"leading": None}))) is None
@@ -260,6 +263,7 @@ def test_a_refuted_idea_no_longer_leads() -> None:
     )
     refuted = refutation("a", "refuted")
     assert refusal(revised(SURER, refutation=refuted), SECOND_ROUND) == still
+    assert refusal(report("stuck", question="Which log?", brief=SURER, refutation=refuted), SECOND_ROUND) == still
     assert refusal(report("unchanged", refutation=refuted), SECOND_ROUND) == still
     assert refusal(report("done", conclusion="It is a.", refutation=refuted), SECOND_ROUND) == still
     b_leads = FIRST.model_copy(update={"leading": "b"})

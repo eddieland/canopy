@@ -461,10 +461,13 @@ def _failed_refusal(report: Report) -> str | None:
 
 def _refutation_refusal(report: Report, standing: Standing) -> str | None:
     target = standing.refute
-    if target is None or report.status in ("stuck", "failed"):
+    if target is None or report.status == "failed":
         return None
     made = report.refutation
     if made is None:
+        # A stuck round took no step to refute in, but one that revises the brief owes what any revision does.
+        if report.status == "stuck" and (report.brief is None or report.brief == standing.brief):
+            return None
         return (
             f"the idea that led, `{target}`, has no `refutation`: each round tries to refute the leading idea, and "
             "says how that came out"
