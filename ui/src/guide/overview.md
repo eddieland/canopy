@@ -41,7 +41,8 @@ The nav on the left lists them, most used first. If you learn only one, learn At
   [Tasks](/tasks), and [Epics](/epics) each have a page of their own, with the form that starts one, and
   [Chores](/chores) has the scheduled agents that look at your CI, PRs, tracker, or anything else they can read, and
   report what needs you. Each chore's runs and findings are there, and Try now on its page runs it at once, whatever
-  its schedule.
+  its schedule. [Explorations](explorations) has the questions canopy works on for weeks, each with its brief;
+  those aren't in the one list.
 - [Pull requests](/pull-requests): every PR canopy knows about, the ones it opened and the ones it reviewed, with their
   runs and reviews. Under it, [Reviews](pull-requests#the-reviews-page) has canopy's PR reviews, kept in the journal,
   with their findings pinned to the diff. One of a coworker's PR is also a draft you may publish as your own; nothing
@@ -59,9 +60,9 @@ The nav on the left lists them, most used first. If you learn only one, learn At
   `memory:` readout opens it too.
 
 While you're in Work, Workspace, Pull requests, or Reports, the nav opens the pages under that section beneath its name:
-Tickets, Tasks, Epics, and Chores under Work, Runs and Ticks under Workspace, and so on. The one you're on is lit, and
-so is the one your page sits under: a tick's page lights Ticks, so the nav says where you are instead of leaving you to
-work it out from the URL. Everywhere else they fold away, and the nav stays six rows.
+Tickets, Tasks, Explorations, Epics, and Chores under Work, Runs and Ticks under Workspace, and so on. The one you're on
+is lit, and so is the one your page sits under: a tick's page lights Ticks, so the nav says where you are instead of
+leaving you to work it out from the URL. Everywhere else they fold away, and the nav stays six rows.
 
 [System resources](#system-resources), the machine the loop runs on, is in no nav at all: the header's `host`
 readout opens it.

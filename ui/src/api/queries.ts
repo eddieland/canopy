@@ -68,6 +68,10 @@ export const keys = {
     // Under the epic's, so the stream's `epic.changed` marks its plans stale too: a plan run's end changes both.
     epicPlans: (id: number) => ['epic', id, 'plans'] as const,
     tasks: ['tasks'] as const,
+    // The explorations, one's page, and a version of its brief under it, so a write to one marks its versions stale.
+    explorations: ['explorations'] as const,
+    exploration: (id: number) => ['exploration', id] as const,
+    explorationBrief: (id: number, version: number) => ['exploration', id, 'versions', version] as const,
     // A task's page, and its runs' reports, pages, and transcripts under it, so the stream's `task.changed` marks
     // them all stale: a run that started, called a model, or ended moves its task's summary.
     task: (id: number) => ['task', id] as const,
@@ -678,6 +682,47 @@ export function epicPlansQuery(id: number) {
         queryKey: keys.epicPlans(id),
         queryFn: async ({ signal }) =>
             unwrap(await api.GET('/api/epics/{epic_id}/plans', { params: { path: { epic_id: id } }, signal })),
+        placeholderData: undefined,
+    })
+}
+
+/**
+ * Every exploration the operator opened, the newest first, and whether a round may start. No stream event names one:
+ * a write on its page reads it again, and so does each `tick.updated`, since a tick starts a round and sees one end.
+ */
+export const explorationsQuery = queryOptions({
+    queryKey: keys.explorations,
+    queryFn: async ({ signal }) => unwrap(await api.GET('/api/explorations', { signal })),
+})
+
+/** One exploration, as `canopy show exploration:N` prints it, with its brief in force and its history. */
+export function explorationQuery(id: number) {
+    return queryOptions({
+        queryKey: keys.exploration(id),
+        queryFn: async ({ signal }) =>
+            unwrap(
+                await api.GET('/api/explorations/{exploration_id}', {
+                    params: { path: { exploration_id: id } },
+                    signal,
+                }),
+            ),
+        // An exploration from another page's data is a different one: never show it while this one loads.
+        placeholderData: undefined,
+    })
+}
+
+/** One earlier version of an exploration's brief, read when it is opened: a version never changes once made. */
+export function explorationBriefQuery(id: number, version: number) {
+    return queryOptions({
+        queryKey: keys.explorationBrief(id, version),
+        queryFn: async ({ signal }) =>
+            unwrap(
+                await api.GET('/api/explorations/{exploration_id}/versions/{version}', {
+                    params: { path: { exploration_id: id, version } },
+                    signal,
+                }),
+            ),
+        staleTime: Infinity,
         placeholderData: undefined,
     })
 }

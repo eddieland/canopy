@@ -1,0 +1,179 @@
+"""The operator's explorations (DESIGN §47): what `canopy exploration list` and `canopy show exploration:N` print.
+
+Each is a question the operator opened from their shell, worked on a round at a time, with the brief its rounds
+revise: a model's reading of sources no one vetted, untrusted text. The overseer never reads one.
+
+The operator advises one, marks its brief read, and stops it through the functions `canopy reply exploration:N`,
+`canopy exploration brief`, and `canopy stop exploration:N` call, with channel `web` (TRUST_MODEL T1). No route opens
+one or changes its budget: an opening names paths on the operator's machine, so those are the shell's alone.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Annotated, Final
+
+from fastapi import APIRouter, HTTPException, Path
+
+from canopy.core import conversation, db, exploration_budget, explorations
+from canopy.core.vocab import ExplorationStatus
+from canopy.infra import logs
+from canopy.serve import exploration_views
+from canopy.serve.api.deps import BackendDep
+from canopy.serve.api.refs import REFUSED, WEB, ExplorationId, RefusedError, not_found
+from canopy.serve.schema import ReplyRequest
+from canopy.serve.schema.exploration import (
+    ExplorationBrief,
+    ExplorationDetail,
+    ExplorationList,
+    ExplorationMarked,
+    ExplorationRead,
+    ExplorationReplied,
+    ExplorationStopped,
+)
+
+if TYPE_CHECKING:
+    import sqlite3
+
+TAG: Final = "explorations"
+router = APIRouter(tags=[TAG])
+_log = logs.for_tick(None)
+
+BriefVersion = Annotated[int, Path(ge=1, le=1_000_000, description="The version of the brief, counted from 1.")]
+
+
+@router.get("/explorations", operation_id="listExplorations", summary="List the explorations")
+def listed(backend: BackendDep) -> ExplorationList:
+    """Every exploration the operator opened, the newest first, and whether the workspace lets a round start."""
+    with backend.open() as ctx:
+        return exploration_views.explorations_list(ctx)
+
+
+@router.get(
+    "/explorations/{exploration_id}",
+    operation_id="getExploration",
+    summary="Get an exploration",
+    responses=not_found("exploration"),
+)
+def exploration(exploration_id: ExplorationId, backend: BackendDep) -> ExplorationDetail:
+    """One exploration: what `canopy show exploration:N` prints, with its brief, its versions, and its rounds."""
+    with backend.open() as ctx:
+        found = exploration_views.exploration_detail(ctx, exploration_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"canopy has no exploration:{exploration_id}")
+    return found
+
+
+@router.get(
+    "/explorations/{exploration_id}/versions/{version}",
+    operation_id="getExplorationBrief",
+    summary="Get a version of an exploration's brief",
+    responses=not_found("version of this exploration's brief"),
+)
+def brief(exploration_id: ExplorationId, version: BriefVersion, backend: BackendDep) -> ExplorationBrief:
+    """One version of the brief, as `canopy exploration brief --version N` prints it; reading it marks nothing."""
+    with backend.open() as ctx:
+        found = exploration_views.exploration_brief_at(ctx, exploration_id, version)
+    if found is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"exploration:{exploration_id}'s brief has no version {version}",
+        )
+    return found
+
+
+@router.post(
+    "/explorations/{exploration_id}/replies",
+    operation_id="replyExploration",
+    summary="Advise an exploration",
+    responses=REFUSED,
+)
+def reply(exploration_id: ExplorationId, body: ReplyRequest, backend: BackendDep) -> ExplorationReplied:
+    """`canopy reply exploration:N`: the operator's advice, which its next round reads and answers.
+
+    It opens a stuck or done one again, and marks no brief read. Refused `stopped` for one the operator stopped, and
+    `unknown` for one canopy has no record of. Idempotent on the submission id.
+    """
+    ref = conversation.Ref(conversation.EXPLORATION, str(exploration_id))
+    with backend.open() as ctx:
+        try:
+            replied = conversation.reply(ctx.conn, ref, body.body, channel=WEB, submission=body.submission)
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+        found = explorations.get(ctx.conn, exploration_id)
+        running = explorations.running_round(ctx.conn, exploration_id)
+        spent = found is not None and (
+            found.status is ExplorationStatus.SPENT
+            or exploration_budget.over_budget(found, exploration_budget.spent(ctx.conn, exploration_id)) is not None
+        )
+    _log.info("operator replied", extra={"subject": str(ref), "message_id": replied.message_id, "channel": WEB})
+    return ExplorationReplied(
+        message_id=replied.message_id,
+        answers=replied.answers,
+        new=replied.new,
+        running_round=running.n if running is not None else None,
+        spent=spent,
+    )
+
+
+@router.post(
+    "/explorations/{exploration_id}/read",
+    operation_id="readExploration",
+    summary="Mark an exploration's brief read",
+    responses=REFUSED,
+)
+def read(exploration_id: ExplorationId, body: ExplorationRead, backend: BackendDep) -> ExplorationMarked:
+    """`canopy exploration brief exploration:N`'s mark: the operator has read the version of its brief the page showed.
+
+    What canopy says is new is what changed since that version. Refused `stale` when a round made a newer version
+    since the page read it, so a mark never hides a change of view the operator was not shown (TRUST_MODEL T1), and
+    `unknown` for one canopy has no record of.
+    """
+    with backend.open() as ctx:
+        try:
+            version = _mark_shown(ctx.conn, exploration_id, body.version)
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+    _log.info("exploration read", extra={"exploration": exploration_id, "version": version, "channel": WEB})
+    return ExplorationMarked(version=version)
+
+
+@router.post(
+    "/explorations/{exploration_id}/stop",
+    operation_id="stopExploration",
+    summary="Stop an exploration",
+    responses=REFUSED,
+)
+def stop(exploration_id: ExplorationId, backend: BackendDep) -> ExplorationStopped:
+    """`canopy stop exploration:N`: no round of it starts again, and it takes no advice; a running round finishes."""
+    with backend.open() as ctx:
+        try:
+            stopped = explorations.stop(ctx.conn, exploration_id)
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+    _log.info("exploration stopped", extra={"exploration": exploration_id, "channel": WEB})
+    return ExplorationStopped(
+        already=stopped.already,
+        running_round=stopped.running.n if stopped.running is not None else None,
+    )
+
+
+def _mark_shown(conn: sqlite3.Connection, exploration_id: int, shown: int) -> int:
+    """Mark exploration `exploration_id`'s brief read, if its newest version is `shown`, the one the page showed.
+
+    Returns:
+        The version now read.
+
+    Raises:
+        Refused: `stale` when a round made a newer version since, and whatever `explorations.mark_read` refuses.
+    """
+    # One transaction, so no round's version lands between the check and the mark.
+    with db.transaction(conn):
+        conversation.check_operator()
+        newest = explorations.newest_version(conn, exploration_id)
+        if newest != shown and explorations.get(conn, exploration_id) is not None:
+            raise conversation.Refused(
+                "stale",
+                f"exploration:{exploration_id}'s brief is at version {newest}, not the version {shown} this page "
+                "showed; read what changed, then mark it",
+            )
+        return explorations.mark_read(conn, exploration_id)

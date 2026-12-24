@@ -6,7 +6,8 @@
  * Every section, by its path, in the nav's order: by how often the operator opens it, so what they work in is at the
  * top and what they check now and then is lower down. Settings is last and out of the nav: the rail's foot opens it.
  * Tickets, Tasks, Epics, and Chores open under Work in the nav (`shell/nav.tsx`), and keep their names, colors, and
- * trails on their own pages; Work wears Tickets' color, as most of what it lists is one.
+ * trails on their own pages; Explorations, beside them there, is a page of Tasks'. Work wears Tickets' color, as most
+ * of what it lists is one.
  * The header's aurora (`index.css`) runs through the sections' colors in this order: a change here changes it too.
  */
 export const SECTIONS = [

@@ -49,6 +49,7 @@ interface SubPage {
     to:
         | '/tickets'
         | '/tasks'
+        | '/tasks/explorations'
         | '/epics'
         | '/chores'
         | '/workspace/runs'
@@ -92,6 +93,11 @@ const ITEMS: { to: Section; icon: LucideIcon; hint: string; pages?: SubPage[] }[
                 to: '/tasks',
                 label: 'Tasks',
                 hint: 'One-off work you handed canopy in your own words, about no ticket, and a form to submit one',
+            },
+            {
+                to: '/tasks/explorations',
+                label: 'Explorations',
+                hint: 'Questions canopy works on for weeks from files you name, each with the brief its rounds revise',
             },
             {
                 to: '/epics',
@@ -192,10 +198,10 @@ const SECTION_ACTIVE_INK: Record<Section, string> = {
  * active item in the canvas's color, drop the bar, or light the active icon (`--nav-block`, `--nav-hairline`,
  * `--nav-on-ink`, `--nav-on-glow` in `tokens.css`); a ticket's page keeps Tickets active and a chore's
  * Chores, under Work, a PR's Pull requests, and a run's Runs, under Workspace.
- * While the section shown has pages under it (Work: Tickets, Tasks, Epics, and Chores; Workspace: Runs, Ticks,
- * Worktrees, and Checklists; Pull requests: Reviews; Reports: Spend, Checklist, and Health), they open under its item,
- * indented to its label, on a hairline in its color; elsewhere they stay folded. On one of them, or a page under it,
- * such as a tick's, the highlight is on that page's item, and the section's label stays in `foreground`, untinted.
+ * While the section shown has pages under it (Work: Tickets, Tasks, Explorations, Epics, and Chores; Workspace: Runs,
+ * Ticks, Worktrees, and Checklists; Pull requests: Reviews; Reports: Spend, Checklist, and Health), they open under its
+ * item, indented to its label, on a hairline in its color; elsewhere they stay folded. On one of them, or a page under
+ * it, such as a tick's, the highlight is on that page's item, and the section's label stays in `foreground`, untinted.
  * Attention shows how many items it lists, on every page, split by severity, Work what failed unseen and what stands
  * still, Pull requests how many review results the
  * operator has not opened, and Memory how many proposals wait on the operator, while proposals are on. Hovering an item
@@ -218,7 +224,12 @@ export function Nav({ compact = false }: { compact?: boolean }) {
     const { rows: work } = useWork()
     // The pages open under the section shown, and the one of them shown, if any.
     const pages = compact ? [] : (ITEMS.find(({ to }) => to === section)?.pages ?? [])
-    const page = pages.findIndex(({ to }) => matchRoute({ to, fuzzy: true }) !== false)
+    // Explorations sits under Tasks' path, so of the pages whose path matches, the one shown has the longest.
+    const page = pages.reduce(
+        (best, { to }, at) =>
+            matchRoute({ to, fuzzy: true }) !== false && to.length > (pages[best]?.to.length ?? 0) ? at : best,
+        -1,
+    )
     const active = ITEMS.findIndex(({ to }) => to === section)
     // With no section active the highlight is hidden; it keeps a color so it fades rather than flashes.
     const tone = section ?? '/attention'
@@ -294,7 +305,9 @@ export function Nav({ compact = false }: { compact?: boolean }) {
                             )}
                             {to === '/memory' && waiting > 0 && <ProposalCount waiting={waiting} compact={compact} />}
                         </Link>
-                        {to === section && pages.length > 0 && <SubPages section={to} pages={pages} unsent={unsent} />}
+                        {to === section && pages.length > 0 && (
+                            <SubPages section={to} pages={pages} shown={pages[page]?.to} unsent={unsent} />
+                        )}
                     </Fragment>
                 )
             })}
@@ -328,7 +341,17 @@ function highlightAt(item: number, page: number): CSSProperties {
  * hairline in the section's color down the middle of its icon. The one shown, or the one a page shown is under, is
  * active, as a section's item is.
  */
-function SubPages({ section, pages, unsent }: { section: Section; pages: SubPage[]; unsent: number }) {
+function SubPages({
+    section,
+    pages,
+    shown,
+    unsent,
+}: {
+    section: Section
+    pages: SubPage[]
+    shown: SubPage['to'] | undefined
+    unsent: number
+}) {
     return (
         <div className="relative flex flex-col gap-0.5">
             <span
@@ -340,7 +363,8 @@ function SubPages({ section, pages, unsent }: { section: Section; pages: SubPage
                     key={to}
                     to={to}
                     title={hint}
-                    activeOptions={{ exact: false }}
+                    // Tasks stays lit on a task's page, and not on Explorations, whose path is under its own.
+                    activeOptions={{ exact: to !== shown }}
                     className={cn(
                         'group relative ml-6.5 flex h-7 items-center rounded-sm px-2.5 text-sm text-muted-foreground',
                         'transition-colors hover:bg-surface-raised hover:text-foreground',

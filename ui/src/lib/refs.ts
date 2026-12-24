@@ -67,6 +67,11 @@ export function epicRunRef(epic: number | string, id: number | string): string {
     return `${epicRef(epic)}#${id}`
 }
 
+/** An exploration, as `canopy show` reads it: `exploration:2`. */
+export function explorationRef(id: number | string): string {
+    return `exploration:${id}`
+}
+
 /** A one-off task, as `canopy show` reads it: `task:4`. */
 export function taskRef(id: number | string): string {
     return `task:${id}`

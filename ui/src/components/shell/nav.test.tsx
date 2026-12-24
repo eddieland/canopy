@@ -115,7 +115,7 @@ const REPORTS = [
 ] as const
 
 // The Work section's links with its pages open.
-const WORK = ['Work', 'Tickets', 'Tasks', 'Epics', 'Chores'] as const
+const WORK = ['Work', 'Tickets', 'Tasks', 'Explorations', 'Epics', 'Chores'] as const
 
 // The nav's sections, in its order, with no pages open under any.
 const SECTIONS = ['Attention', 'Work', 'Pull requests', 'Workspace', 'Reports', 'Memory']
@@ -181,6 +181,7 @@ describe('Nav', () => {
         ],
         ['Tickets', '/tickets?show=open', WORK],
         ['Tasks', '/tasks', WORK],
+        ['Explorations', '/tasks/explorations', WORK],
         ['Epics', '/epics', WORK],
         ['Chores', '/chores', WORK],
         ['Reviews', '/pull-requests/reviews', ['Pull requests', 'Reviews', 'Drafts']],

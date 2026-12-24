@@ -8,9 +8,11 @@ import {
     messageRun,
     newSubmission,
     refreshChore,
+    refreshExploration,
     refreshTask,
     refreshTicket,
     replyChore,
+    replyExploration,
     replyTask,
     replyTicket,
     tellRun,
@@ -22,7 +24,14 @@ import { Notice } from '@/components/notice'
 import { SendKeycap } from '@/components/send-keycap'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { notedText, repliedText, runMessagedText, taskRepliedText, toldRunText } from '@/lib/outcomes'
+import {
+    explorationRepliedText,
+    notedText,
+    repliedText,
+    runMessagedText,
+    taskRepliedText,
+    toldRunText,
+} from '@/lib/outcomes'
 import { runRef } from '@/lib/refs'
 import { draftKey, keepDraft, readDraft } from '@/lib/reply-draft'
 import { workingOn } from '@/lib/run-state'
@@ -39,13 +48,15 @@ const TELL_NOW =
 
 /**
  * What a reply goes to: a ticket, public or private; a chore, whose next runs read it as a note (DESIGN §19), and
- * which may have none yet (`noted` false), so its runs follow its prompt file alone; or a task, whose next run it
- * starts as the operator's next instruction (DESIGN §36).
+ * which may have none yet (`noted` false), so its runs follow its prompt file alone; a task, whose next run it
+ * starts as the operator's next instruction (DESIGN §36); or an exploration, whose next round reads it as advice
+ * (DESIGN §47), `enabled` while the workspace lets a round start.
  */
 export type ReplyTarget =
     | { kind: 'ticket'; key: string; isPublic: boolean }
     | { kind: 'chore'; name: string; noted: boolean }
     | { kind: 'task'; id: number }
+    | { kind: 'exploration'; id: number; enabled: boolean }
 
 /**
  * Answers a ticket, as `canopy reply` does, notes something to a chore, as `canopy reply chore:NAME` does, or gives a
@@ -122,6 +133,10 @@ export function ReplyForm({
                     const replied = await replyTask(target.id, text, submission)
                     return { replied, line: taskRepliedText(target.id, replied) }
                 }
+                case 'exploration': {
+                    const replied = await replyExploration(target.id, text, submission)
+                    return { replied, line: explorationRepliedText(target.id, replied, target.enabled) }
+                }
             }
         },
         onSuccess: ({ replied, line }) => {
@@ -162,6 +177,13 @@ export function ReplyForm({
     const chore = target.kind === 'chore'
     // The form's noun, as its button names it.
     let label = chore ? 'Note' : 'Reply'
+    let send = chore ? 'Add note' : 'Reply'
+    if (target.kind === 'exploration') {
+        label = 'Advice'
+        send = 'Send advice'
+    }
+    // What the form itself is called, whatever message it answers.
+    const named = label
     if (waiting !== null) {
         label = `Reply to message ${waiting}`
     }
@@ -171,6 +193,8 @@ export function ReplyForm({
         placeholder = `${run} hears on its next tool call that you wrote, and reads it through canopy's tool.`
     } else if (target.kind === 'task') {
         placeholder = 'Its next run reads it as your next instruction, with the conversation so far.'
+    } else if (target.kind === 'exploration') {
+        placeholder = 'Its next round reads it as your advice, and answers it. It opens a stuck or done one again.'
     } else if (chore) {
         placeholder = 'Its next runs read it as an instruction, a later note winning, such as a finding to leave out.'
         if (!target.noted) {
@@ -192,7 +216,7 @@ export function ReplyForm({
     return (
         <form
             onSubmit={submit}
-            aria-label={chore ? 'Note' : 'Reply'}
+            aria-label={named}
             className={cn(
                 'flex flex-col gap-2 border-t p-3',
                 answering && 'border-status-blocked/40 bg-status-blocked/8',
@@ -254,7 +278,7 @@ export function ReplyForm({
                     aria-keyshortcuts={sendKeys.shortcut}
                 >
                     <Send />
-                    {chore ? 'Add note' : 'Reply'}
+                    {send}
                     <SendKeycap keys={sendKeys.shortcut} />
                 </Button>
             </div>
@@ -317,6 +341,9 @@ function subjectOf(target: ReplyTarget): string {
         case 'task': {
             return `task:${target.id}`
         }
+        case 'exploration': {
+            return `exploration:${target.id}`
+        }
     }
 }
 
@@ -331,6 +358,9 @@ function refresh(client: QueryClient, target: ReplyTarget): Promise<void> {
         }
         case 'task': {
             return refreshTask(client, target.id)
+        }
+        case 'exploration': {
+            return refreshExploration(client, target.id)
         }
     }
 }

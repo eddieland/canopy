@@ -1,0 +1,84 @@
+# Explorations
+
+An exploration is a question you hand canopy to work on for weeks: why checkout conversion fell, which vendor fits,
+what the interviews keep saying. You name the files it may read. It works a round at a time, each round revising one
+short brief, and you read the brief instead of a month of transcripts.
+
+## An exploration, a task, and a chore
+
+- **A task** runs once and leaves a report. See [Tasks](tasks).
+- **A chore** recurs and reports findings, and remembers nothing between runs. See [Chores](chores).
+- **An exploration** recurs and remembers. Every round starts from the brief the last one left, so the fortieth round
+  knows what the first thirty-nine ruled out. That's the whole trick, and it's why the brief has rules.
+
+Like a task, an exploration is yours alone. Your question is the instruction, and the overseer never sees it.
+
+## Opening one
+
+You open an exploration from your shell, never from this page:
+
+```sh
+canopy exploration open "Why did checkout conversion drop?" --source notes=~/notes/checkout
+```
+
+That's deliberate. Its sources are paths on your machine, and a page that could name files for an agent to read is a
+page somebody would eventually find a creative use for. The shell is also where you set its pace and its budget
+(`--every`, `--rounds`, `--usd`), and where you change the budget later with `canopy exploration budget`.
+
+Explorations are off until you turn them on. While `capacity.max_explorations` is 0, opening one records it and no
+round starts; the Explorations page, under [Work](/work) in the rail, says so in the panel at its top.
+
+Leave it at 0 for now. A round still runs as the agent your chores use, which can call the read tools of your MCP
+servers, so a line planted in a file could talk it into sending what it read to one of them. An agent of the rounds'
+own, closed to those servers, comes first.
+
+## The list
+
+**Explorations**, under [Work](/work) in the rail, lists every one, newest first: where it stands, the question, how
+many rounds of its budget it has used, and the leading idea of its brief. A row says **new since you last read** when
+the brief has a version you haven't read. Where one stands is one of five words:
+
+- **open**: a round starts when one is due.
+- **stuck**: its rounds stopped finding anything new or kept failing, its leading idea went back and forth, its
+  sources couldn't be read, or a round asked you something. No round starts until you advise it.
+- **done**: a round found its stopping rule met. Advice opens it again.
+- **budget spent**: its rounds used what you allowed. A larger budget, from the shell, opens it again.
+- **stopped**: you stopped it. Nothing starts it again; its brief stays to read.
+
+## An exploration's page
+
+Top to bottom, the page is the order you'd want on a Monday morning.
+
+**The question**, in your words, with the stopping rule if you gave one. The line under the title says where it
+stands, what it has used, and how often a round is due. Why it stands so sits under the question, on a line of its
+own, in canopy's words.
+
+**New since you last read** appears only when something is. It lists what the brief changed since the version you
+last read: a new leading idea, a change of confidence, candidates added or ruled out, evidence added, questions opened
+and closed, advice answered, then how many rounds ran. canopy builds those lines by comparing two versions, so they're
+counted, not summarized by a model. **Mark as read** clears them, for the version the page shows: if a round made a
+newer one while the page sat open, canopy refuses the mark and shows what that one changed instead. The page reads
+again at each tick, so that is rare. Giving advice marks nothing read: you may not have seen the newest version, and
+you should still hear that it changed its mind.
+
+An exploration that concluded or spent its budget since you read it says that here, with the same mark, even when
+its brief didn't change. Marking it read takes it off the attention list.
+
+**The brief** is what the exploration thinks now: the answer as it stands, each candidate with the evidence for and
+against it, the open questions, and the dead ends. canopy renders it from a structure it checked, and it holds every
+revision to a few rules: evidence cites a file a round actually read, a candidate leaves only by becoming a dead end
+with a reason, and a dead end never comes back under its old name. Read it as a model's reading of your files, which
+is what it is. **Earlier versions** fold beneath it; each loads when you open it.
+
+**Advice** is how you steer. Write it in the box and the next round reads it and has to answer it; the answer appears
+under your words, and until then it says *not answered yet*. Advice opens a stuck or done exploration again. A stopped
+one takes none. **Stop** is under the box and asks once more, since nothing undoes it; a round that's running
+finishes.
+
+**Rounds** lists each round, newest first: how it ended, the step it chose and why, and what it says it did. A
+*refused* round is one whose revision broke a rule: the brief stayed as it was, and the row says which rule in
+canopy's words. A round that asked you something, or said it was done, shows its question or its conclusion under
+that, labelled as the round's: those words are a model's, not canopy's.
+
+**Sources** lists the files and directories you named, with how many files the newest round's copy held and how many
+it left out (hidden files, anything that isn't text, anything past a bound). A source canopy couldn't read says why.

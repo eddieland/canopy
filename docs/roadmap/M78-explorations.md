@@ -148,4 +148,6 @@ not. The attention list held an item for it only when the leading idea or its co
 it ended. A line planted in a source, telling the agent to do something else, changed nothing but perhaps the brief.
 The budget held. One exploration is let run to its stopping rule, and one is stopped.
 
-Status: in progress. Stage 1 is being built against the fakes; stages 2 to 4 are not started.
+Status: in progress. Stage 1 is built against the fakes (2026-12-23) and off by default. Next is the round's own agent
+definition, before anybody turns it on; then the operator's live check, the Accept above. Stages 2 to 4 are not
+started.

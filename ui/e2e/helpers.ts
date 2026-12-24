@@ -38,6 +38,8 @@ export const ROUTES = [
     'tasks/1',
     'tasks/4',
     'tasks/1/runs/1',
+    'tasks/explorations',
+    'tasks/explorations/1',
     'epics',
     'epics/1',
     'epics/2',

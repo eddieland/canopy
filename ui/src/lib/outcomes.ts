@@ -12,6 +12,9 @@ import type {
     ConfiguredModel,
     Dismissed,
     EpicMemberAdded,
+    ExplorationMarked,
+    ExplorationReplied,
+    ExplorationStopped,
     EpicMemberRemoved,
     EpicPlanApproved,
     EpicPlanReached,
@@ -52,7 +55,7 @@ import type {
 import { currentClock } from '@/lib/clock'
 import { REACTION_LOOKS } from '@/lib/drafts'
 import { RUNTIME_DEFAULT, withVariant } from '@/lib/models'
-import { epicRef, runRef, taskRef } from '@/lib/refs'
+import { epicRef, explorationRef, runRef, taskRef } from '@/lib/refs'
 import { localTime } from '@/lib/time'
 import type { NewToast } from '@/lib/toasts'
 
@@ -661,6 +664,45 @@ export function taskRepliedText(id: number, replied: TaskReplied): string {
         ? `Recorded message ${replied.message_id} on ${ref}${answered}.`
         : `Message ${replied.message_id} on ${ref} already says this${answered}; nothing new recorded.`
     return `${head} ${next}`
+}
+
+/**
+ * What advice to an exploration recorded, as `canopy reply exploration:N` says it: the message, and the round that
+ * reads and answers it, or why none does yet. `enabled` is whether the workspace lets any round start.
+ */
+export function explorationRepliedText(id: number, replied: ExplorationReplied, enabled: boolean): string {
+    const ref = explorationRef(id)
+    const head = replied.new
+        ? `Recorded message ${replied.message_id} on ${ref}.`
+        : `Message ${replied.message_id} on ${ref} already says this; nothing new recorded.`
+    if (replied.spent) {
+        return `${head} Its budget is spent, so your advice waits: \`canopy exploration budget ${ref}\` gives it more.`
+    }
+    let next = 'Its next round reads and answers it.'
+    if (replied.running_round !== null) {
+        const running = `Round ${replied.running_round} is running and started without it`
+        next = `${running}; the round after it reads and answers it.`
+    }
+    const off = enabled ? '' : ' capacity.max_explorations is 0, so no tick starts a round until you raise it.'
+    return `${head} ${next}${off}`
+}
+
+/** What marking an exploration read recorded: the version of its brief now read, or that it has none yet. */
+export function explorationReadText(id: number, marked: ExplorationMarked, open = true): string {
+    return marked.version === 0
+        ? `${explorationRef(id)} has no brief${open ? ' yet: its first round writes one' : ''}.`
+        : `Version ${marked.version} of ${explorationRef(id)}'s brief is marked read.`
+}
+
+/** What a stop of an exploration did, as `canopy stop exploration:N` says it. */
+export function explorationStoppedText(id: number, stopped: ExplorationStopped): string {
+    const ref = explorationRef(id)
+    const head = stopped.already
+        ? `${ref} was already stopped.`
+        : `${ref} is stopped; no round of it starts again. Its brief stays to read.`
+    return stopped.running_round === null
+        ? head
+        : `${head} Its round ${stopped.running_round} is still running and will finish.`
 }
 
 /** What setting a notice did, as `canopy notice` says it: the runs that hear it. The banner says until when. */
