@@ -365,8 +365,9 @@ def mark_read(conn: sqlite3.Connection, exploration_id: int) -> int:
     with db.transaction(conn):
         _known(conn, exploration_id)
         version = newest_version(conn, exploration_id)
-        update = records.update(records.Exploration).set(seen_version=version, seen_at=db.now())
-        update.where("id = ?", exploration_id).run(conn)
+        if version:
+            update = records.update(records.Exploration).set(seen_version=version, seen_at=db.now())
+            update.where("id = ?", exploration_id).run(conn)
     return version
 
 

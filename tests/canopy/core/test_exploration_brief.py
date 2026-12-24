@@ -65,7 +65,7 @@ INLINES: Final = frozenset(
     {"text", "softbreak", "code_inline", "em_open", "em_close", "strong_open", "strong_close", "s_open", "s_close"},
 )
 #: Every character Markdown gives a meaning, with the white space and words between: text that tries every construct.
-MARKED: Final = st.text(alphabet="#>-+*=_~|:`[]()<>!&\\/.1a b\t\n", max_size=30)
+MARKED: Final = st.text(alphabet="#>-+*=_~|:`[]()<>!&;\\/.1a b\t\n", max_size=30)
 #: A brief partway through an exploration: two candidates, one leading, a question open, and one idea ruled out.
 FULL: Final = brief(
     "Deploys slow down because the cache starts cold.\nWarming it at deploy is the cheapest fix:\n\n"
@@ -295,6 +295,14 @@ def test_the_models_text_makes_no_link_image_table_or_tag() -> None:
     # Every word the model wrote is still there to read, as it wrote it: in what it thinks, a title, a claim, a piece
     # of evidence, and a dead end's title and its why.
     assert sum(marked in child.content for token in tokens for child in token.children or ()) == 6
+
+
+def test_an_entity_in_the_models_text_stays_text() -> None:
+    """`&#x202E;` read as Markdown would be the character that turns the text around, past the check that refuses it."""
+    tokens = parsed(brief("Costs &#x202E;more&#8203; &amp; so on, R&D too."))
+    [thinks] = [t for t in tokens if t.type == "inline" and "Costs" in t.content]
+    shown = "".join(child.content for child in thinks.children or ())
+    assert shown == "Costs &#x202E;more&#8203; &amp; so on, R&D too."
 
 
 def test_a_brief_written_past_the_checks_is_rendered_with_its_hidden_characters_named() -> None:
