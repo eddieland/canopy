@@ -19,6 +19,7 @@ from canopy.core import (
     chore_runs,
     conversation,
     db,
+    dead_runs,
     definitions,
     exploration_result,
     exploration_rounds,
@@ -125,10 +126,19 @@ def settle(
 def settle_dead(ctx: Context, log: logs.TickAdapter) -> list[int]:
     """Settle `failed` every round whose chore run is no longer running, as reconcile leaves one whose process died.
 
+    A process that died between settling its round and leaving left its lifelock's file, and perhaps its copies of the
+    sources: both go here, the copies only while no other round of the exploration runs on them.
+
     Returns:
         The ids of the rounds this call settled.
     """
     settled: list[int] = []
+    lifelocks = (ctx.state_dir / sources.EXPLORATIONS_DIR).glob(f"*/{sources.RUNS_DIR}/*.lock")
+    for left in dead_runs.unfinished(ctx.conn, "chore_runs", lifelocks):
+        procs.drop_lifelock(Path(left.log_path))
+        ended = exploration_rounds.of_run(ctx.conn, left.id)
+        if ended is not None and explorations.running_round(ctx.conn, ended.exploration_id) is None:
+            sources.clear(sources.desk_of(ctx.state_dir, ended.exploration_id))
     for found in exploration_rounds.dead(ctx.conn):
         settle(ctx, found.id, None, note=GONE)
         settled.append(found.id)

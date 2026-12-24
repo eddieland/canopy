@@ -371,21 +371,25 @@ def mark_read(conn: sqlite3.Connection, exploration_id: int) -> int:
 
 
 def moved_after(conn: sqlite3.Connection, since: str) -> bool:
-    """Whether an exploration was opened, advised, or changed where it stands after `since`, a time the journal wrote.
+    """Whether the operator opened, reopened, or advised an open exploration after `since`, a time the journal wrote.
 
-    A stop, and a budget that opens a spent one again or leaves an open one spent, change where it stands.
+    Each makes a round due at once (§47). Where a round or canopy leaves one, stuck, spent, or done, asks for none, nor
+    does the operator's stop; only the operator opens one again, so `status_at` of an open one is their act.
 
     Returns:
         True if one was: it ends the loop's wait (§6), so the round it asks for starts at the next tick, not the one
         after the wait.
     """
-    changed = records.select(records.Exploration).where("opened_at > ? OR status_at > ?", since, since)
-    advised = records.select(records.Message).where(
-        "subject_kind = ? AND source = 'operator' AND at > ?",
+    moved = records.select(records.Exploration).where(
+        "status = ? AND (opened_at > ? OR status_at > ? OR EXISTS (SELECT 1 FROM messages m "
+        "WHERE m.subject_kind = ? AND m.subject_id = explorations.id AND m.source = 'operator' AND m.at > ?))",
+        ExplorationStatus.OPEN,
+        since,
+        since,
         conversation.EXPLORATION,
         since,
     )
-    return changed.exists(conn) or advised.exists(conn)
+    return moved.exists(conn)
 
 
 def _text(value: str, limit: int, guard: str, what: str) -> str:

@@ -270,7 +270,7 @@ def _pool_size(ctx: Context, repo: str) -> int:
 
 def _a_change_woke(woken_by: WokenBy | None) -> bool:
     match woken_by:
-        case "message" | "starts" | "grant" | "task" | "request" | "notice" | "run" | "poll":
+        case "message" | "starts" | "grant" | "task" | "request" | "notice" | "exploration" | "run" | "poll":
             return True
         # The operator asked for a tick, or ran one by hand, which looks at everything, as the loop's own times do.
         case "key" | "web" | "start" | "timer" | "gate" | None:

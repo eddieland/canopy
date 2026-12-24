@@ -134,10 +134,22 @@ MAX_ERRORS_NAMED: Final = 3
 #: `error` when `canopy loop` caught the tick raising before it had one or after it closed it.
 type OutcomeStatus = TickStatus | Literal["lock_busy", "error"]
 #: What ended `canopy loop`'s wait before its deadline: the operator's act (a message, a ticket started or stopped, a
-#: grant, a task submitted, replied to, or stopped, a review requested, a notice set or cleared), a run ending, a poll
-#: of the connectors (DESIGN §39), the operator pressing the loop's tick-now key, or the operator asking from the web
-#: UI.
-type Woken = Literal["message", "starts", "grant", "task", "request", "notice", "run", "poll", "key", "web"]
+#: grant, a task submitted, replied to, or stopped, a review requested, a notice set or cleared, an exploration opened,
+#: reopened, or advised), a run ending, a poll of the connectors (DESIGN §39), the operator pressing the loop's tick-now
+#: key, or the operator asking from the web UI.
+type Woken = Literal[
+    "message",
+    "starts",
+    "grant",
+    "task",
+    "request",
+    "notice",
+    "exploration",
+    "run",
+    "poll",
+    "key",
+    "web",
+]
 #: What started a tick the loop ran, recorded on its row (`ticks.woken_by`): the loop starting, a wait that ran its
 #: length, one a gate shortened, or what ended one early.
 type WokenBy = Woken | Literal["start", "timer", "gate"]
@@ -299,7 +311,7 @@ def _woken_title(woken_by: WokenBy | None) -> str:
             return "by hand"
         case "start":
             return "loop start"
-        case "timer" | "gate" | "message" | "grant" | "task" | "request" | "notice" | "poll":
+        case "timer" | "gate" | "message" | "grant" | "task" | "request" | "notice" | "exploration" | "poll":
             return woken_by
         case "starts":
             return "start or stop"
@@ -842,13 +854,15 @@ def _start_tasks(
 def _explore(ctx: Context, tick_id: int, log: logs.TickAdapter, *, dry_run: bool) -> None:
     """Settle the rounds whose process is gone, and on a live tick start the rounds that are due (DESIGN §47).
 
-    A round is started in code and never reaches the overseer. A failure here is logged, and the tick goes on: an
+    A round is started in code and never reaches the overseer; with too little free disk none starts, as no run does,
+    since each copies its sources first. A failure here is logged, and the tick goes on: an
     exploration waits for the next tick, and nothing else waits on one.
     """
     with _step(Step.EXPLORATIONS) as traced:
         try:
             exploration_round.settle_dead(ctx, log)
-            started = 0 if dry_run else len(exploration_start.start_due(ctx, tick_id, log))
+            held = dry_run or _check_disk(ctx, log) is not None
+            started = 0 if held else len(exploration_start.start_due(ctx, tick_id, log))
         except Exception as e:
             log.exception("explorations not run", extra={"error": str(e)})
             return
