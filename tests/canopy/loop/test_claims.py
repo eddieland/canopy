@@ -545,7 +545,6 @@ def test_a_message_the_tick_had_not_read_is_not_passed(observed: sqlite3.Connect
     assert operator("reply", KEY, "Go ahead.") == 0
     [message] = conversation.operator_messages_after(observed, KEY, 0)
     with in_tick(observed, dry_run=True) as tick_id:
-        db.set_tick_read(observed, tick_id)
         assert operator("reply", KEY, "And bump the version.") == 0
         overseer_calls(dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.REPLY]))
         [(action, rationale)] = decisions(observed, tick_id)
@@ -837,6 +836,63 @@ def test_a_ticket_set_on_a_private_ticket_is_not_refused(canopy_env: CanopyEnv, 
     assert ticket_set(conn, {"comment": "999"}) == []
 
 
+@pytest.mark.parametrize("cursor", ["4127", "999999999999999999999"])
+def test_a_message_cursor_that_names_no_message_of_the_ticket_is_unobserved(
+    observed: sqlite3.Connection,
+    cursor: str,
+) -> None:
+    # Taken, it would hide every later reply of the operator's: their ids are smaller.
+    assert operator("reply", KEY, "Go ahead.") == 0
+    why = f"message cursor {cursor} is the id of no message on {KEY} this tick had read"
+    cursors = {"message": cursor}
+    action, reason = dispatched(observed, kind="resume", label=LABEL, reasons=["reply"], cursors=cursors)
+    assert action == "refused:unobserved"
+    assert reason.startswith(why)
+    [(action, reason)] = ticket_set(observed, cursors, dry_run=False)
+    assert action == "refused:unobserved"
+    assert reason.startswith(why)
+    assert present(db.get_ticket(observed, KEY)).last_message_id is None
+
+
+def test_a_message_cursor_naming_another_tickets_message_is_unobserved(observed: sqlite3.Connection) -> None:
+    db.touch_ticket(observed, "PROJ-2", "repo")
+    observed.commit()
+    assert operator("reply", "PROJ-2", "Go ahead.") == 0
+    [message] = conversation.operator_messages_after(observed, "PROJ-2", 0)
+    [(action, _)] = ticket_set(observed, {"message": str(message.id)})
+    assert action == "refused:unobserved"
+
+
+def test_a_message_sent_since_the_tick_read_the_journal_is_unobserved(observed: sqlite3.Connection) -> None:
+    # The overseer was not shown it, so it cannot have handled it.
+    with in_tick(observed, ends_ok=True) as tick_id:
+        assert operator("reply", KEY, "Wait, use the new name.") == 0
+        [message] = conversation.operator_messages_after(observed, KEY, 0)
+        assert overseer_calls(ticket_sets(KEY, cursors={"message": str(message.id)})).error
+        assert [action for action, _ in decisions(observed, tick_id)] == ["refused:unobserved"]
+
+
+def test_a_message_cursor_moves_on_and_never_back(observed: sqlite3.Connection) -> None:
+    for text in ("Go ahead.", "And bump the version."):
+        assert operator("reply", KEY, text) == 0
+    first, second = (str(m.id) for m in conversation.operator_messages_after(observed, KEY, 0))
+    for cursor in (first, second, second):  # the present one again passes nothing
+        assert ticket_set(observed, {"message": cursor}, dry_run=False) == []
+    [(action, reason)] = ticket_set(observed, {"message": first}, dry_run=False)
+    assert action == "refused:unobserved"
+    assert reason.startswith(f"message cursor {first} is before {KEY}'s present one, {second}")
+    assert str(present(db.get_ticket(observed, KEY)).last_message_id) == second
+
+
+def test_a_message_cursor_already_past_every_message_may_move_back(observed: sqlite3.Connection) -> None:
+    # As the overseer could set one before the check.
+    db.set_ticket(observed, KEY, "repo", cursors={"message": "4127"})
+    assert operator("reply", KEY, "Go ahead.") == 0
+    [message] = conversation.operator_messages_after(observed, KEY, 0)
+    assert ticket_set(observed, {"message": str(message.id)}, dry_run=False) == []
+    assert present(db.get_ticket(observed, KEY)).last_message_id == message.id
+
+
 def test_a_ticket_set_cursor_that_is_no_number_is_invalid(observed: sqlite3.Connection) -> None:
     # With a tracker source, a cursor is an item's number: anything else is no argument the tool takes.
     with in_tick(observed) as tick_id:
@@ -858,8 +914,6 @@ def dispatched(
 ) -> tuple[str, str]:
     """Dispatch KEY in `repo` through its tool, in a dry-run tick of its own.
 
-    The tick has read the journal, as a tick does before its overseer runs, so it shows every message sent before.
-
     Returns:
         The one decision it recorded.
     """
@@ -869,7 +923,6 @@ def dispatched(
     )
     arguments |= {"review_run": review_run} if review_run is not None else {}
     with in_tick(conn, dry_run=True) as tick_id:
-        db.set_tick_read(conn, tick_id)
         said = overseer_calls(calls("canopy_dispatch", **arguments))
         [decision] = decisions(conn, tick_id)
     assert said.error == decision[0].startswith("refused:"), said.text
