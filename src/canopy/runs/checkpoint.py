@@ -7,6 +7,7 @@ harness's flags (D107), and no step makes a local branch (D109): the pushed bran
 from __future__ import annotations
 
 import itertools
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -25,6 +26,8 @@ _GIT_TIMEOUT_SECONDS: Final = 300
 _MAX_NAMED: Final = 5
 #: The most of origin's commits since the start that `_held` merges a commit left behind into.
 _MAX_FOLDS: Final = 20
+#: Origin's other name, for a push that must move no remote-tracking ref: under it, git has none to move.
+_UNTRACKED: Final = "canopy-untracked"
 #: How the HEAD reflog's subject starts for a commit made by `git commit --amend`.
 _AMEND: Final = "commit (amend)"
 
@@ -397,27 +400,45 @@ def _head_log(git: Git) -> list[str]:
 
 
 def _push(git: Git, branch: str, lease: str | None) -> procs.Result:
-    """Push HEAD to `branch` on origin, and leave the shared refs as they were if git reads the run's objects.
+    """Push HEAD to `branch` on origin, moving no shared ref if git reads the run's objects.
 
     With a `lease`, the push may replace the branch, if origin has it at that commit, or does not have it when the
     lease is "". Without one, it only adds commits.
 
-    A push also moves origin's remote-tracking ref, which every slot of the pool shares. Pointed at a commit only the
-    run's object directory holds, it would break git in every slot, and in the primary clone, once that directory goes
-    (DESIGN §8). The next fetch moves it, from origin's own objects.
+    A push to a remote also moves its remote-tracking ref, which every slot of the pool shares. Pointed at a commit only
+    the run's object directory holds, it would break git in every slot, and in the primary clone, once that directory
+    goes (DESIGN §8). So that push goes to origin by another name, under which it tracks nothing, and one that is killed
+    or times out leaves no such ref either. The next fetch moves origin's, from origin's own objects.
 
     Returns:
         The push's result, whether or not it succeeded.
     """
-    tracking = f"refs/remotes/origin/{branch}"
-    before = git.result("rev-parse", "--verify", "--quiet", tracking).stdout.strip() if git.reads_run else ""
     force = () if lease is None else (f"--force-with-lease=refs/heads/{branch}:{lease}",)
-    pushed = git.result("push", "--quiet", *force, "origin", f"HEAD:refs/heads/{branch}")
-    if git.reads_run and before:
-        git.result("update-ref", tracking, before)
-    elif git.reads_run:
-        git.result("update-ref", "-d", tracking)
-    return pushed
+    remote = "origin"
+    if git.reads_run:
+        git, remote = Git(git.runner, git.slot, git.name, {**git.env, **_untracked_origin(git)}), _UNTRACKED
+    return git.result("push", "--quiet", *force, remote, f"HEAD:refs/heads/{branch}")
+
+
+def _untracked_origin(git: Git) -> dict[str, str]:
+    """What names origin `_UNTRACKED` too, for one git: each of origin's settings but the refs it tracks, as variables.
+
+    They are git's own variables, not `-c` flags, since a URL may hold a credential, and any process can read a command
+    line.
+
+    Returns:
+        The variables, after any config entry the environment gives git already.
+    """
+    listed = git.result("config", "--null", "--get-regexp", r"^remote\.origin\.").stdout.split("\0")
+    settings = [entry.removeprefix("remote.origin.").partition("\n") for entry in listed if entry]
+    copied = [(name, value) for name, _, value in settings if name != "fetch"]
+    given = {**os.environ, **git.env}.get("GIT_CONFIG_COUNT", "")
+    first = int(given) if given.isdecimal() else 0
+    variables = {"GIT_CONFIG_COUNT": str(first + len(copied))}
+    for index, (name, value) in enumerate(copied, start=first):
+        variables[f"GIT_CONFIG_KEY_{index}"] = f"remote.{_UNTRACKED}.{name}"
+        variables[f"GIT_CONFIG_VALUE_{index}"] = value
+    return variables
 
 
 def _left_behind(git: Git, branch: str, start: Start, remote: str) -> list[str]:
