@@ -30,7 +30,7 @@ round starts; the Explorations page, under [Work](/work) in the rail, says so in
 
 Leave it at 0 for now. A round still runs as the agent your chores use, which can call the read tools of your MCP
 servers, so a line planted in a file could talk it into sending what it read to one of them. An agent of the rounds'
-own, with no tool but the one that reports, comes first.
+own, closed to those servers, comes first.
 
 ## The list
 

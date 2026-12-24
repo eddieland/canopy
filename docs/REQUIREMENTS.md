@@ -395,13 +395,13 @@ Open).
 
 ### R31. Long-running explorations: a question researched in rounds, with the operator dropping in
 
-Partial (M78, §47): stage 1 is built against the fakes and waits for the operator's live check. Written down
-2026-12-22. The operator wants an agent researching specific sources and continually
-refining an idea, or candidate solutions to a problem, over the long term. They drop in now and then with advice; for
-the most part it works alone and lets them know what is up. They expect to use it at work a lot. An earlier attempt of
-their own, outside canopy, left them not quite satisfied. Stage 1 is the core loop over files the operator names; the
-rest, a sink's event of its own, handing a conclusion on as tickets or an epic, and pages, tracker searches, and git
-history as sources, is M78's later stages.
+Partial (M78, §47): stage 1 is built against the fakes and left off. A round's own agent definition comes next, then
+the operator's live check. Written down 2026-12-22. The operator wants an agent researching specific sources and
+continually refining an idea, or candidate solutions to a problem, over the long term. They drop in now and then with
+advice; for the most part it works alone and lets them know what is up. They expect to use it at work a lot. An
+earlier attempt of their own, outside canopy, left them not quite satisfied. Stage 1 is the core loop over files the
+operator names; the rest, a sink's event of its own, handing a conclusion on as tickets or an epic, and pages, tracker
+searches, and git history as sources, is M78's later stages.
 
 ### R32. Learn an unfamiliar project fast enough to derisk it
 
