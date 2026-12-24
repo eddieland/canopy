@@ -263,6 +263,38 @@ def test_eval_cases_are_named_once_and_only_in_private_config(canopy_env: Canopy
         load(canopy_env.root, canopy_env.user_file)
 
 
+def test_a_watch_is_private_and_names_the_operators_accounts(canopy_env: CanopyEnv) -> None:
+    watch = '\n[review.watch]\nquery = "is:pr is:open review-requested:@me"\naccounts = ["me"]\n'
+    canopy_env.append_user(watch + 'teams = ["acme/maps"]\nrisky_paths = ["billing/"]\n')
+    loaded = load(canopy_env.root, canopy_env.user_file).review.watch
+    assert loaded is not None
+    assert (loaded.accounts, loaded.teams, loaded.risky_paths) == (("me",), ("acme/maps",), ("billing/",))
+    assert loaded.migration_paths == ("**/migrations/", "**/alembic/")
+    assert loaded.large_lines == 400
+    # A watch aims the operator's attention, and later their spend, at other people's PRs (TRUST_MODEL T7).
+    canopy_env.write_user(user_toml(canopy_env.runtime))
+    canopy_env.append_shared(watch)
+    with pytest.raises(ConfigError, match=r"review\.watch is private and cannot be set in the workspace file"):
+        load(canopy_env.root, canopy_env.user_file)
+
+
+@pytest.mark.parametrize(
+    ("toml", "message"),
+    [
+        ('query = "is:pr"\n', r"missing required key review\.watch"),
+        ('query = "is:pr"\naccounts = []\n', "at least 1"),
+        ('query = "is:pr"\naccounts = ["canopy:review"]\n', "canopy's own reviewer"),
+        ('query = "is:pr"\naccounts = ["me"]\nteams = ["maps"]\n', "ORG/SLUG"),
+        ('query = "is:pr"\naccounts = ["me"]\npaths = ["/billing"]\n', "no leading '/'"),
+        ('query = " "\naccounts = ["me"]\n', "must not be empty"),
+    ],
+)
+def test_a_watch_canopy_cannot_rank_by_is_refused(canopy_env: CanopyEnv, toml: str, message: str) -> None:
+    canopy_env.append_user(f"\n[review.watch]\n{toml}")
+    with pytest.raises(ConfigError, match=message):
+        load(canopy_env.root, canopy_env.user_file)
+
+
 def test_a_removed_key_says_what_to_do(canopy_env: CanopyEnv) -> None:
     """`paths.state_dir` was in the example user config; a copy of it must say to delete the key (D016)."""
     canopy_env.append_user('state_dir = "~/.canopy"\n')

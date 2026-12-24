@@ -50,7 +50,12 @@ const FOR_REASON: Record<RunReason, string> = {
 }
 
 /** What a figure is of, as the table of every figure names it: `tickets resumed for CI`, `resume runs that failed`. */
-export function figureName({ metric, kind, reason }: Pick<Insight, 'metric' | 'kind' | 'reason'>): string {
+export function figureName({
+    metric,
+    kind,
+    reason,
+    before,
+}: Pick<Insight, 'metric' | 'kind' | 'reason' | 'before'>): string {
     switch (metric) {
         case 'failed': {
             return `${kind ?? 'worker'} runs that failed`
@@ -77,12 +82,18 @@ export function figureName({ metric, kind, reason }: Pick<Insight, 'metric' | 'k
             return 'new failures'
         }
         case 'known_failure': {
-            return 'a failure seen before'
+            // Changes tests one on the later side alone too, where What changed counts it as new.
+            return before.hits === 0 ? 'a failure not seen before' : 'a failure seen before'
         }
         default: {
             return metric satisfies never
         }
     }
+}
+
+/** What tells one figure from the rest: what it is of, and for a failure, what it said. */
+export function figureKey({ metric, kind, reason, status, note }: Insight): string {
+    return [metric, kind, reason, status, note].join('|')
 }
 
 /** What a figure counts and how, on its name's tip. */
@@ -168,13 +179,16 @@ export function valueText(
     }
 }
 
-type Unit = 'm' | 'h' | 'd'
+/** A unit a span of time is told in: minutes, hours, or days. */
+export type Unit = 'm' | 'h' | 'd'
 
 const UNIT_HOURS: Record<Unit, number> = { m: 1 / 60, h: 1, d: 24 }
 
-// The unit two spans in hours are both told in: the longer one's own, as `hoursText` picks it, or the next smaller
-// where the shorter would read as none of it.
-function unitOf(...spans: (number | null)[]): Unit {
+/**
+ * The unit two spans in hours are both told in: the longer one's own, as `hoursText` picks it, or the next smaller
+ * where the shorter would read as none of it.
+ */
+export function unitOf(...spans: (number | null)[]): Unit {
     const hours = spans.filter((span) => span !== null)
     const longest = Math.max(...hours)
     const shortest = Math.min(...hours)
@@ -185,7 +199,8 @@ function unitOf(...spans: (number | null)[]): Unit {
     return longest >= 1 && !none('h') ? 'h' : 'm'
 }
 
-function spanText(hours: number, unit: Unit): string {
+/** A span of `hours` in `unit`: `4.0d`. */
+export function spanText(hours: number, unit: Unit): string {
     return `${(hours / UNIT_HOURS[unit]).toFixed(unit === 'm' ? 0 : 1)}${unit}`
 }
 
@@ -201,7 +216,7 @@ export function insightSentence(insight: Insight, report: Pick<InsightsReport, '
     }
     if (insight.metric === 'known_failure') {
         const [was, is] = [insight.before, insight.after]
-        return `A failure seen before ended ${ofRuns(is)} runs ${now}, from ${ofRuns(was)} ${before}`
+        return `${capital(figureName(insight))} ended ${ofRuns(is)} runs ${now}, from ${ofRuns(was)} ${before}`
     }
     const to = valueText(insight, 'after') ?? ''
     const from = valueText(insight, 'before') ?? ''
@@ -308,9 +323,9 @@ export function sampleNoun({ metric }: Pick<Insight, 'metric'>): string {
 }
 
 /** What a side's samples are, for the page of the runs behind them: `the runs behind cost of a landed ticket`. */
-export function samplesLabel(insight: Pick<Insight, 'metric' | 'kind' | 'reason'>): string {
+export function samplesLabel(insight: Parameters<typeof figureName>[0], page = 'Reports'): string {
     const runs = sampleNoun(insight) === 'run' ? 'the runs counted for' : 'the runs behind'
-    return `${runs} ${figureName(insight)}, on Reports`
+    return `${runs} ${figureName(insight)}, on ${page}`
 }
 
 /**

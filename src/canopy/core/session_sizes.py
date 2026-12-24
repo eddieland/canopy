@@ -362,7 +362,7 @@ def _indexed(
 @contextlib.contextmanager
 def _trial(directory: str, cut: Cut, *, positions: bool) -> Iterator[_Trial]:
     path = Path(directory) / f"{cut}-{'positions' if positions else 'rows'}.db"
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, factory=sql.Connection)
     try:
         sql.execute(conn, _CREATE[positions, sqlite3.sqlite_version_info >= CONTENTLESS_DELETE])
         conn.commit()

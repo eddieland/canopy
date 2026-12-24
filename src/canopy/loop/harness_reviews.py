@@ -90,17 +90,19 @@ def holds(ctx: Context, tick_id: int) -> int:
     """The reviews the harness starts after the overseer in tick `tick_id`: one in each persona still owed one.
 
     Each holds a review run and a worker, first in §7's order, which the overseer's dispatches and reviews ranked below
-    it leave free (`harness_dispatches.reserved`). A request a guard would refuse before any persona holds none.
+    it leave free (`harness_dispatches.reserved`). One a guard would refuse now, such as a limit, holds none: it would
+    keep a worker from every ticket, tick after tick, for a review that does not start (`review_start.room_for`).
 
     Returns:
         How many.
     """
-    held = 0
+    due: list[list[review_start.Request]] = []
     for row in starts(ctx.conn, tick_id):
-        asked = review_start.Request(pr=row.pr_url, sha=str(row.head_sha), ticket=None, repo=None)
         with contextlib.suppress(review_start.Refusal):
-            held += len(review_start.due(ctx, asked))
-    return held
+            due.append(review_start.due(ctx, _asked(ctx, row)))
+    tick = db.get_tick(ctx.conn, tick_id)
+    planned = db.decisions_for_tick(ctx.conn, tick_id) if tick is not None and tick.dry_run else []
+    return review_start.room_for(ctx, due, planned=planned)
 
 
 def make_review(
@@ -117,10 +119,8 @@ def make_review(
     the rest to a later tick, as for the overseer's (`review_tools.review_run`).
     """
     pr = row.pr_url
-    repo = review_requests.repo_of(ctx.workspace, pr)
-    asked = review_start.Request(pr=pr, sha=str(row.head_sha), ticket=None, repo=repo.name if repo else None)
     try:
-        due = review_start.due(ctx, asked)
+        due = review_start.due(ctx, _asked(ctx, row))
     except review_start.Refusal as r:
         _refused(ctx, tick_id, pr, r, dry_run=dry_run, log=log)
         return
@@ -173,6 +173,21 @@ def _derived(conn: sqlite3.Connection, tick_id: int) -> list[records.RequestDeri
     rows = records.select(records.RequestDerivation).where("tick_id = ?", tick_id).order_by("request_id").all(conn)
     opened = {r.id for r in review_requests.open_requests(conn)}
     return [r for r in rows if r.request_id in opened and takes(conn, r.pr_url)]
+
+
+def _asked(ctx: Context, row: records.RequestDerivation) -> review_start.Request:
+    """The review `row` derived, of its PR at its head, in the repository its URL names.
+
+    Returns:
+        The review, before its personas or models (`review_start.due`).
+    """
+    repo = review_requests.repo_of(ctx.workspace, row.pr_url)
+    return review_start.Request(
+        pr=row.pr_url,
+        sha=str(row.head_sha),
+        ticket=None,
+        repo=repo.name if repo else None,
+    )
 
 
 def _answered(conn: sqlite3.Connection, tick_id: int, pr_url: str) -> bool:

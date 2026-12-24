@@ -83,6 +83,7 @@ dependencies = [
     "eddieland-canopy-mcp=={{ version }}",
     "eddieland-canopy-notify-slack=={{ version }}",
     "eddieland-canopy-sandbox=={{ version }}",
+    "eddieland-canopy-sql=={{ version }}",
     "fastapi>=0.165.0",
     "opentelemetry-api>=1.45.2",
     "opentelemetry-sdk>=1.45.1",
@@ -144,6 +145,7 @@ eddieland-canopy-jira = { workspace = true }
 eddieland-canopy-mcp = { workspace = true }
 eddieland-canopy-notify-slack = { workspace = true }
 eddieland-canopy-sandbox = { workspace = true }
+eddieland-canopy-sql = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -340,6 +342,7 @@ source_pkgs = [
     "canopy_notify_slack",
     "canopy_review_bench",
     "canopy_sandbox",
+    "canopy_sql",
     "codemods",
 ]
 
@@ -375,13 +378,14 @@ search-path = [
     "packages/canopy-notify-slack/src",
     "packages/canopy-review-bench/src",
     "packages/canopy-sandbox/src",
+    "packages/canopy-sql/src",
     ".",
 ]
 
 # Markdown: every default rule. Tables and code blocks may run past the line length: neither can be wrapped.
 [tool.rumdl]
 line-length = 120
-# Agent definitions open with front matter and CLAUDE.md with an include, not a heading.
+# Agent definitions open with front matter, not a heading.
 disable = ["MD041"]
 # Generated design explorations, kept as they were rendered, test snapshots, compared byte for byte, and the
 # Impeccable skill and its subagents, vendored as upstream ships them (npx impeccable update replaces them whole).

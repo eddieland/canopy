@@ -36,7 +36,8 @@ Kicked or not, the run's close tells the sinks (`ci.flaky`, §20): the PR, what 
 estimate of why the check is flaky, its line on why or else its summary, cut to one line, with its cause, as
 `run.ended` carries a summary. Each kick pushed also tells them at once (`ci.kicked`, in the `loop` group sinks take by
 default): the branch, the heads it replaced and pushed, and which of its kicks it was, so no forced push canopy makes
-goes unheard.
+goes unheard. One canopy cannot tell landed, its push timed out or origin out of reach, is named in the run's note
+alone, and counts if it did.
 
 Without a kick, while the same check run still fails, no newer than the `ci` cursor, the overseer records `flaky_rerun`
 (§14) once, naming the check run, where it would otherwise wait for a newer run that no push will start; the harness

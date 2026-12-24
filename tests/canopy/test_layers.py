@@ -7,6 +7,7 @@ module imports from no other, and sits parallel to what it tests.
 
 import ast
 import re
+import sys
 from pathlib import Path
 from typing import Final
 
@@ -64,6 +65,10 @@ SEPARATE: Final = frozenset(
 #: The HTTP stack those programs share (D130), and its transport: the harness opens no connection but its opt-in OTLP
 #: export (TRUST_MODEL T2), as ruff's ban on the stdlib's network modules keeps it from doing with those elsewhere.
 NETWORK: Final = frozenset({"canopy_http", "httpx2"})
+#: The builder's package, and the modules that are canopy's names for it (D125). Imported elsewhere, it would go around
+#: what those hold: ruff's ban on a write that skips its row type, and the connection that times each statement.
+BUILDER: Final = "canopy_sql"
+NAMES_BUILDER: Final = frozenset({"core/sql.py", "core/orm.py"})
 #: The package that alone knows the agent runtime (D009), and the name that must appear in no string outside it.
 RUNTIME: Final = "runtime"
 RUNTIME_NAME: Final = re.compile(r"opencode", re.IGNORECASE)
@@ -140,6 +145,8 @@ def violations(path: Path, source: str) -> list[str]:
             found.append(f"{where}:{line}: imports {name}, a separate program canopy runs only as a command")
         if top in NETWORK:
             found.append(f"{where}:{line}: imports {name}, which opens connections the harness never opens")
+        if top == BUILDER and path.relative_to(PACKAGE).as_posix() not in NAMES_BUILDER:
+            found.append(f"{where}:{line}: imports {name}, which canopy takes from canopy.core.sql and canopy.core.orm")
         program = top == "click" and path.relative_to(PACKAGE).as_posix() in PROGRAMS
         if top in CONFINED and CONFINED[top] != own and not program:
             found.append(f"{where}:{line}: imports {name}, which only canopy.{CONFINED[top]} may import")
@@ -167,6 +174,7 @@ from canopy.core import db
 from canopy.setup.init import run
 import canopy_notify_slack
 import httpx2
+from canopy_sql import sql
 
 if TYPE_CHECKING:
     from canopy.loop.tick import Outcome
@@ -178,8 +186,17 @@ if TYPE_CHECKING:
         "canopy.runs imports canopy.setup.init, which is not in a lower layer",
         "imports canopy_notify_slack, a separate program canopy runs only as a command",
         "imports httpx2, which opens connections the harness never opens",
+        "imports canopy_sql, which canopy takes from canopy.core.sql and canopy.core.orm",
         "canopy.runs imports canopy.loop.tick, which is not in a lower layer",
     ]
+
+
+def test_the_builders_package_needs_only_the_standard_library() -> None:
+    """Another program installs `canopy-sql` alone, so an import of canopy's would pass here and fail there (D125)."""
+    sources = sorted((MEMBERS / "canopy-sql" / "src").rglob("*.py"))
+    assert sources
+    needed = {name.partition(".")[0] for path in sources for _, name in imported(ast.parse(path.read_text()))}
+    assert needed - sys.stdlib_module_names == {BUILDER}
 
 
 def test_only_an_implementation_names_the_runtime() -> None:
@@ -317,14 +334,14 @@ def run(command: str) -> str:
     assert [v.split(": ", 1)[0] for v in found] == ["canopy/runs/example.py:4", "canopy/runs/example.py:9"]
 
 
-#: The module that alone reads a cursor's rows, as the records every other module is given (`canopy.core.orm`).
-READS_ROWS: Final = "core/orm.py"
+#: The module that alone reads a cursor's rows, as the records canopy's modules are given: a workspace member's.
+READS_ROWS: Final = "canopy_sql.orm"
 #: What reads a cursor's rows as they come, untyped.
 FETCHES: Final = frozenset({"fetchone", "fetchall", "fetchmany"})
 
 
 def test_only_the_orm_reads_a_bare_row() -> None:
-    """No module but `canopy.core.orm` fetches a cursor's rows or names `sqlite3.Row`: a read is a record's.
+    """No module of canopy's fetches a cursor's rows or names `sqlite3.Row`: a read is a record's.
 
     A row read by hand is untyped, so nothing checks a column's name or what its value is. `records` reads every
     query as a row type, a view, or a value of a type named. `db.connect` alone still gives its connection's bare
@@ -336,8 +353,6 @@ def test_only_the_orm_reads_a_bare_row() -> None:
 
 def reading_bare_rows(path: Path, source: str) -> list[str]:
     """Each place in `source`, the text of the module at `path`, that fetches a cursor's rows or names `sqlite3.Row`."""
-    if path.relative_to(PACKAGE).as_posix() == READS_ROWS:
-        return []
     tree = ast.parse(source, filename=str(path))
     # A connection's row factory is set, not read.
     factories = {
@@ -352,9 +367,9 @@ def reading_bare_rows(path: Path, source: str) -> list[str]:
         if not isinstance(node, ast.Attribute) or id(node) in factories:
             continue
         if node.attr in FETCHES:
-            found.append(f"{where}:{node.lineno}: calls {node.attr}, which only canopy/{READS_ROWS} may")
+            found.append(f"{where}:{node.lineno}: calls {node.attr}, which only {READS_ROWS} may")
         elif node.attr == "Row" and isinstance(node.value, ast.Name) and node.value.id == "sqlite3":
-            found.append(f"{where}:{node.lineno}: names sqlite3.Row, which only canopy/{READS_ROWS} may")
+            found.append(f"{where}:{node.lineno}: names sqlite3.Row, which only {READS_ROWS} may")
     return found
 
 
@@ -374,10 +389,9 @@ def first(conn: sqlite3.Connection) -> sqlite3.Row | None:
 """
     found = reading_bare_rows(PACKAGE / "runs" / "example.py", source)
     assert found == [
-        "canopy/runs/example.py:11: names sqlite3.Row, which only canopy/core/orm.py may",
-        "canopy/runs/example.py:12: calls fetchone, which only canopy/core/orm.py may",
+        "canopy/runs/example.py:11: names sqlite3.Row, which only canopy_sql.orm may",
+        "canopy/runs/example.py:12: calls fetchone, which only canopy_sql.orm may",
     ]
-    assert reading_bare_rows(PACKAGE / "core" / "orm.py", source) == []
 
 
 def test_no_test_module_imports_another() -> None:
