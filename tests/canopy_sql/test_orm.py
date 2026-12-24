@@ -131,7 +131,7 @@ def test_another_databases_times_objects_and_booleans_are_read_as_their_fields()
     row = Event(at=NOON, about={"pr": 7}, seen=True)
     # In the query's order, not the type's.
     postgres = Postgres(("seen", "at", "about"), (True, NOON, {"pr": 7}))
-    assert orm.select(Event).where("at > ?", NOON).for_update().all(postgres) == [row]
+    assert orm.select(Event).where("at > {}", sql.value(NOON)).for_update().all(postgres) == [row]
     assert postgres.ran == [
         ("SELECT events.at, events.about, events.seen FROM events WHERE at > %s FOR UPDATE", (NOON,)),
     ]

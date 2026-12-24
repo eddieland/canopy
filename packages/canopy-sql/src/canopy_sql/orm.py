@@ -114,12 +114,17 @@ def view[V: View](view_type: type[V], columns: LiteralString | None = None, *arg
     return Query(row_type=view_type, columns=selected)
 
 
-def insert[R: Row](row_type: type[R], **values: sql.Arg) -> Insert[R]:
+#: What a write sets a column to. Any value is held to the column's field as the write is built, a `sql.Rich` one too,
+#: so a type with no such field refuses one there.
+type Written = sql.Arg | sql.Rich
+
+
+def insert[R: Row](row_type: type[R], **values: Written) -> Insert[R]:
     """Start an INSERT of one row into `row_type`'s table: a column per keyword, each a value or a piece of SQL.
 
     Each keyword must name one of its fields, and each value must be one that field would read back: a vocabulary's
-    member for a vocabulary field, 0 or 1 for a flag, None only for a `| None` field. A piece of SQL, or a `ROW`, is
-    left for the database to judge.
+    member for a vocabulary field, a bool for a flag, or the 0 or 1 SQLite stores for one, None only for a `| None`
+    field. A piece of SQL, or a `ROW`, is left for the database to judge.
 
     Returns:
         The statement, to `run`, or to run with `returned` for the row it wrote.
@@ -207,7 +212,8 @@ def fetch_each[R: Record](conn: sql.Connection[Any], record_type: type[R], query
 def fetch_value[T](conn: sql.Connection[Any], value_type: type[T], query: sql.Composable) -> T | None:
     """Run `query`, a statement of one column, and read its first row's value as `value_type`.
 
-    `value_type` is a type a record's field may have: int, float, str, bytes, bool for a flag, or a vocabulary.
+    `value_type` is a type a record's field may have: int, float, str, bytes, bool for a flag, a datetime, or a
+    vocabulary.
 
     Returns:
         The value, or None when the query returned no row or its value is NULL.
@@ -233,7 +239,7 @@ def fetch_values[T](conn: sql.Connection[Any], value_type: type[T], query: sql.C
 
 
 def exists(conn: sql.Connection[Any], query: sql.Composable) -> bool:
-    """Whether `query`, a statement built with `sql`, returns any row. Only its first is read.
+    """Whether `query`, a statement built with `sql`, returns any row. A SELECT is asked for its first alone.
 
     Returns:
         True when it returns one.
@@ -360,14 +366,14 @@ class Insert[R: Row](_Write[R], sql.Insert):
     """An INSERT into one table, its columns and values held to its row type: `insert` and its kin start one."""
 
     @override
-    def set(self, **values: sql.Arg) -> Self:
+    def set(self, **values: Written) -> Self:
         """Set a column per keyword to a value or a piece of SQL, each held to its field.
 
         Returns:
             The statement with them.
         """
         _check_values(self.row_type, values)
-        return super().set(**values)
+        return super().set(**_bound(values))
 
     @override
     def of_rows(self, columns: Sequence[LiteralString], rows: sql.Composable) -> Self:
@@ -379,7 +385,7 @@ class Insert[R: Row](_Write[R], sql.Insert):
         _check_columns(self.row_type, columns)
         return super().of_rows(columns, rows)
 
-    def many[C: sql.Cursor](self, conn: sql.Connection[C], rows: Iterable[Sequence[sql.Value]]) -> C:
+    def many[C: sql.Cursor](self, conn: sql.Connection[C], rows: Iterable[Sequence[sql.Value | sql.Rich]]) -> C:
         """Run it on `conn` once for each of `rows`, each a value per `ROW` column, held to its field as `insert` is.
 
         Returns:
@@ -394,11 +400,11 @@ class Insert[R: Row](_Write[R], sql.Insert):
             raise ValueError(msg)
         return sql.execute_many(conn, self, (self._checked(per_row, row) for row in rows))
 
-    def _checked(self, per_row: Sequence[str], row: Sequence[sql.Value]) -> Sequence[sql.Value]:
+    def _checked(self, per_row: Sequence[str], row: Sequence[sql.Value | sql.Rich]) -> Sequence[sql.Value]:
         if len(row) == len(per_row):
             _check_values(self.row_type, dict(zip(per_row, row, strict=True)))
-        # A row of the wrong length goes on for `sql.execute_many` to refuse.
-        return row
+        # A row of the wrong length goes on for `sql.execute_many` to refuse. A rich value was held to its field.
+        return typing.cast("Sequence[sql.Value]", row)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -406,14 +412,14 @@ class Update[R: Row](_Write[R], sql.Update):
     """An UPDATE of one table, each column it sets held to its row type, as `insert`'s are: `update` starts one."""
 
     @override
-    def set(self, **values: sql.Arg) -> Self:
+    def set(self, **values: Written) -> Self:
         """Set a column per keyword to a value or a piece of SQL, each held to its field.
 
         Returns:
             The statement with them.
         """
         _check_values(self.row_type, values)
-        return super().set(**values)
+        return super().set(**_bound(values))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -435,7 +441,7 @@ class _Field:
 
     #: `table.column` for a row type's field, `View.field` for a view's: what a refusal names.
     where: str
-    #: The types its value may have, besides None for a `| None` field: a flag's is int, a vocabulary's str.
+    #: The types its value may have, besides None for a `| None` field: a flag's is int or bool, a vocabulary's str.
     types: tuple[type, ...]
     optional: bool
     #: What makes a value of one of `types` the field's own: a flag's bool, a vocabulary's member, a REAL's float.
@@ -511,7 +517,7 @@ def _check_columns(row_type: type[Row], columns: Iterable[str]) -> None:
         raise RowError(f"{row_type.TABLE} has no column {', '.join(unknown)}")
 
 
-def _check_values(row_type: type[Row], values: Mapping[str, sql.Arg]) -> None:
+def _check_values(row_type: type[Row], values: Mapping[str, Written]) -> None:
     """Refuse a column `row_type` has no field for, or a value its field would not read back.
 
     A piece of SQL, or a `ROW`, is not a value here: the database judges what it comes to.
@@ -524,6 +530,11 @@ def _check_values(row_type: type[Row], values: Mapping[str, sql.Arg]) -> None:
     for column, value in values.items():
         if not isinstance(value, sql.Composable | sql.PerRow):
             fields_of[column].read(value)
+
+
+def _bound(values: Mapping[str, Written]) -> dict[str, sql.Arg]:
+    plain = (str, int, float, bytes, sql.Composable, sql.PerRow)
+    return {c: v if v is None or isinstance(v, plain) else sql.value(v) for c, v in values.items()}
 
 
 # Cached: a row type's columns never change, and a query of them is started on every read.
@@ -693,7 +704,7 @@ def _field(where: str, hint: object) -> _Field:
         return _Field(where, (int, bool), optional, functools.partial(_flag, where))
     if isinstance(inner, type) and issubclass(inner, StrEnum):
         return _Field(where, (str,), optional, functools.partial(_member, where, inner))
-    if inner == Mapping[str, object]:
+    if typing.get_origin(inner) is Mapping and typing.get_args(inner) == (str, object):
         # A dict first, as a driver reads one: a value of exactly that type is checked with its whole row.
         return _Field(where, (dict, Mapping), optional, None)
     raise RowError(

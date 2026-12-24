@@ -298,8 +298,15 @@ def test_a_clause_read_once_is_filled_anew_each_time() -> None:
 def test_no_values_and_no_conditions_are_conditions_either_database_reads(conn: sqlite3.Connection) -> None:
     started(conn, 2)
     ticks = sql.select("count(*)").from_("ticks")
-    for matching, condition in ((0, sql.in_("summary", ())), (0, sql.any_of()), (2, sql.not_in("summary", ()))):
-        assert condition.fragment().text in {"1 = 0", "1 = 1"}
+    # Each row's summary is NULL, which no list with a value in it matches or leaves out.
+    for matching, condition in (
+        (0, sql.in_("summary", ())),
+        (2, sql.frag("NOT {}", sql.in_("summary", ()))),
+        (2, sql.not_in("summary", ())),
+        (0, sql.any_of()),
+        (2, sql.all_of()),
+    ):
+        assert condition.fragment().text.removeprefix("NOT ") in {"1 = 0", "1 = 1"}
         assert sql.execute(conn, ticks.where("{}", condition)).fetchone() == (matching,)
 
 
@@ -309,6 +316,8 @@ def test_a_select_locks_its_rows_after_every_other_clause() -> None:
     assert rendered(held.for_update("t", keys=False))[0].endswith("LIMIT ? FOR NO KEY UPDATE OF t")
     with pytest.raises(ValueError, match="is not a table or column name"):
         held.for_update("t; DROP TABLE ticks")
+    with pytest.raises(ValueError, match="may not have its own"):
+        sql.union(sql.select("id").from_("ticks").for_update(), sql.select("1"))
 
 
 def test_a_statement_for_psycopg_marks_its_values_and_no_percent_sign_or_quoted_mark() -> None:

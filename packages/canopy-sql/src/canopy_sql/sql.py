@@ -23,9 +23,9 @@ finished by each caller. A statement run once per row, by `execute_many`, takes 
 A clause's text is read for its slots once, the first time it is used, and kept: a program writes each in its code, so
 there are a few hundred, and a query built on every call pays for its values alone.
 
-A statement is rendered as SQLite and Postgres both read it, but for a clause whose method says which has it, and for
-what the program writes in a clause itself. It runs on a `Connection`: a `sqlite3.Connection` as it is, or a few lines
-over a psycopg one, which puts `for_psycopg` between the two.
+What this module writes itself, SQLite and Postgres both read, but for a clause whose method says which has it. What a
+program writes in a clause is as portable as the program makes it. A statement runs on a `Connection`: a
+`sqlite3.Connection` as it is, or a few lines over a psycopg one, which puts `for_psycopg` between the two.
 """
 
 from __future__ import annotations
@@ -38,9 +38,11 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, ClassVar, Final, LiteralString, Protocol, Self, override
 
-#: A value bound to a `?`. A `StrEnum` member is a `str`, and a `bool` an `int`. A `datetime`, and a JSON object, a
-#: mapping, are for a `Connection` that binds them: sqlite3 alone refuses the second, and warns of the first.
-type Value = str | int | float | bytes | datetime | Mapping[str, object] | None
+#: A value every driver binds to a `?`. A `StrEnum` member is a `str`, and a `bool` an `int`.
+type Value = str | int | float | bytes | None
+#: A value only some bind, so it goes in a `{}`, by `value`: a time, or a JSON object. A `?` refuses one to the type
+#: checker, as sqlite3 would bind a `datetime` as text of its own format, whatever the column holds.
+type Rich = datetime | Mapping[str, object]
 
 
 class PerRow(Enum):
@@ -52,7 +54,7 @@ class PerRow(Enum):
 #: A value bound from each row a statement is run for, by `execute_many`, in the order the `ROW`s appear.
 ROW: Final = PerRow.ROW
 #: What a fragment binds to its `?`s: a value, or a `ROW` that `execute_many` fills.
-type Bound = Value | PerRow
+type Bound = Value | Rich | PerRow
 
 
 class Composable:
@@ -155,6 +157,15 @@ def frag(text: LiteralString, *args: Arg) -> Fragment:
     return _fill(text, args)
 
 
+def value(held: Rich) -> Fragment:
+    """Return a `?` bound to a time or a JSON object, for a `{}`, where the program's `Connection` binds one.
+
+    Returns:
+        The value, as a fragment.
+    """
+    return Fragment("?", (held,))
+
+
 def name(identifier: LiteralString) -> Fragment:
     """Return a table or column name, for a `{}`, chosen from names the program's code spells out.
 
@@ -220,10 +231,14 @@ def union(*selects: Composable, every: bool = False) -> Fragment:
         The compound select.
 
     Raises:
-        ValueError: One of `selects` has an ORDER BY, LIMIT, or OFFSET of its own, which neither database takes there.
+        ValueError: One of `selects` has an ORDER BY, LIMIT, OFFSET, or lock of its own, which neither database takes
+            there.
     """
-    if any(isinstance(s, Select) and (s.order or s.row_limit is not None or s.row_offset is not None) for s in selects):
-        msg = "a select in a UNION may not have its own ORDER BY, LIMIT, or OFFSET"
+    if any(
+        isinstance(s, Select) and (s.order or s.lock or s.row_limit is not None or s.row_offset is not None)
+        for s in selects
+    ):
+        msg = "a select in a UNION may not have its own ORDER BY, LIMIT, OFFSET, or lock"
         raise ValueError(msg)
     return _joined(" UNION ALL " if every else " UNION ", selects, empty=None, parenthesize=False)
 
@@ -778,7 +793,7 @@ def _template(text: str) -> tuple[tuple[str, ...], str]:
     return tuple(pieces), "".join(slots)
 
 
-def _filled(params: Sequence[Bound], row: Sequence[Value], wanted: int) -> list[Value]:
+def _filled(params: Sequence[Bound], row: Sequence[Value], wanted: int) -> list[Value | Rich]:
     if len(row) != wanted:
         msg = f"a row of {len(row)} values for a statement with {wanted} ROWs"
         raise ValueError(msg)
