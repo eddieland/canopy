@@ -57,7 +57,7 @@ from tests.canopy.helpers import (
 )
 from tests.canopy.observation_helpers import PR
 from tests.canopy.scenario_helpers import Scenario, sets_phase
-from tests.conftest import CanopyEnv, executable
+from tests.conftest import CanopyEnv, GitPool, executable
 
 
 def test_dry_run_tick_records_the_overseer_plan(scenario: Scenario, treehouse_state: Path) -> None:
@@ -731,6 +731,24 @@ def test_too_little_free_disk_closes_the_tick_without_the_overseer(scenario: Sce
     scenario.tick(*waits(KEY), dry_run=True)
     assert len(agent_runs(scenario.agent_log)) == 2
     assert scenario.attention() == []
+
+
+def test_too_little_free_disk_starts_no_task_and_no_epic_plan(scenario: Scenario, git_pool: GitPool) -> None:
+    def started() -> tuple[int, int]:
+        conn = scenario.conn
+        return records.select(records.TaskRun).count(conn), records.select(records.EpicRun).count(conn)
+
+    assert git_pool.slots
+    scenario.operator("task", "submit", "Find out why the build is slow.")
+    scenario.operator("epic", "submit", "Sessions survive a restart.")
+    scenario.configures(loop={"min_free_disk_mib": 2**40})  # more than any disk the tests run on has free
+    assert scenario.tick(code=1).tick.status == TickStatus.DISK_LOW
+    assert started() == (0, 0)
+
+    # The next tick that finds the space starts both.
+    scenario.configures(loop={"min_free_disk_mib": 0})
+    scenario.tick(*waits(KEY))
+    assert started() == (1, 1)
 
 
 def test_an_overseers_model_the_runtime_does_not_list_closes_the_tick_without_it(
