@@ -260,8 +260,13 @@ disagreement; every other row has disagreements, 1,090 records in all, and stays
 each is a PR of its own.
 Settled by the operator (2026-12-24), as they proposed it on 2026-12-02: a disagreement about the phase alone never
 counts against a row, and they rule once per pattern of disagreements, each ruling kept on record, so that a later
-measurement shows them only new patterns. The rulings so far are in the MEASUREMENTS sections above; `canopy agreement`
-does not read them yet, so it still lists every pattern. This enables no row. By these rules two rows not enabled have
-no disagreement left against them in the two weeks to 2026-12-16, on the tickets only that row held for (#388), and each
-waits on something else: `merged` (31 situations) on telling a finished ticket from a change in sequence, and `ci_red`
-(18) on its list of labels and a measurement that reads them.
+measurement shows them only new patterns. This enables no row. By these rules two rows not enabled have no disagreement
+left against them in the two weeks to 2026-12-16, on the tickets only that row held for (#388), and each waits on
+something else: `merged` (31 situations) on telling a finished ticket from a change in sequence, and `ci_red` (18) on
+its list of labels and a measurement that reads them. Built (2026-12-24): `canopy agreement` reads the rulings, kept in
+`loop/rulings.py`, each citing its MEASUREMENTS section. It lists only the patterns left to rule on, and counts per row
+the decisions still against it (`to rule`). A pattern now names what a guard refused where the overseer decided
+nothing, so that a ruling on one refusal hides neither another nor a ticket left out. Only the overseer's mistakes are
+kept: a pattern fixed in the derivation is asked about again if it comes back. The one on `green_unreviewed` is there;
+the one on `approved` is not, since the journal does not say what a refused `resume` was for, and that row is the
+harness's already.
