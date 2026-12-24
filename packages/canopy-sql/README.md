@@ -59,8 +59,14 @@ class Connection:
 
 
 def bound(value: object) -> object:
-    # `dict` for a mapping that is not one, which json cannot write.
-    return Jsonb(value, dumps=partial(json.dumps, default=dict)) if isinstance(value, Mapping) else value
+    return Jsonb(value, dumps=partial(json.dumps, default=as_dict)) if isinstance(value, Mapping) else value
+
+
+def as_dict(value: object) -> dict[str, object]:
+    """A mapping that is not a dict, as json writes one: anything else it cannot write is refused."""
+    if isinstance(value, Mapping):
+        return dict(value)
+    raise TypeError(f"a JSON object cannot hold a {type(value).__name__}")
 ```
 
 - A row type's field may then also be a `datetime`, for a `timestamptz`, or a `Mapping[str, object]`, for a `jsonb`. In

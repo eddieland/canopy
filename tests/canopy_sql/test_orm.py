@@ -2,6 +2,7 @@
 
 import contextlib
 import sqlite3
+import typing
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -157,3 +158,11 @@ def test_whether_a_row_exists_asks_for_no_more_than_one() -> None:
     postgres = Postgres(("?column?",), (1,))
     assert orm.select(Event).where("seen").exists(postgres)
     assert postgres.ran == [("SELECT 1 FROM events WHERE seen LIMIT %s", (1,))]
+
+
+def test_a_json_objects_field_may_be_spelled_either_way() -> None:
+    @dataclass(frozen=True)
+    class Spelled(orm.View):
+        about: typing.Mapping[str, object]
+
+    assert orm.view(Spelled).from_("events").all(Postgres(("about",), ({"pr": 7},))) == [Spelled({"pr": 7})]

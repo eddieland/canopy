@@ -212,8 +212,8 @@ def fetch_each[R: Record](conn: sql.Connection[Any], record_type: type[R], query
 def fetch_value[T](conn: sql.Connection[Any], value_type: type[T], query: sql.Composable) -> T | None:
     """Run `query`, a statement of one column, and read its first row's value as `value_type`.
 
-    `value_type` is a type a record's field may have: int, float, str, bytes, bool for a flag, a datetime, or a
-    vocabulary.
+    `value_type` is a type a record's field may have: int, float, str, bytes, bool for a flag, a datetime, a
+    vocabulary, or a JSON object's `Mapping[str, object]`.
 
     Returns:
         The value, or None when the query returned no row or its value is NULL.
