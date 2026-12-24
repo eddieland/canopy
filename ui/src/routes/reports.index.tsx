@@ -287,8 +287,9 @@ function spanText(months: readonly ReportMonth[], picked: number | undefined): s
 }
 
 /**
- * A card for each page under Reports, in the nav's order, each a link to the page over the same 30 days (Trials has
- * no window: its card is the trial that drew most recently): its name,
+ * A card for each page under Reports with a summary to read, in the nav's order, each a link to the page over the same
+ * 30 days (Trials has no window: its card is the trial that drew most recently). Changes has none: its log is a year's,
+ * too much to read for a line. On each, its name,
  * its description line as the page itself gives it (`$41.20 over 30 days · 3 tickets done`), and a sparkline of its
  * by-day series where it has one. The nav's hint for the page is the card's hover. Each reads its own report's
  * summary, the figures the card shows and none of the report's lists, so the page reads little, and one slow or failed

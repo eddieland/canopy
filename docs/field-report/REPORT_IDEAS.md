@@ -185,8 +185,9 @@ canopy deletes derivations (each ticket's phase at each tick), harness-raised at
 
 Cost per merged PR is not unusual; other vendors describe it too (secondary). The GitHub, GitLab, and agentsview pages
 opened for this list do not show cost by the reason a run was needed, or an agent's draft beside what its owner sent.
-canopy records both but does not total them yet. IBM's and most other enterprise dashboards could not be opened, so
-whether canopy's reports beat theirs is not settled here.
+canopy records both but does not total them yet. IBM Bob's documentation shows neither (see the [field
+report](README.md#ibm-bob)). Most other enterprise dashboards could not be opened, so whether canopy's reports beat
+theirs is not settled here.
 
 [av-activity]: https://github.com/wesm/agentsview/blob/6a8d8294619c09d177376a28f3fa471c825bdece/docs/activity.md
 [av-cost]: https://github.com/wesm/agentsview/blob/6a8d8294619c09d177376a28f3fa471c825bdece/docs/token-usage.md

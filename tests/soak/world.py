@@ -130,6 +130,8 @@ class Ticked:
     died: str | None = None
     #: How long the tick itself took, in real seconds.
     seconds: float = 0.0
+    #: Whether it found the disk nearly full.
+    disk_low: bool = False
 
 
 @dataclass(frozen=True)
@@ -307,7 +309,8 @@ class World:
         seconds = time.monotonic() - began
         if after is None or (before is not None and after["id"] == before["id"]):
             return Ticked(None, "none", out.getvalue().strip(), died, seconds)
-        return Ticked(int(after["id"]), str(after["status"]), str(after["summary"] or ""), died, seconds)
+        low = self.now.disk_low
+        return Ticked(int(after["id"]), str(after["status"]), str(after["summary"] or ""), died, seconds, low)
 
     def _last_tick(self) -> sqlite3.Row | None:
         found: sqlite3.Row | None = self.conn.execute("SELECT * FROM ticks ORDER BY id DESC LIMIT 1").fetchone()

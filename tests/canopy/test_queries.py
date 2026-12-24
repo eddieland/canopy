@@ -1,16 +1,24 @@
 """Every query canopy runs is built with `core/sql.py` (D125), checked on every module in `src/canopy`.
 
+And on `canopy_sql.orm`, the workspace member's typed rows, which build theirs with the same builder, `canopy_sql.sql`.
+
 No SQL run but through `sql.execute` and `sql.execute_many`, no fragment made but by that module, and no `noqa: S608`
-left to vouch for SQL built some other way.
+left to vouch for SQL built some other way. And no connection opened but as `sql.Connection`, which times what it runs
+while traces are on (D132).
 """
 
 import ast
 from pathlib import Path
 from typing import Final
 
-PACKAGE: Final = Path(__file__).resolve().parents[2] / "src" / "canopy"
-#: The builder itself, which alone runs SQL on a connection and makes fragments.
+ROOT: Final = Path(__file__).resolve().parents[2]
+PACKAGE: Final = ROOT / "src" / "canopy"
+#: The typed rows every record of canopy's is read and written through.
+ORM: Final = ROOT / "packages" / "canopy-sql" / "src" / "canopy_sql" / "orm.py"
+#: canopy's names for the builder, and the connection it runs on, which alone may run SQL and make fragments.
 BUILDER: Final = "core/sql.py"
+#: The packages whose modules may have a function named `execute` that runs no SQL of its own.
+OURS: Final = frozenset({"canopy", "canopy_sql"})
 #: What runs SQL on a sqlite3 connection or cursor.
 RUNS_SQL: Final = frozenset({"execute", "executemany", "executescript"})
 #: Calls that run SQL the builder does not make, with why: each is the only one of its kind.
@@ -21,6 +29,8 @@ EXEMPT: Final = {
     # queries and bound values alone, through one function (`canopy.runtime.opencode.sessions`).
     ("runtime/opencode/sessions.py", "each", "execute"),
 }
+#: The module that opens a connection of sqlite3's own: it reads the runtime's databases, without the builder, as above.
+UNTIMED: Final = "runtime/opencode/sessions.py"
 
 
 def offences(source: str, module: str) -> list[str]:
@@ -55,6 +65,16 @@ def offences(source: str, module: str) -> list[str]:
     return found
 
 
+def untimed(source: str, module: str) -> list[str]:
+    """Each connection `source`, the module at `module` under `src/canopy`, opens that times no statement."""
+    return [
+        f"{module}:{node.lineno}: a connection opened without `factory=sql.Connection` times no statement"
+        for _, node in _calls(ast.parse(source))
+        if ast.unparse(node.func) == "sqlite3.connect"
+        and not any(k.arg == "factory" and ast.unparse(k.value) == "sql.Connection" for k in node.keywords)
+    ]
+
+
 def test_every_query_is_built_with_the_builder() -> None:
     found = [
         offence
@@ -62,6 +82,27 @@ def test_every_query_is_built_with_the_builder() -> None:
         for offence in offences(path.read_text(), path.relative_to(PACKAGE).as_posix())
     ]
     assert found == []
+    assert offences(ORM.read_text(), "canopy_sql/orm.py") == []
+
+
+def test_every_connection_times_its_statements() -> None:
+    opened = {p.relative_to(PACKAGE).as_posix(): p.read_text() for p in sorted(PACKAGE.rglob("*.py"))}
+    assert [found for module, source in opened.items() if module != UNTIMED for found in untimed(source, module)] == []
+
+
+def test_a_connection_that_times_nothing_is_found() -> None:
+    source = """
+import sqlite3
+from canopy.core import sql
+
+timed = sqlite3.connect("a.db", factory=sql.Connection)
+bare = sqlite3.connect("a.db")
+other = sqlite3.connect("a.db", factory=sqlite3.Connection)
+"""
+    assert [found.split(": ", 1)[0] for found in untimed(source, "loop/sneaky.py")] == [
+        "loop/sneaky.py:6",
+        "loop/sneaky.py:7",
+    ]
 
 
 def test_sql_run_or_made_outside_the_builder_is_found() -> None:
@@ -112,13 +153,13 @@ def foreign(conn):
 
 
 def _canopy_modules(tree: ast.Module) -> set[str]:
-    """The names a module imports from canopy itself, less any it also binds, as a parameter or a variable."""
+    """The names a module imports from `OURS`, less any it also binds, as a parameter or a variable."""
     names: set[str] = set()
     bound: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            names |= {a.asname or a.name for a in node.names if a.name.split(".")[0] == "canopy" and a.asname}
-        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "canopy":
+            names |= {a.asname or a.name for a in node.names if a.name.split(".")[0] in OURS and a.asname}
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in OURS:
             names |= {a.asname or a.name for a in node.names}
         elif isinstance(node, ast.arg):
             bound.add(node.arg)

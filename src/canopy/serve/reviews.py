@@ -29,18 +29,23 @@ from canopy.core import (
 )
 from canopy.core import review_result as result
 from canopy.core.vocab import DismissalReason, ReviewRunStatus, SeenKind
-from canopy.reviews import review_requests
+from canopy.reviews import queue, review_requests
 from canopy.serve import review_draft_views
 from canopy.serve.diff_views import diff_view
 from canopy.serve.schema.review import (
     DismissalReasonName,
     FindingAnswerName,
     FindingSeverity,
+    LeftOut,
+    QueuedPr,
     RequestedReview,
     ReviewDetail,
     ReviewDraftStatusName,
     ReviewFinding,
+    ReviewImpact,
+    ReviewQueue,
     ReviewSummary,
+    ReviewVerdict,
 )
 from canopy.serve.transcript_views import raw_output, removed_after, session_transcript
 from canopy.serve.views import card, lines, models_served, new_tokens, review_state, shown_path, ticket_title
@@ -84,6 +89,43 @@ def requested(ctx: Context) -> list[RequestedReview]:
         )
         for r in waiting
     ]
+
+
+def review_queue(ctx: Context) -> ReviewQueue:
+    """The review queue, as `canopy review queue` ranks it (DESIGN §21).
+
+    Returns:
+        Its PRs in rank order and those left out; not watching, and empty, with no `[review.watch]`.
+    """
+    found = queue.queue(ctx.conn, ctx.config, ctx.workspace)
+    if found is None:
+        return ReviewQueue(watching=False)
+    return ReviewQueue(
+        watching=True,
+        entries=[
+            QueuedPr(
+                url=e.url,
+                repo=e.repo,
+                number=e.number,
+                author=e.author,
+                draft=e.draft,
+                waiting_since=None if e.waiting_since is None else db.parse_time(e.waiting_since),
+                ownership=e.ownership,
+                risk=e.risk,
+                value=e.value,
+                reasons=list(e.reasons),
+                review_id=e.canopy.review_id,
+                review_status=e.canopy.status,
+                verdict=cast("ReviewVerdict | None", e.canopy.verdict),
+                impact=cast("ReviewImpact | None", e.canopy.impact),
+                requested=e.canopy.requested,
+                observed_at=db.parse_time(e.observed_at),
+            )
+            for e in found.entries
+        ],
+        left_out=[LeftOut(why=why, count=count) for why, count in found.left_out.items()],
+        observed_at=None if found.observed_at is None else db.parse_time(found.observed_at),
+    )
 
 
 def review(ctx: Context, run_id: int) -> ReviewDetail | None:

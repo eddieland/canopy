@@ -1,0 +1,51 @@
+[project]
+# Its name on PyPI, where every package canopy ships takes the same prefix (D046). Its programs and modules keep
+# theirs.
+name = "eddieland-canopy-sql"
+# From the latest v* tag, as canopy's is (D085), so every package canopy ships carries its version.
+dynamic = ["version"]
+description = "SQL built from literal pieces and bound values, and rows read and written as typed records, on sqlite3."
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Edward Jones", email = "e@eddie.land" }]
+keywords = ["canopy", "orm", "sql", "sqlite"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Database",
+]
+requires-python = ">=3.12"
+# The standard library alone, and nothing from canopy: another program may use it on a database of its own.
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/eddieland/canopy"
+Repository = "https://github.com/eddieland/canopy/tree/main/packages/canopy-sql"
+Issues = "https://github.com/eddieland/canopy/issues"
+
+[build-system]
+requires = ["hatchling", "uv-dynamic-versioning==0.14.1"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "uv-dynamic-versioning"
+
+# The same scheme as canopy's, in the root pyproject.toml.
+[tool.uv-dynamic-versioning]
+vcs = "git"
+style = "pep440"
+bump = true
+fallback-version = "0.0.0"
+
+# The version is built from git, so a new commit or tag rebuilds the metadata, not only a changed pyproject.toml.
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/canopy_sql"]

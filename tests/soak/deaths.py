@@ -11,10 +11,13 @@ run only stays alive.
 from __future__ import annotations
 
 import contextlib
+import itertools
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, Any, Final, NoReturn
 from unittest import mock
+
+from canopy_sql import sql as builder
 
 from canopy.core import conversation, db, sql
 from canopy.loop import tick
@@ -58,9 +61,10 @@ def dying(world: World, where: DiesAt | None) -> Generator[None]:
             world.runner.dead = why
             if where == world.ending:
                 world.ending = None
-            # A transaction's rollback too, which its connection's close makes.
-            for name in ("execute", "execute_many"):
-                killed.enter_context(mock.patch.object(sql, name, autospec=True, side_effect=Died(why)))
+            # A transaction's rollback too, which its connection's close makes. In both modules: canopy's own statements
+            # run by the name in its `core.sql`, and those of a record's read or write by the builder's.
+            for module, name in itertools.product((sql, builder), ("execute", "execute_many")):
+                killed.enter_context(mock.patch.object(module, name, autospec=True, side_effect=Died(why)))
             raise Died(why)
 
         killed.enter_context(_at(world, where, die))
