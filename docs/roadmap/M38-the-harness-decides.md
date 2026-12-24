@@ -15,8 +15,8 @@ canopy's tools (§27), so `decided` and `reserved` refuse a tool call as they re
   harness's only when every row holding for it and its units is, and none is stale; one row of judgment leaves it
   whole to the overseer, so one `resume` still carries everything (§8). Plans' rows stay the overseer's.
 - The evidence gate: rows are enabled in code one at a time, each by a PR citing the MEASUREMENTS section that shows
-  the derivation right on it, every disagreement read and none the derivation's; no config switch. What the harness
-  reads from its own journal alone needs no measurement. `ci_red`'s `resume` was the row the overseer overruled most,
+  the derivation right on it, by the bar in §37; no config switch. What the harness reads from its own journal alone
+  needs no measurement. `ci_red`'s `resume` was the row the overseer overruled most,
   on facts outside it: a PR humans had shelved with labels, an outage, a stacked ticket's open blocker, a build still
   running (2026-10-15 F27). It moves only on a measurement with PR labels and every context observed; until then the
   harness takes only its cooldown's `wait`. A check that ran during a notice stays the overseer's even after the
@@ -236,7 +236,7 @@ since its plan too is dispatched only with a blocker to stack on (the operator p
 one's plan made at its blocker's branch so it stacks); the overseer is no longer owed a decision on it, which ends the
 failed ticks of issue #2572. Chosen conservatively, for the operator to change: one with an open blocker's PR, open or closed,
 stays the overseer's, whether to plan and stack on it, or `needs_author` for one closed unmerged, being judgment.
-Built (2026-12-02), for the operator's proposal below: `canopy agreement` groups each row's disagreements into
+Built (2026-12-02), for the operator's rule on patterns below: `canopy agreement` groups each row's disagreements into
 patterns, to be ruled on once each, by what they share: what they are about, the decision the overseer took that the
 rows did not allow, and the phase it left a subject at that no row held for; each with its count, its distinct tickets,
 and up to three of the overseer's rationales, each a different ticket's, those about the phase alone last. The text
@@ -252,15 +252,16 @@ disagreements". A PR whose head canopy has yet to review holds `review_pending` 
 its review.
 Left: every other row, each on its measurement; the prompt cut to the judgment; and the design folded into the sections
 it names.
-Open for the operator: the bar a row clears in the measurement (recommended: at least three distinct situations, each
-disagreement the overseer's mistake), and whether `ci_red`'s `resume` needs a shared list of PR labels that hold a PR
-(recommended: yes).
 Settled by the operator (2026-11-10), before the numbers were seen: a row clears the bar with at least three distinct
 situations and every disagreement on it the overseer's mistake; and `ci_red`'s `resume` needs a shared list of PR labels
 that hold a PR. Measured 2026-11-10 (MEASUREMENTS "2026-11-10: M38, the derivation against the overseer over two
 weeks"): of 19 rows, `review_request`, `closed`, and `none` clear the bar, with five, five, and six situations and no
 disagreement; every other row has disagreements, 1,090 records in all, and stays undecided. No row is enabled by it;
-each is a PR of its own. Open for the operator: which side was right in each disagreement, not yet judged, there being
-too many to review. Proposed by the operator (2026-12-02), not yet settled: phase-only disagreements counted apart and
-never against a row, and a ruling made once per pattern of disagreements, kept on record so a later measurement shows
-only new patterns.
+each is a PR of its own.
+Settled by the operator (2026-12-24), as they proposed it on 2026-12-02: a disagreement about the phase alone never
+counts against a row, and they rule once per pattern of disagreements, each ruling kept on record, so that a later
+measurement shows them only new patterns. The rulings so far are in the MEASUREMENTS sections above; `canopy agreement`
+does not read them yet, so it still lists every pattern. This enables no row. By these rules two rows not enabled have
+no disagreement left against them in the two weeks to 2026-12-16, on the tickets only that row held for (#388), and each
+waits on something else: `merged` (31 situations) on telling a finished ticket from a change in sequence, and `ci_red`
+(18) on its list of labels and a measurement that reads them.
