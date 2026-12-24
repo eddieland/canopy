@@ -8,6 +8,7 @@ module imports from no other, and sits parallel to what it tests.
 import ast
 import re
 import sys
+from itertools import pairwise
 from pathlib import Path
 from typing import Final
 
@@ -394,6 +395,42 @@ def first(conn: sqlite3.Connection) -> sqlite3.Row | None:
         "canopy/runs/example.py:11: names sqlite3.Row, which only canopy_sql.orm may",
         "canopy/runs/example.py:12: calls fetchone, which only canopy_sql.orm may",
     ]
+
+
+def test_canopy_starts_itself_only_as_procs_says() -> None:
+    """No module but `infra/procs.py` spells `-m canopy`: `procs.CANOPY` keeps the workspace off the import path."""
+    found = [
+        v
+        for path in modules()
+        if path != PACKAGE / "infra" / "procs.py"
+        for v in starting_canopy(path, path.read_text())
+    ]
+    assert not found, "\n".join(found)
+
+
+def starting_canopy(path: Path, source: str) -> list[str]:
+    """Each command in `source`, the text of the module at `path`, that names `-m` and then `canopy`."""
+    where = path.relative_to(PACKAGE.parent)
+    found: list[str] = []
+    for node in ast.walk(ast.parse(source, filename=str(path))):
+        if isinstance(node, ast.List | ast.Tuple):
+            words = [e.value if isinstance(e, ast.Constant) else None for e in node.elts]
+            if ("-m", "canopy") in pairwise(words):
+                found.append(f"{where}:{node.lineno}: starts canopy by hand; use procs.CANOPY")
+    return found
+
+
+def test_the_check_catches_canopy_started_by_hand() -> None:
+    source = """
+import sys
+
+from canopy.infra import procs
+
+ARGV = [sys.executable, "-m", "canopy", "_run", "1"]
+SAFE = [*procs.CANOPY, "_run", "1"]
+"""
+    found = starting_canopy(PACKAGE / "runs" / "example.py", source)
+    assert found == ["canopy/runs/example.py:6: starts canopy by hand; use procs.CANOPY"]
 
 
 def test_no_test_module_imports_another() -> None:

@@ -11,7 +11,6 @@ import contextlib
 import functools
 import json
 import re
-import sys
 from collections.abc import Collection, Iterable, Mapping, Sequence, Sized
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
@@ -1385,8 +1384,7 @@ def _launch(ctx: Context, run_id: int, prompt: str, spawning: int | None) -> int
         raise RuntimeError(f"run {run_id} vanished")
     try:
         logs.write_private(prompt_file(ctx, run_id), prompt)
-        # `python -m canopy`, not `canopy` from PATH: the child is this same installation.
-        argv = [sys.executable, "-m", "canopy", "_run", str(run_id)]
+        argv = [*procs.CANOPY, "_run", str(run_id)]
         recorded_runs.starting(ctx.conn, spawning, run_id)
         pid = ctx.runner.spawn(argv, cwd=ctx.repo_root, log_path=Path(run.log_path))
     except (OSError, procs.ProcError) as e:

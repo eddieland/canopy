@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, assert_never
@@ -186,8 +185,7 @@ def _spawn(ctx: Context, epic: records.Epic, run_id: int, names: Sequence[str]) 
     try:
         prompt = prompts.render_epic_plan(ctx.config, values)
         logs.write_private(prompt_file(log_path), prompt)
-        # `python -m canopy`, not `canopy` from PATH: the child is this same installation.
-        argv = [sys.executable, "-m", "canopy", "_epic", str(run_id)]
+        argv = [*procs.CANOPY, "_epic", str(run_id)]
         pid = ctx.runner.spawn(argv, cwd=ctx.repo_root, log_path=log_path)
     except (OSError, prompts.PromptError, procs.ProcError) as e:
         note = json.dumps({"harness": f"could not start the epic's planner: {e}"})

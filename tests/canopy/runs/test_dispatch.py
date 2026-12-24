@@ -3,7 +3,6 @@
 import json
 import os
 import sqlite3
-import sys
 from pathlib import Path
 from unittest import mock
 
@@ -58,7 +57,7 @@ def test_dispatch_leases_records_and_spawns(
         [slot] = [s for s in pool(treehouse_state) if s["status"] == "leased"]
         assert (slot["path"], slot["lease_id"]) == (leased.slot_path, leased.lease_id)
 
-        assert runner.spawned == [(sys.executable, "-m", "canopy", "_run", "1")]
+        assert runner.spawned == [(*procs.CANOPY, "_run", "1")]
         [(action, rationale)] = decisions(conn, tick_id)
         assert action == "dispatch:implement"
         assert rationale == f"run 1: agent/PROJ-1-add-login in repo at {leased.slot_path}; label agent-ready-tester"
@@ -307,7 +306,7 @@ def test_a_run_whose_process_started_keeps_its_slot_whatever_is_raised_after(
         assert not overseer_calls(dispatches("PROJ-1"), runner=runner).error
         with mock.patch.object(db, "claim_run", autospec=True, side_effect=error), pytest.raises(type(error)):
             tick_starts(runner)
-        assert runner.spawned == [(sys.executable, "-m", "canopy", "_run", "1")]
+        assert runner.spawned == [(*procs.CANOPY, "_run", "1")]
         assert present(db.get_run(conn, 1)).status == "running"
         held = slot_of(conn, 1)
         assert [s["lease_id"] for s in pool(treehouse_state) if s["status"] == "leased"] == [held.lease_id]

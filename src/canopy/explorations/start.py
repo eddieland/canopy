@@ -14,7 +14,6 @@ result (TRUST_MODEL T6), so the prompt names every file it is not given: nothing
 from __future__ import annotations
 
 import json
-import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -473,8 +472,7 @@ def _launch(ctx: Context, ready: Prepared, log: logs.TickAdapter) -> Started | N
     made = ready.round
     fields = {"exploration": made.exploration_id, "round": made.n, "chore_run_id": ready.run_id}
     try:
-        # `python -m canopy`, not `canopy` from PATH: the child is this same installation.
-        argv = [sys.executable, "-m", "canopy", "_explore", str(made.id)]
+        argv = [*procs.CANOPY, "_explore", str(made.id)]
         pid = ctx.runner.spawn(argv, cwd=ctx.repo_root, log_path=ready.prompt_path.with_suffix(".log"))
     except (OSError, procs.ProcError) as e:
         note = f"could not start the round: {e}"

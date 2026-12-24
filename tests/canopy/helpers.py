@@ -1742,7 +1742,7 @@ def json_block(text: str) -> dict[str, Any]:
 # The overseer's tools over MCP (DESIGN §27)
 
 #: How a test starts `canopy _mcp`, as the runtime starts it for the overseer: this interpreter's canopy, here.
-MCP_SERVER: Final = (sys.executable, "-m", "canopy", "_mcp")
+MCP_SERVER: Final = (*procs.CANOPY, "_mcp")
 #: How a test starts `canopy mcp`, as the operator's own agent harness starts it.
 OPERATOR_MCP_SERVER: Final = (sys.executable, "-m", "canopy", "mcp")
 #: What a client says first, and the notification it sends once the server has answered.

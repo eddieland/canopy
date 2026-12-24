@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import shlex
-import sys
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -218,8 +217,7 @@ def launch(
             by_tool=reports_by_tool(ctx.config, state.chore),
         )
         logs.write_private(prompt_file(Path(run.log_path)), prompt)
-        # `python -m canopy`, not `canopy` from PATH: the child is this same installation.
-        argv = [sys.executable, "-m", "canopy", "_chore", str(run_id)]
+        argv = [*procs.CANOPY, "_chore", str(run_id)]
         recorded_runs.starting(ctx.conn, spawning, run_id)
         pid = ctx.runner.spawn(argv, cwd=ctx.repo_root, log_path=Path(run.log_path))
     except (OSError, procs.ProcError) as e:

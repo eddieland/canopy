@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -232,8 +231,7 @@ def _spawn(ctx: Context, task: records.Task, run_id: int, lease: pools.Lease) ->
         # The model the run recorded, which canopy writes into its definition, for the commit trailer to name.
         prompt = prompts.render_task(ctx.config, values, notice=notice.for_prompt(ctx.conn), model=run.model)
         logs.write_private(prompt_file(log_path), prompt)
-        # `python -m canopy`, not `canopy` from PATH: the child is this same installation.
-        argv = [sys.executable, "-m", "canopy", "_task", str(run_id)]
+        argv = [*procs.CANOPY, "_task", str(run_id)]
         pid = ctx.runner.spawn(argv, cwd=ctx.repo_root, log_path=log_path)
     except (OSError, prompts.PromptError, procs.ProcError, checklists.ChecklistError) as e:
         note = json.dumps({"harness": f"could not start the task's worker: {e}"})

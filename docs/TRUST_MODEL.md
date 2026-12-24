@@ -1290,8 +1290,8 @@ that repeats one of canopy's permission patterns can put its own rules after it 
   overseer its own server by the first name and every other agent theirs by the rest, `canopy_run` for a worker's
   `status`; a merge keeps the keys canopy's entry leaves out, such as the environment of canopy's interpreter, and a
   repository's server of one of those names, where a worker starts, would answer a tool the definition allows by exact
-  name. That interpreter starts with the workspace root off its import path, so no file a workspace holds stands in
-  for canopy's modules.
+  name. That interpreter, and each process canopy starts of itself, such as a run's or the daemon's loop, starts with
+  the workspace root off its import path, so no file a workspace holds stands in for a module canopy imports.
 - A command template that runs one of canopy's agents must name canopy's definitions directory, so OpenCode never falls
   back to its default agent, which allows everything.
 

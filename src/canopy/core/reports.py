@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import sys
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated, Any, Final
 
@@ -37,6 +36,7 @@ from canopy.core import (
     spend,
 )
 from canopy.core.memory_text import quoted
+from canopy.infra import procs
 from canopy.runtime import definitions as runtime_definitions
 from canopy.runtime import offerings, servers
 
@@ -50,9 +50,8 @@ if TYPE_CHECKING:
 #: The MCP server of these reports, as a run's inline config names it. The runtime joins it to each tool's name,
 #: `canopy_reports_health`; no tool's own name holds an underscore, as none of canopy's tools do (DESIGN §27).
 SERVER: Final = "canopy_reports"
-#: How the runtime starts that server: this interpreter's canopy, which `-P` keeps off the working directory's modules
-#: (TRUST_MODEL T7).
-SERVER_COMMAND: Final = (sys.executable, "-P", "-m", "canopy", "_mcp", "--reports")
+#: How the runtime starts that server.
+SERVER_COMMAND: Final = (*procs.CANOPY, "_mcp", "--reports")
 #: The tools it serves, by their own names: each command's, with hyphens for spaces.
 HEALTH: Final = "health"
 SPEND: Final = "spend"

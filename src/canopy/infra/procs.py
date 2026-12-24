@@ -19,6 +19,7 @@ import queue
 import re
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -30,6 +31,10 @@ from typing import IO, Final, Protocol, cast
 
 from canopy.infra import http_spans, lock, tracing
 
+#: How canopy starts itself, before a command's name: this installation, not a `canopy` from PATH. `-P` keeps the
+#: working directory, often the workspace's root, off the import path, so no file there can stand in for a module canopy
+#: imports (TRUST_MODEL T7). An option and not `PYTHONSAFEPATH`, which the agents and their commands would inherit.
+CANOPY: Final = (sys.executable, "-P", "-m", "canopy")
 #: The variable a child started with a timeout finds its deadline in, as Unix seconds: the moment `run` kills it, taken
 #: when its clock starts, so the two agree (DESIGN §33). A child started without a timeout gets none, not even one its
 #: parent had: a deadline is for the process it was set for alone.

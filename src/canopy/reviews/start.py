@@ -13,7 +13,6 @@ from __future__ import annotations
 import contextlib
 import json
 import re
-import sys
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
@@ -729,8 +728,7 @@ def spawn(ctx: Context, run_id: int, lease: pools.Lease, prompt: str) -> Started
         raise RuntimeError(f"review run {run_id} vanished")
     try:
         logs.write_private(prompt_file(ctx, run_id), prompt)
-        # `python -m canopy`, not `canopy` from PATH: the child is this same installation.
-        argv = [sys.executable, "-m", "canopy", "_review", str(run_id)]
+        argv = [*procs.CANOPY, "_review", str(run_id)]
         pid = ctx.runner.spawn(argv, cwd=ctx.repo_root, log_path=Path(run.log_path))
     except (OSError, procs.ProcError) as e:
         note = json.dumps({"harness": f"could not start the reviewer: {e}"})
