@@ -30,18 +30,20 @@ import { cn } from '@/lib/utils'
 /**
  * What an exploration's brief changed since the version the operator last read (DESIGN §47): a line for each kind of
  * change, canopy's words around the brief's titles, which are a model's, shown as text; and Mark as read, which is
- * `canopy exploration brief`'s mark. Nothing shows while nothing is new, but what the mark just did.
+ * `canopy exploration brief`'s mark. One that ended since they read it says so with the same mark, whatever its brief
+ * holds, since the attention list tells of the end until then. Nothing shows while nothing is new, but what the mark
+ * just did.
  */
 export function ExplorationNews({ detail }: { detail: ExplorationDetail }) {
     const client = useQueryClient()
-    const { id } = detail.exploration
+    const { id, standing } = detail.exploration
     const [said, setSaid] = useState<string | null>(null)
     const { digest } = detail
     const mark = useMutation({
         // The version this page showed, never whichever is newest by now: a newer one is refused, not marked unseen.
         mutationFn: () => readExploration(id, digest.version),
         onSuccess: (marked) => {
-            setSaid(explorationReadText(id, marked))
+            setSaid(explorationReadText(id, marked, standing === 'open'))
             void refreshExploration(client, id)
         },
         // A refusal says a newer version arrived: read it, so what it changed shows under the refusal.
@@ -51,7 +53,9 @@ export function ExplorationNews({ detail }: { detail: ExplorationDetail }) {
         },
     })
     const fresh = digest.lines.length > 0
-    if (!fresh && said === null && mark.error === null) {
+    // Its end is what is new, when no version of its brief is.
+    const ended = detail.ended_unread && !fresh
+    if (!fresh && !ended && said === null && mark.error === null) {
         return null
     }
     return (
@@ -73,8 +77,14 @@ export function ExplorationNews({ detail }: { detail: ExplorationDetail }) {
                     ))}
                 </ul>
             )}
+            {ended && (
+                <p className="p-3 text-sm">
+                    {standing === 'spent' ? 'It spent its budget' : 'It concluded'}
+                    {digest.version === 0 ? ' and made no brief.' : ', and its brief is as you last read it.'}
+                </p>
+            )}
             <div className="flex flex-col gap-2 border-t p-3">
-                {fresh && (
+                {(fresh || ended) && (
                     <div>
                         <Button variant="outline" onClick={() => mark.mutate()} disabled={mark.isPending}>
                             <Check />
@@ -133,7 +143,11 @@ export function ExplorationBriefPanel({ detail }: { detail: ExplorationDetail })
                     )}
                 </PanelHeader>
                 {brief === null ? (
-                    <Empty size="panel">no brief yet: its first round writes one</Empty>
+                    <Empty size="panel">
+                        {detail.exploration.standing === 'open'
+                            ? 'no brief yet: its first round writes one'
+                            : 'no brief: no round made one'}
+                    </Empty>
                 ) : (
                     <div className="p-3">
                         {/* Its own version's: other text is a new document. */}

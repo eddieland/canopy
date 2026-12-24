@@ -98,6 +98,26 @@ describe('ExplorationNews', () => {
         expect(screen.queryByRole('button')).toBeNull()
     })
 
+    it.each([
+        ['spent', 2, 'It spent its budget, and its brief is as you last read it.', 'is marked read.'],
+        ['done', 0, 'It concluded and made no brief.', 'exploration:1 has no brief.'],
+    ] as const)(
+        'says that one %s ended since it was read, and marks that read',
+        async (standing, version, told, said) => {
+            answers = { read: Response.json({ version }) }
+            const ended = detail({
+                exploration: { ...mockExploration.exploration, standing, version },
+                digest: { since: version, version, lines: [] },
+                ended_unread: true,
+            })
+            show(<ExplorationNews detail={ended} />)
+            expect(screen.getByText(told)).toBeTruthy()
+            fireEvent.click(screen.getByRole('button', { name: 'Mark as read' }))
+            expect((await screen.findByRole('status')).textContent).toContain(said)
+            expect(bodies).toEqual([{ version }])
+        },
+    )
+
     it('names the guard that refused the mark', async () => {
         answers = {
             read: Response.json(

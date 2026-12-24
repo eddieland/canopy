@@ -35,7 +35,8 @@ many rounds of its budget it has used, and the leading idea of its brief. A row 
 the brief has a version you haven't read. Where one stands is one of five words:
 
 - **open**: a round starts when one is due.
-- **stuck**: its rounds stopped finding anything new, or one asked you something. No round starts until you advise it.
+- **stuck**: its rounds stopped finding anything new or kept failing, its leading idea went back and forth, its
+  sources couldn't be read, or a round asked you something. No round starts until you advise it.
 - **done**: a round found its stopping rule met. Advice opens it again.
 - **budget spent**: its rounds used what you allowed. A larger budget, from the shell, opens it again.
 - **stopped**: you stopped it. Nothing starts it again; its brief stays to read.
@@ -55,6 +56,9 @@ counted, not summarized by a model. **Mark as read** clears them, for the versio
 newer one while the page sat open, canopy refuses the mark and shows what that one changed instead. The page reads
 again at each tick, so that is rare. Giving advice marks nothing read: you may not have seen the newest version, and
 you should still hear that it changed its mind.
+
+An exploration that concluded or spent its budget since you read it says that here, with the same mark, even when
+its brief didn't change. Marking it read takes it off the attention list.
 
 **The brief** is what the exploration thinks now: the answer as it stands, each candidate with the evidence for and
 against it, the open questions, and the dead ends. canopy renders it from a structure it checked, and it holds every

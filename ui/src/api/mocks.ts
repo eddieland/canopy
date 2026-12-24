@@ -1283,6 +1283,7 @@ export const mockExploration: ExplorationDetail = {
             'Rounds since: 2',
         ],
     },
+    ended_unread: false,
     versions: [
         {
             version: 2,

@@ -297,6 +297,8 @@ class _Exploration:
     #: The operator's advice: minutes after T0, the channel, and their words.
     advice: Sequence[tuple[int, str, str]] = ()
     seen_version: int = 0
+    #: Whether they read it after its last round; else after its first.
+    seen_end: bool = True
     #: What each source's copy held in its newest round: files, files left out, and why it could not be read.
     copied: Mapping[str, tuple[int, int, str | None]] | None = None
 
@@ -501,7 +503,9 @@ _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
                 "Without the expected volume the two cannot be told apart.",
             ),
         ),
+        # Read before its budget ran out, and nothing in its brief changed since: that it ended is all that is new.
         seen_version=1,
+        seen_end=False,
         copied={"search-notes": (6, 0, None)},
     ),
     _Exploration(
@@ -546,7 +550,7 @@ def _seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], e
         channel="cli",
         opened_at=at(e.opened),
         seen_version=e.seen_version,
-        seen_at=at(last) if e.seen_version else None,
+        seen_at=at(last if e.seen_end else e.rounds[0].started + 15) if e.seen_version else None,
     ).run(conn)
     messages = [_advise(conn, at, e, n, entry) for n, entry in enumerate(e.advice)]
     version, read = 0, set[tuple[str, str]]()

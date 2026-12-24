@@ -85,6 +85,16 @@ test('the list opens an exploration, whose advice waits for an answer and whose 
     await expect(added).toContainText('not answered yet')
 })
 
+test('one that ended since it was read says so, with the mark that takes it off the attention list', async ({
+    page,
+}) => {
+    await page.goto('tasks/explorations/4')
+    await settled(page)
+    const news = page.getByTestId('exploration-news')
+    await expect(news).toContainText('It spent its budget, and its brief is as you last read it.')
+    await expect(news.getByRole('button', { name: 'Mark as read' })).toBeVisible()
+})
+
 test('an earlier version of the brief loads when it is opened', async ({ page }) => {
     await page.goto('tasks/explorations/1')
     await settled(page)

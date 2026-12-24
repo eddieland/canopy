@@ -117,6 +117,23 @@ def test_a_stop_ends_its_rounds_and_its_advice_and_leaves_it_to_read(ctx: Contex
     assert (shown["exploration"]["standing"], shown["exploration"]["running"]) == ("stopped", True)
 
 
+def test_an_end_the_operator_has_not_read_is_marked_read_with_no_newer_version_or_none(ctx: Context) -> None:
+    """What clears `exploration_ended`: the page offers the mark on this, though its digest has nothing to list."""
+    read = opened(ctx.conn)
+    a_version(ctx.conn, a_round(ctx.conn, read.id, outcome=RoundOutcome.REVISED))
+    c, headers = signed_in_client(ctx)
+    assert c.post(f"/api/explorations/{read.id}/read", json={"version": 1}, headers=headers).status_code == 200
+    without = opened(ctx.conn)
+    assert c.get(f"/api/explorations/{read.id}").json()["ended_unread"] is False
+    for found, version in ((read, 1), (without, 0)):
+        explorations.set_status(ctx.conn, found.id, ExplorationStatus.SPENT, "its rounds are used")
+        page = f"/api/explorations/{found.id}"
+        shown = c.get(page).json()
+        assert (shown["ended_unread"], shown["digest"]["lines"]) == (True, [])
+        assert c.post(f"{page}/read", json={"version": version}, headers=headers).status_code == 200
+        assert c.get(page).json()["ended_unread"] is False
+
+
 def test_every_exploration_write_is_refused_inside_a_run_and_inside_a_tick(ctx: Context) -> None:
     found = opened(ctx.conn)
     a_version(ctx.conn, a_round(ctx.conn, found.id, outcome=RoundOutcome.REVISED))

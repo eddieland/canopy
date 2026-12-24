@@ -215,6 +215,8 @@ class ExplorationDetail(Model):
     """The brief in force, its newest version; None while no round has made one."""
     digest: ExplorationDigest
     """What the brief changed since the version the operator last read."""
+    ended_unread: bool
+    """Whether it concluded or spent its budget and the operator has not read it since, as the attention list says."""
     versions: list[ExplorationVersion]
     """Every version of the brief, the newest first."""
     rounds: list[ExplorationRound]

@@ -688,9 +688,9 @@ export function explorationRepliedText(id: number, replied: ExplorationReplied, 
 }
 
 /** What marking an exploration read recorded: the version of its brief now read, or that it has none yet. */
-export function explorationReadText(id: number, marked: ExplorationMarked): string {
+export function explorationReadText(id: number, marked: ExplorationMarked, open = true): string {
     return marked.version === 0
-        ? `${explorationRef(id)} has no brief yet: its first round writes one.`
+        ? `${explorationRef(id)} has no brief${open ? ' yet: its first round writes one' : ''}.`
         : `Version ${marked.version} of ${explorationRef(id)}'s brief is marked read.`
 }
 

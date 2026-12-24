@@ -325,7 +325,7 @@ export async function stopEpic(id: number, now: boolean): Promise<EpicStopped> {
 
 /**
  * `canopy reply exploration:N`: the operator's advice to the exploration, which its next round reads and answers. It
- * opens a stuck or done one again and marks its brief read. `submission` makes a resend a no-op.
+ * opens a stuck or done one again, and marks no brief read. `submission` makes a resend a no-op.
  */
 export async function replyExploration(id: number, body: string, submission: string): Promise<ExplorationReplied> {
     return unwrap(
