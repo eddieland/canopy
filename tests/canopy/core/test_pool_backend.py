@@ -19,12 +19,13 @@ from canopy.core.context import Context
 from canopy.core.vocab import PoolKind, RunStatus, TickStatus
 from canopy.infra import lock, logs, procs, resources
 from canopy.loop import attention
-from canopy.runs import reconcile, tidy
+from canopy.runs import epic_runs, reconcile, tidy
 from tests.canopy.conftest import Ws, seed_pools
 from tests.canopy.helpers import (
     BRANCH,
     InlineRunner,
     commit_and_push,
+    epic_planning,
     in_run,
     in_tick,
     overseer_calls,
@@ -38,7 +39,7 @@ from tests.canopy.helpers import (
 from tests.canopy.helpers import context as loop_context
 from tests.canopy.scenario_helpers import Scenario, dispatches, pushes
 from tests.canopy.web_helpers import signed_in_client
-from tests.conftest import CanopyEnv, git, user_toml
+from tests.conftest import CanopyEnv, GitPool, git, user_toml
 
 
 def use(canopy_env: CanopyEnv, backend: str, *, slots: str = "") -> None:
@@ -539,6 +540,28 @@ def test_release_refuses_a_slot_something_running_holds_or_nothing_does(
     assert "api's pool has no slot 3" in capsys.readouterr().err
     assert main(["workspace", "release", "elsewhere", "1"]) == 1
     assert "the map lists no repository elsewhere" in capsys.readouterr().err
+
+
+def test_a_slot_an_epic_s_plan_run_works_in_is_shown_held_and_not_released(
+    canopy_env: CanopyEnv,
+    git_pool: GitPool,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert git_pool.slots
+    run_id = epic_planning(canopy_env)
+    ctx = loop_context(canopy_env)
+    [held] = epic_runs.slots_of(ctx.conn, run_id)
+    holder = f"epic:1's plan run {run_id}"
+    capsys.readouterr()
+    assert main(["workspace", "slots", "repo"]) == 0
+    assert f"({holder})" in capsys.readouterr().out
+    assert main(["workspace", "release", "repo", held.slot_path]) == 1
+    assert f"is held by {holder}, still running" in capsys.readouterr().err
+    # The worktrees page, too, does not call the lease stale or offer to release it.
+    c, _ = signed_in_client(ctx)
+    [found] = c.get("/api/worktrees").json()
+    [note] = [w["note"] for w in found["worktrees"] if w["holder"] == held.lease_holder]
+    assert note == f"held by {holder}, still running; its lease goes back when it ends"
 
 
 def test_release_returns_a_canopy_lease_no_running_run_holds(

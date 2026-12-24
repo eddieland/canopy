@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db, records
 from canopy.core.pools import AVAILABLE, HOLDER_PREFIX, QUARANTINED, SYNC_HOLDER, PoolError, Slot
-from canopy.runs import checkouts, ended_slots, tasks
+from canopy.runs import checkouts, ended_slots, epic_runs, tasks
 from canopy.serve import views
 from canopy.serve.schema.worktree import Pool, Process, ReviewHold, TaskHold, Worktree, WorktreeState
 
@@ -51,6 +51,8 @@ _UNTIDIED: Final = (
     "its run has ended, but canopy could not tidy it, so it stays leased for you: canopy.log says why. Put that right, "
     "and the next tick returns it, or `canopy workspace release {repo} {name}` does now"
 )
+#: A slot an epic's plan run is at work in (DESIGN §43).
+_PLAN_RUN: Final = "held by epic:{epic}'s plan run {run}, still running; its lease goes back when it ends"
 _SYNC: Final = "held while `canopy workspace sync` makes this pool's slots"
 #: The operator's own checkout of a ticket's branch (DESIGN §18): only they close it.
 _DESK: Final = "held by your desk for {key}, on its branch; `canopy desk {key} --close` returns it"
@@ -82,6 +84,8 @@ def pools(backend: Backend, ctx: Context) -> list[Pool]:
     reviews = {str(r.lease_id): r for r in db.running_runs(ctx.conn, "review_runs") if r.lease_id}
     # A task's run holds a slot too (DESIGN §36), matched by lease id as a ticket's run is.
     for_tasks = {r.lease_id: r for r in tasks.running(ctx.conn)}
+    # So does an epic's plan run, in each repository it names (DESIGN §43).
+    for_epics = {s.lease_id: r for r in epic_runs.running(ctx.conn) for s in epic_runs.slots_of(ctx.conn, r.id)}
     root = ctx.workspace.root
     sizes = {repo.name: ctx.config.capacity.slots_for(repo.name) for repo in ctx.workspace.repos}
     cloned = [repo for repo in ctx.workspace.repos if repo.cloned]
@@ -107,6 +111,7 @@ def pools(backend: Backend, ctx: Context) -> list[Pool]:
                 root=root,
                 repo=repo.name,
                 task=for_tasks.get(s.lease_id),
+                plan_run=for_epics.get(s.lease_id),
                 untidied=ended_slots.untidied(ctx, s.lease_id),
             )
             for s in slots
@@ -123,22 +128,27 @@ def worktree(
     root: Path,
     repo: str,
     task: records.TaskRun | None = None,
+    plan_run: records.EpicRun | None = None,
     untidied: bool = False,
 ) -> Worktree:
     """One slot of `repo`'s pool, with the running run or review that holds its lease, if the journal has one.
 
     Its path is shown from workspace `root` when under it. `task` is the running task's run that holds it, if one does
-    (DESIGN §36), and `untidied` whether canopy could not tidy the slot when the run that leased it ended.
+    (DESIGN §36), `plan_run` the epic's running plan run that does (§43), and `untidied` whether canopy could not tidy
+    the slot when the run that leased it ended.
 
     Returns:
-        The worktree, `working` while a run, review, or task holds it, with a note when its lease is canopy's but no
-        running run holds it, or `canopy workspace sync` does, when a failed seeding holds it, or when it is dirty.
+        The worktree, `working` while a run, review, or task holds it, with a note when an epic's plan run holds
+        it, when its lease is canopy's but no running run holds it, or `canopy workspace sync` does, when a failed
+        seeding holds it, or when it is dirty.
     """
     leased = slot.lease_id != ""
     state: WorktreeState = _STATES.get(slot.status, "broken")
     note = None
     if run is not None or review is not None or task is not None:
         state = "working"
+    elif plan_run is not None:
+        note = _PLAN_RUN.format(epic=plan_run.epic_id, run=plan_run.id)
     elif slot.lease_holder == QUARANTINED:
         note = _QUARANTINED.format(repo=repo, name=slot.name)
     elif leased and slot.lease_holder == SYNC_HOLDER:
