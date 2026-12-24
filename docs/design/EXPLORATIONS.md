@@ -50,12 +50,12 @@ run already has.
 A **source**, in stage 1, is a file or a directory the operator names. Before each round canopy copies each one,
 within bounds, into that directory, records what it copied by content, puts the copies' text into the round's message,
 marked as somebody else's, and removes them before the agent starts. One message holds only so much text, so canopy
-gives a round whole files, those earlier rounds were given least first, and names or counts for it every file it was
-not given: a cut never reads as the whole, and a source larger than one round is read over several. Rejected: a tool
-that returns the copies by name, a second tool for the agent to be steered through, until one round's text proves too
-little. What is not plain text, and what is past the bounds of the copy, is left out and counted. A source that cannot
-be read is named to the round and shown with the exploration; when none can, no run starts and the exploration is stuck.
-The agent never chooses what is copied.
+gives a round whole files, those earlier rounds used least and then those that waited longest first, and names or counts
+for it every file it was not given: a cut never reads as the whole, and a source larger than one round is read over
+several. Rejected: a tool that returns the copies by name, a second tool for the agent to be steered through, until one
+round's text proves too little. What is not plain text, and what is past the bounds of the copy, is left out and
+counted. A source that cannot be read is named to the round and shown with the exploration; when none can, no run starts
+and the exploration is stuck. The agent never chooses what is copied.
 
 Each round takes one step of its own choosing, the most valuable it sees, and says which and why, on a prompt of
 canopy's own that sets the operator's words apart from everything else, which is data.

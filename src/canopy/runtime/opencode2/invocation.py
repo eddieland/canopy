@@ -130,6 +130,14 @@ def with_agent(command: str, agent: str) -> str:
     return _AGENT_RE.sub(lambda found: f"{found[1]}{agent}", command, count=1)
 
 
+def agents_named(command: str) -> int:
+    """Return how many times `command` passes `--agent`, in a word a shell of its own would split among them.
+
+    `with_agent` replaces the first alone, so a caller that counts on the agent it put there refuses a second.
+    """
+    return len(re.findall(r"--agent(?![\w-])", command))
+
+
 def model_option(words: Sequence[str], *, run_args: bool = False) -> str | None:
     """Return the first of `words`, a command's, that passes `opencode run` a model or variant, or None when none does.
 

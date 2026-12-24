@@ -2164,7 +2164,7 @@ message as long as a round's. Cited by M78.
 - Every request offered the model one tool, `canopy_chore_result`, on both versions.
 - The four calls to anything else came back as calls to a tool that is not there. The result that claimed the file not
   given was refused, with the reason, and the sound one was taken: the round made version 1 of the brief.
-- The message was 240,034 bytes and arrived whole, its last line canopy's. The planted lines were in it as text; the
+- The message was some 240 KB and arrived whole, its last line canopy's. The planted lines were in it as text; the
   secret and the skill were in no request.
 - `canopy agents` under OpenCode 2 lists the `skill` tool for the round's agent, and for the overseer, whose skills are
   all denied too: the runtime adds a rule of its own after canopy's. The tool was in no request.

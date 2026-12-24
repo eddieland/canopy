@@ -14,9 +14,10 @@ from syrupy.assertion import SnapshotAssertion
 from canopy.core import chore_runs, exploration_rounds, explorations, records
 from canopy.core.context import Context
 from canopy.core.exploration_brief import Brief
+from canopy.core.exploration_result import Report
 from canopy.core.vocab import ChoreRunStatus, ExplorationStatus
 from canopy.explorations import round as exploration_round
-from canopy.explorations import sources, start, texts
+from canopy.explorations import sources, start
 from canopy.infra import logs, procs
 from canopy.runtime.implementation import Version
 from tests.canopy.exploration_helpers import (
@@ -28,6 +29,7 @@ from tests.canopy.exploration_helpers import (
     evidence,
     opened,
     reads,
+    report,
     revised,
     run_round,
     sourced,
@@ -182,7 +184,7 @@ def test_the_exploration_prompt(ctx: Context, tmp_path: Path, markdown_snapshot:
     run_round(ctx, exploration.id, revised(the_brief(), reads=reads("a.md")))
     advised(ctx.conn, exploration.id, "Look at the disk before anything else.")
     prepared = start.prepare(ctx, exploration, tick_id=None)
-    assert prepared.prompt_path.read_text(encoding="utf-8") == prepared.prompt
+    assert prepared.prompt_path.read_text(encoding="utf-8") == prepared.prompt + start.NOT_KEPT
     assert prepared.prompt.replace(source.path, "/srv/docs") == markdown_snapshot
 
 
@@ -249,6 +251,17 @@ def test_no_round_starts_while_the_chores_command_runs_another_agent(
     assert (found.status, found.status_reason) == (ExplorationStatus.STUCK, start.OTHER_AGENT)
 
 
+@pytest.mark.parametrize("inner", ["{cmd}", "sh -c '{cmd}'"])
+def test_no_round_starts_while_the_chores_command_names_two_agents(ctx: Context, inner: str) -> None:
+    """Only the first would be the round's own: the other, a wrapper's or a shell's, keeps the chores' reach."""
+    cmd = ctx.config.runtime.chore_cmd
+    wrapped = f"mybox --agent canopy-chore --format json -- {inner.format(cmd=cmd)}"
+    runtime = ctx.config.runtime.model_copy(update={"chore_cmd": wrapped})
+    with pytest.raises(start.NotStarted) as refused:
+        start.command(ctx.config.model_copy(update={"runtime": runtime}))
+    assert str(refused.value) == start.TWO_AGENTS
+
+
 def test_no_round_starts_while_the_chores_command_passes_the_prompt_as_an_argument(
     scenario: Scenario,
     tmp_path: Path,
@@ -270,11 +283,22 @@ def shown_sources(prompt: str) -> list[dict[str, Any]]:
     return found
 
 
+def unchanged() -> Report:
+    return report("unchanged")
+
+
+def given_to(ctx: Context, exploration: records.Exploration, said: Report | None) -> list[str]:
+    """The paths the next round of `exploration` is given, once it has ended with what its agent `said`."""
+    prepared = start.prepare(ctx, exploration, tick_id=None)
+    exploration_round.settle(ctx, prepared.round.id, said)
+    return sorted(path for held in prepared.standing.sources.values() for path in held)
+
+
 def test_a_file_past_the_bound_is_named_and_the_rest_comes_round(ctx: Context, tmp_path: Path) -> None:
     """Every file a round was not given is in its prompt by name, and the next round is given what waited."""
     files = {"a.md": "a" * 60, "b.md": "b" * 60, "whole.md": "w" * 400}
     exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, files))
-    with mock.patch.object(texts, "MAX_TEXT_BYTES", 120):
+    with mock.patch.object(sources, "MAX_TEXT_BYTES", 120):
         one = start.prepare(ctx, exploration, tick_id=None)
         exploration_round.settle(ctx, one.round.id, None)
         two = start.prepare(ctx, exploration, tick_id=None)
@@ -295,19 +319,53 @@ def test_a_file_past_the_bound_is_named_and_the_rest_comes_round(ctx: Context, t
 def test_files_past_what_the_prompt_names_are_counted(ctx: Context, tmp_path: Path) -> None:
     files = {f"{n:03}.md": "x" * 60 for n in range(start.MAX_NOT_GIVEN + 8)}
     exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, files))
-    with mock.patch.object(texts, "MAX_TEXT_BYTES", 120):
+    with mock.patch.object(sources, "MAX_TEXT_BYTES", 120):
         [shown] = shown_sources(start.prepare(ctx, exploration, tick_id=None).prompt)
     assert (len(shown["waiting"]), shown["waiting_more"]) == (start.MAX_NOT_GIVEN, 7)
 
 
+def test_files_too_large_past_what_the_prompt_names_are_counted(ctx: Context, tmp_path: Path) -> None:
+    files = {f"{n:03}.md": "x" * 400 for n in range(start.MAX_NOT_GIVEN + 3)} | {"z.md": "z"}
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, files))
+    with mock.patch.object(sources, "MAX_TEXT_BYTES", 120):
+        [shown] = shown_sources(start.prepare(ctx, exploration, tick_id=None).prompt)
+    assert (len(shown["too_large"]), shown["too_large_more"]) == (start.MAX_NOT_GIVEN, 3)
+
+
+def test_a_file_that_changes_every_day_holds_back_no_other(ctx: Context, tmp_path: Path) -> None:
+    """Nor does a new one every day: what never changed has waited longer."""
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, {"daily.log": "x" * 60, "z-design.md": "y" * 60}))
+    given: list[set[str]] = []
+    with mock.patch.object(sources, "MAX_TEXT_BYTES", 120):
+        for day in range(3):
+            (tmp_path / "docs" / "daily.log").write_text(f"{day}" * 60)
+            (tmp_path / "docs" / f"daily-{day}.log").write_text(f"{day}" * 60)
+            given.append(set(given_to(ctx, exploration, unchanged())))
+    assert set().union(*given) >= {"daily.log", "daily-0.log", "z-design.md"}
+
+
+def test_what_only_a_failed_round_was_given_comes_back_before_what_a_round_used(ctx: Context, tmp_path: Path) -> None:
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, {f"{c}.md": c * 60 for c in "ab"}))
+    with mock.patch.object(sources, "MAX_TEXT_BYTES", 120):
+        given = [given_to(ctx, exploration, said) for said in (unchanged(), None, None)]
+    assert given == [["a.md"], ["b.md"], ["b.md"]]
+
+
+def test_the_file_the_advice_names_is_in_the_round_that_answers_it(ctx: Context, tmp_path: Path) -> None:
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, {f"{c}.md": c * 60 for c in "abc"}))
+    advised(ctx.conn, exploration.id, "Read c.md first.")
+    with mock.patch.object(sources, "MAX_TEXT_BYTES", 120):
+        assert given_to(ctx, exploration, None) == ["c.md"]
+
+
 def test_an_exploration_whose_every_file_is_past_the_bound_is_stuck(ctx: Context, tmp_path: Path) -> None:
     exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES))
-    with mock.patch.object(texts, "MAX_TEXT_BYTES", 10), pytest.raises(start.NotStarted):
+    with mock.patch.object(sources, "MAX_TEXT_BYTES", 10), pytest.raises(start.NotStarted):
         start.prepare(ctx, exploration, tick_id=None)
     found = present(explorations.get(ctx.conn, exploration.id))
     assert (found.status, found.status_reason) == (
         ExplorationStatus.STUCK,
-        "no file of its sources fits the 256 KiB of text a round is given",
+        "no file canopy could read of its sources fits the 256 KiB of text a round is given",
     )
     assert explorations.rounds_of(ctx.conn, exploration.id) == []
     assert not (sources.desk_of(ctx.state_dir, exploration.id) / sources.SOURCES_DIR).exists()

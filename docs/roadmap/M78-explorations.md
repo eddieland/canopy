@@ -107,11 +107,12 @@ to notify. A run table of the rounds' own, for now: it is a member of some twent
 checks, for a lifecycle the chore's run already has.
 
 **How a round reads its sources with no tool that reads** (settled 2026-12-24): their text is in its message, up to
-256 KiB of it as the message writes it, some 65,000 tokens of English. Whole files only; those earlier rounds were
-given least go first, the sources taking turns, and a waiting file the operator's advice names by its path before
-them. The round is told by name what waits and what no round can hold, and the count of what those lists have no room
-for. Twenty rounds, the default budget, hold some 5 MiB. If the live check shows that too little, the next choice is
-one tool that returns only the round's own copies, by name; wider access than that is the operator's to decide.
+256 KiB of it as the message writes it, some 65,000 tokens of English. Whole files only; those earlier rounds
+used least go first, then those that waited longest, the sources taking turns, and a waiting file the operator's
+advice names by its path before them. The round is told by name what waits and what no round can hold, and the count of
+what those lists have no room for. Twenty rounds, the default budget, hold some 5 MiB. If the live check shows that too
+little, the next choice is one tool that returns only the round's own copies, by name; wider access than that is the
+operator's to decide.
 
 **Open, the operator's to settle:**
 

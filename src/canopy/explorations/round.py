@@ -244,7 +244,7 @@ def _work(
     """
     run_id = run.id
     log_path = Path(run.log_path)
-    prompt = start.prompt_file(log_path).read_text(encoding="utf-8")
+    prompt = start.prompt_file(log_path).read_text(encoding="utf-8").removesuffix(start.NOT_KEPT)
     desk = sources.desk_of(ctx.state_dir, found.exploration_id)
     runtime = ctx.config.runtime
     # The round's own definition is merged with whatever runtime config its directory has (D044), and the runtime

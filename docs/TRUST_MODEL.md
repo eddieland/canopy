@@ -392,12 +392,13 @@ Controls:
   bounded by the brief's size and the operator's stop. What holds that: the round's definition denies it every tool
   but its result (T6), so a steered round changes only the brief, canopy's record of the round, where the exploration
   stands, and whether an item for it is on the attention list; the sources' text stands in its message with canopy's
-  mark before every line and each hidden character named, so no line of a file passes for canopy's or the operator's;
-  the rules are checked in code, so evidence cites a file whose text some round was given, a dead end is not taken up
-  again under its name, and text that hides characters or looks like a secret is refused; every version is
-  kept, with the round that wrote it and what that round reported reading; and canopy acts on nothing in a brief,
-  since no run, ticket, or message follows from one without the operator's own act. Nothing a round reports opens
-  an exploration, starts a round, raises a budget, or reopens one that ended: its result can only end rounds sooner.
+  mark before every line and its control and format characters named, so no line of a file passes for canopy's or the
+  operator's, and a file's own name stands as JSON the message says is somebody else's; the rules are checked in code,
+  so evidence cites a file whose text some round was given, a dead end is not taken up again under its name, and text
+  that hides characters or looks like a secret is refused; every version is kept, with the round that wrote it and what
+  that round reported reading; and canopy acts on nothing in a brief, since no run, ticket, or message follows from one
+  without the operator's own act. Nothing a round reports opens an exploration, starts a round, raises a budget, or
+  reopens one that ended: its result can only end rounds sooner.
 - Ticket notes (DESIGN §28, ROADMAP M50), with `memory.ticket_notes` at `use`: a worker may write notes its own
   ticket's later `implement` and `resume` runs read as data, the same exposure as its reports in
   `{{PREVIOUS_RUNS}}`, with one new property: a note outlives the tracker comment that steered it, bounded by the
@@ -1143,16 +1144,16 @@ Controls:
   skill tool, no MCP server's tool or resource, whatever the operator's runtime offers, and neither canopy's reports nor
   the history the server of its result serves chores. A round runs `runtime.chore_cmd` with that agent in
   `canopy-chore`'s place, so on the chore's model and in the chore's sandbox, and none starts while that command runs
-  another agent, or passes the prompt as an argument, which other processes can read. It reads its sources as text in
-  its message, from copies canopy makes in a directory of the exploration's own, in the operator-only state directory,
-  and removes before the agent starts there; a tick removes what a round that died left. The shadowing check covers
-  that directory as it does a chore's, and no round starts where a git checkout encloses it, as no joint run does (T4).
-  Its result tool takes an exploration's report in place of a chore's, chosen by the round's environment, and writes
-  nothing. So what a round read leaves the machine by one way, to the model provider, which is sent its whole message
-  (§7); the runtime keeps that message in its session, as it keeps every run's, while canopy keeps the prompt without
-  the sources' text. canopy itself sends the brief, its versions, and what was read to no tracker, PR, or sink, and an
-  attention item names the exploration and what canopy counted, never its question or a round's words. A chore the
-  operator lets read canopy's reports reads a round's page as it does any run's.
+  another agent, names more than one, or passes the prompt as an argument, which other processes can read. It reads its
+  sources as text in its message, from copies canopy makes in a directory of the exploration's own, in the operator-only
+  state directory, and removes before the agent starts there; a tick removes what a round that died left. The shadowing
+  check covers that directory as it does a chore's, and no round starts where a git checkout encloses it, as no joint
+  run does (T4). Its result tool takes an exploration's report in place of a chore's, chosen by the round's environment,
+  and writes nothing. So what a round read leaves the machine by one way, to the model provider, which is sent its whole
+  message (§7); the runtime keeps that message in its session, as it keeps every run's, while canopy keeps the prompt
+  without the sources' text. canopy itself sends the brief, its versions, and what was read to no tracker, PR, or sink,
+  and an attention item names the exploration and what canopy counted, never its question or a round's words. A chore
+  the operator lets read canopy's reports reads a round's page as it does any run's.
 - Every session's title (DESIGN §13): while the private `sessions.search` is `titles`, the journal keeps the title of
   every session the runtime keeps, as it keeps their spend: private tickets' runs' and the operator's own, in any
   directory, among them. Only the operator reads them: `canopy sessions` refuses inside a tick or a run, the web UI
@@ -1365,8 +1366,9 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   following links; nothing else under the state directory is read but the output below and the session's prompt.
 - With a transcript it serves the session's prompt, the `<id>.prompt` canopy wrote beside the log before the agent
   started: what the agent command was given as its prompt, a worker's or a chore's rendered prompt or a tick's state
-  block. It quotes ticket text, comments, PRs, and the operator's messages, untrusted as the journal is, and names
-  worktree paths. It is read the same way, at most 1 MiB, its control characters dropped, rendered as text.
+  block, but for an exploration's round without the sources' text it was sent, which the file says. It quotes ticket
+  text, comments, PRs, and the operator's messages, untrusted as the journal is, and names worktree paths. It is read
+  the same way, at most 1 MiB, its control characters dropped, rendered as text.
 - It serves the end of a tick's output, or of a worker run's log, as written (DESIGN §22): at most its last 1 MiB,
   read the same way, its control characters dropped, rendered as text. That adds what the transcript leaves out: the
   runtime's stderr, which may name the operator's paths and config; every field of the agent's events; and a run's

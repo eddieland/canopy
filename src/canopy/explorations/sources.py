@@ -33,11 +33,18 @@ if TYPE_CHECKING:
 
 #: The most bytes of one file canopy copies: a larger file is left out, never cut.
 MAX_FILE_BYTES: Final = 512 * 1024
+#: The most bytes of the sources' text one round's message holds, as the message writes it (`texts`): some 65,000
+#: tokens of English, which leaves room for the rest of a round in the smallest context canopy's agents are likely to
+#: run in. A file past it alone is hashed and named, never copied: no round could be given it.
+MAX_TEXT_BYTES: Final = 256 * 1024
 #: The most files of one source canopy copies.
 MAX_SOURCE_FILES: Final = 400
 #: The most bytes canopy copies for a round, over all its sources: more than a round's message holds
-#: (`texts.MAX_TEXT_BYTES`), so that what does not fit one round is known by name, and comes round in another.
+#: (`MAX_TEXT_BYTES`), so that what does not fit one round is known by name, and comes round in another. The files it
+#: only hashes, past `MAX_TEXT_BYTES` alone, have as much again.
 MAX_ROUND_BYTES: Final = 16 * 1024 * 1024
+#: The part of `MAX_ROUND_BYTES` kept for each source not yet copied, so that a large one leaves room for the next.
+_KEPT_FOR_EACH: Final = 16
 #: The most entries of a round's sources canopy looks at: past it the walk ends, and the rest is left out.
 MAX_ENTRIES: Final = 20_000
 #: How many directories deep canopy walks a source: what lies deeper is left out, and counted once.
@@ -58,7 +65,7 @@ class Copied:
 
     #: The name the operator gave the source.
     name: str
-    #: Each file copied, by its path inside the source, with the sha256 of its bytes.
+    #: Each file canopy read, by its path inside the source, with the sha256 of its bytes: copied, but for `too_large`.
     files: Mapping[str, str]
     #: The bytes of those files.
     bytes: int
@@ -67,6 +74,8 @@ class Copied:
     left_out: int
     #: Why the source could not be read, in canopy's words; None when it could.
     problem: str | None
+    #: The paths of `files` past `MAX_TEXT_BYTES` alone, which were hashed and not copied.
+    too_large: Collection[str] = frozenset()
 
     @property
     def digest(self) -> str:
@@ -175,9 +184,11 @@ def snapshot(exploration: records.Exploration, desk: Path, *, version: Version) 
     desk.chmod(0o700)
     root = desk / SOURCES_DIR
     root.mkdir(mode=0o700)
-    budget = _Budget(version, bytes_left=MAX_ROUND_BYTES, entries_left=MAX_ENTRIES)
+    budget = _Budget(version, bytes_left=MAX_ROUND_BYTES, hashed_left=MAX_ROUND_BYTES, entries_left=MAX_ENTRIES)
     copied: list[Copied] = []
-    for source in explorations.sources_of(exploration):
+    named = explorations.sources_of(exploration)
+    for later, source in zip(reversed(range(len(named))), named, strict=True):
+        budget.kept = later * (MAX_ROUND_BYTES // _KEPT_FOR_EACH)
         into = root / source.name
         into.mkdir(mode=0o700)
         copied.append(_copy_source(source, into, budget))
@@ -230,7 +241,11 @@ class _Budget:
 
     version: Version
     bytes_left: int
+    #: The bytes it may still read of files it only hashes.
+    hashed_left: int
     entries_left: int
+    #: The part of `bytes_left` that is kept for the sources after this one.
+    kept: int = 0
 
 
 @dataclass
@@ -238,6 +253,7 @@ class _Taken:
     """What was copied of one source so far."""
 
     files: dict[str, str] = field(default_factory=dict)
+    too_large: set[str] = field(default_factory=set)
     bytes: int = 0
     left_out: int = 0
 
@@ -245,7 +261,7 @@ class _Taken:
 def _copy_source(source: explorations.Source, into: Path, budget: _Budget) -> Copied:
     taken = _Taken()
     problem = _copy_root(Path(source.path), into, taken, budget)
-    return Copied(source.name, taken.files, taken.bytes, taken.left_out, problem)
+    return Copied(source.name, taken.files, taken.bytes, taken.left_out, problem, frozenset(taken.too_large))
 
 
 def _copy_root(path: Path, into: Path, taken: _Taken, budget: _Budget) -> str | None:  # noqa: PLR0911  (a reason each)
@@ -361,19 +377,26 @@ def _walked(entry: os.DirEntry[str]) -> bool | None:
 
 
 def _copy_file(fd: int, name: str, rel: str, *, into: Path, taken: _Taken, budget: _Budget) -> None:
-    """Copy the file `name` of the directory open at `fd` to `into/rel`, or count it as left out."""
+    """Copy the file `name` of the directory open at `fd` to `into/rel`, or count it as left out.
+
+    One no round's message could hold is hashed and not copied, and takes nothing of what the others may.
+    """
     text = _read(fd, name, rel, taken, budget)
     if text is None:
         taken.left_out += 1
         return
+    taken.files[rel] = hashlib.sha256(text).hexdigest()
+    taken.bytes += len(text)
+    if len(text) > MAX_TEXT_BYTES:
+        taken.too_large.add(rel)
+        budget.hashed_left -= len(text)
+        return
+    budget.bytes_left -= len(text)
     target = into / rel
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(out, "wb") as f:
         f.write(text)
-    taken.files[rel] = hashlib.sha256(text).hexdigest()
-    taken.bytes += len(text)
-    budget.bytes_left -= len(text)
 
 
 def _read(fd: int, name: str, rel: str, taken: _Taken, budget: _Budget) -> bytes | None:  # noqa: PLR0911  (a rule each)
@@ -401,7 +424,8 @@ def _read(fd: int, name: str, rel: str, taken: _Taken, budget: _Budget) -> bytes
             raw = f.read(MAX_FILE_BYTES + 1)
         except OSError:
             return None
-    if len(raw) > min(MAX_FILE_BYTES, budget.bytes_left) or b"\0" in raw:
+    left = budget.hashed_left if len(raw) > MAX_TEXT_BYTES else budget.bytes_left - budget.kept
+    if len(raw) > min(MAX_FILE_BYTES, left) or b"\0" in raw:
         return None
     try:
         raw.decode("utf-8")

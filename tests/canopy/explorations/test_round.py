@@ -409,6 +409,16 @@ def test_a_copy_changed_before_the_round_ran_fails_it_and_starts_no_agent(scenar
     assert len(agent_runs(scenario.agent_log)) == ran
 
 
+def test_a_copy_that_cannot_be_read_fails_the_round_without_its_name(scenario: Scenario, tmp_path: Path) -> None:
+    """A file's name in a source is whatever anyone called it, and the summary is canopy's own word."""
+    ctx = context(scenario.env)
+    prepared = start.prepare(ctx, opened(ctx.conn, QUESTION, sourced(tmp_path, FILES)), tick_id=None)
+    (prepared.desk / sources.SOURCES_DIR / SOURCE / "a.md").unlink()
+    main(["_explore", str(prepared.round.id)], runner=InlineRunner())
+    settled = present(exploration_rounds.get(ctx.conn, prepared.round.id))
+    assert settled.summary == "the text of its sources could not be read: No such file or directory"
+
+
 def test_a_round_started_before_the_chores_command_changed_runs_no_other_agent(
     scenario: Scenario,
     tmp_path: Path,

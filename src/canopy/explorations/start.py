@@ -54,7 +54,7 @@ MAX_LEDGER: Final = 60
 MAX_FRESH: Final = 40
 MAX_NOT_GIVEN: Final = 100
 #: Why no round starts of an exploration whose every file is past what one message holds, after what it says of them.
-TOO_LARGE: Final = f"fits the {texts.MAX_TEXT_BYTES // 1024} KiB of text a round is given"
+TOO_LARGE: Final = f"fits the {sources.MAX_TEXT_BYTES // 1024} KiB of text a round is given"
 #: How many earlier rounds a round's prompt carries.
 MAX_ROUNDS_SHOWN: Final = 5
 #: The suffix of the file beside a round's log that holds what its report is held to (`exploration_result.Standing`).
@@ -62,11 +62,22 @@ STANDING_SUFFIX: Final = ".standing"
 #: Why no round starts while the chores' command runs another agent, or none canopy reads the events of: a round runs
 #: that command with its own agent in the chores' place, and only canopy's is known to be written for it.
 OTHER_AGENT: Final = "`runtime.chore_cmd` does not run `canopy-chore`, whose place in it a round's own agent takes"
+#: Why no round starts while the chores' command names more than one agent, a wrapper's and the runtime's: only
+#: one would be the round's own, and nothing says which of them runs.
+TWO_AGENTS: Final = "`runtime.chore_cmd` passes `--agent` more than once, so canopy cannot tell which one a round runs"
 #: Why no round starts while the chores' command takes its prompt as an argument, which every process on the machine can
 #: read and which is too short for the sources' text.
 PROMPT_ARGUMENT: Final = (
     "`runtime.chore_cmd` passes the prompt as an argument, and a round's holds the sources' text: take `{prompt}` out"
 )
+
+
+#: What the prompt kept beside a round's log ends with, and the message does not: that the sources' text is not kept.
+NOT_KEPT: Final = """
+## Not kept here
+
+The message went on with the text of the files this round was given. canopy keeps no copy of it.
+"""
 
 
 class NotStarted(Exception):  # noqa: N818  (an outcome the tick logs, not an error)
@@ -193,7 +204,7 @@ def prepare(
         chosen = texts.choose(
             snapshot,
             desk,
-            before=exploration_rounds.times_given(ctx.conn, exploration.id),
+            turns=exploration_rounds.turns_of(ctx.conn, exploration.id),
             advice="\n".join(m.body for m in explorations.pending_advice(ctx.conn, exploration.id)),
         )
     except (OSError, texts.ChangedError) as e:
@@ -206,7 +217,7 @@ def prepare(
         raise NotStarted(_stuck(ctx, exploration, f"no source could be read: {snapshot.problems()}"))
     if not chosen.given:
         sources.clear(desk)
-        raise NotStarted(_stuck(ctx, exploration, f"no file of its sources {TOO_LARGE}"))
+        raise NotStarted(_stuck(ctx, exploration, f"no file canopy could read of its sources {TOO_LARGE}"))
     model = agent_models.of_template(ctx.config.runtime.models, template)
     started_at = db.format_time(now) if now is not None else db.now()
     try:
@@ -235,7 +246,7 @@ def prepare(
         standing = exploration_rounds.standing_of(ctx.conn, made)
         prompt = render(ctx, exploration, made, standing)
         prompt_path, standing_path = prompt_file(log_path), standing_file(log_path)
-        logs.write_private(prompt_path, prompt)
+        logs.write_private(prompt_path, prompt + NOT_KEPT)
         logs.write_private(standing_path, standing.to_json())
     except (OSError, prompts.PromptError) as e:
         note = f"could not start the round: {e}"
@@ -252,11 +263,14 @@ def command(cfg: config.Config) -> str:
     reach is its own definition's, whatever the chores' allows (TRUST_MODEL T6).
 
     Raises:
-        NotStarted: the command runs another agent than the chores', or takes the prompt as an argument.
+        NotStarted: the command runs another agent than the chores', names more than one, or takes the prompt as an
+            argument.
     """
     template = cfg.runtime.chore_cmd
     if not chore_start.runs_chore_agent(template):
         raise NotStarted(OTHER_AGENT)
+    if invocation.agents_named(template) > 1:
+        raise NotStarted(TWO_AGENTS)
     if PROMPT in template:
         raise NotStarted(PROMPT_ARGUMENT)
     return invocation.with_agent(template, agents.EXPLORATION)
@@ -265,8 +279,8 @@ def command(cfg: config.Config) -> str:
 def prompt_file(log_path: Path) -> Path:
     """Return the file holding a round's rendered prompt: beside its log at `log_path`, as `<run_id>.prompt`.
 
-    It is the prompt without the text of the sources, which `round` adds as the agent starts: canopy keeps the file for
-    as long as the log, and keeps no copy of a source.
+    It is the prompt without the text of the sources, which `round` adds as the agent starts in place of `NOT_KEPT`:
+    canopy keeps the file for as long as the log, and keeps no copy of a source.
     """
     return log_path.with_suffix(".prompt")
 
