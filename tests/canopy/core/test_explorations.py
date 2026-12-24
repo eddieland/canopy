@@ -529,7 +529,7 @@ def test_marking_a_brief_read_records_its_newest_version(conn: sqlite3.Connectio
     opened(conn)
     assert explorations.newest_version(conn, 1) == 0
     assert explorations.mark_read(conn, 1) == 0
-    assert present(explorations.get(conn, 1)).seen_at is None, "there is none to read yet"
+    assert present(explorations.get(conn, 1)).seen_at is not None, "they looked, though there is none to read yet"
     made = a_round(conn, 1, outcome=RoundOutcome.REVISED)
     assert a_version(conn, made, leading="cold-cache").version == 1
     assert present(explorations.latest_round(conn, 1)).version == 1

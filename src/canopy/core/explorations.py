@@ -56,8 +56,6 @@ DEFAULT_EVERY_MINUTES: Final = 24 * 60
 #: A cadence's form, as `--every` takes it: a whole number of minutes, hours, days, or weeks.
 _EVERY_RE: Final = re.compile(r"([1-9][0-9]{0,5})([mhdw])")
 _UNIT_MINUTES: Final = {"m": 1, "h": 60, "d": 24 * 60, "w": 7 * 24 * 60}
-#: Where an exploration stands by its budget alone: a new budget moves one between these, and no other.
-_BUDGET_HOLDS: Final = (ExplorationStatus.OPEN, ExplorationStatus.SPENT)
 
 
 @dataclass(frozen=True)
@@ -299,8 +297,12 @@ def set_budget(
         reopened = after.status is ExplorationStatus.SPENT and used_up is None
         if reopened:
             set_status(conn, exploration_id, ExplorationStatus.OPEN, None)
-        elif used_up is not None and after.status in _BUDGET_HOLDS and after.status_reason != used_up:
-            # The reason is written anew for one already spent, so it names the bound that holds it now.
+        elif used_up is not None and after.status is ExplorationStatus.SPENT:
+            # The reason is written anew for one already spent, so it names the bound that holds it now. It stands
+            # where it stood, since when it did: a new time would tell the operator again that it ended.
+            reason = records.update(records.Exploration).set(status_reason=used_up)
+            reason.where("id = ?", exploration_id).run(conn)
+        elif used_up is not None and after.status is ExplorationStatus.OPEN:
             set_status(conn, exploration_id, ExplorationStatus.SPENT, used_up)
         return Budgeted(exploration=_known(conn, exploration_id), reopened=reopened, spent=used_up)
 
@@ -365,9 +367,9 @@ def mark_read(conn: sqlite3.Connection, exploration_id: int) -> int:
     with db.transaction(conn):
         _known(conn, exploration_id)
         version = newest_version(conn, exploration_id)
-        if version:
-            update = records.update(records.Exploration).set(seen_version=version, seen_at=db.now())
-            update.where("id = ?", exploration_id).run(conn)
+        # Written with no version to read too: one that ended without a brief is told of until the operator has looked.
+        update = records.update(records.Exploration).set(seen_version=version, seen_at=db.now())
+        update.where("id = ?", exploration_id).run(conn)
     return version
 
 

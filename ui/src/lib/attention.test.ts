@@ -37,6 +37,7 @@ const item = (id: string, reason: string, since: string, finding = false): Atten
     pr: null,
     task: null,
     epic: null,
+    exploration: null,
     run: null,
     review: null,
 })
@@ -268,6 +269,23 @@ describe('ask', () => {
         }
         expect(ask(task)).toBe('task')
         expect(ask({ ...task, reason: 'task_ticket_unrecorded' })).toBe('task')
+    })
+
+    it('leads what an exploration raises to the command that reads it, and holds only a stuck one as waiting', () => {
+        const changed = {
+            ...item('exploration:3', 'exploration_changed', at),
+            ticket_key: null,
+            exploration: 3,
+            detail:
+                "exploration:3's brief changed its view by version 4, and you have read version 2: it leads with " +
+                'another idea. Read it with `canopy exploration brief exploration:3`',
+        }
+        expect(ask(changed)).toBe('command')
+        expect(commandOf(changed)).toBe('canopy exploration brief exploration:3')
+        expect(severity(changed)).toBe('other')
+        const stuck = { ...changed, reason: 'exploration_stuck' }
+        expect(severity(stuck)).toBe('waiting')
+        expect(severity({ ...changed, reason: 'exploration_ended' })).toBe('other')
     })
 
     it("leads an epic's plan to its plan's page, not to a ticket's plan card or the commands its detail names", () => {

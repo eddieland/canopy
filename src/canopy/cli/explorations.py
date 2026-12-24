@@ -182,7 +182,8 @@ def cmd_exploration_brief(click_ctx: click.Context, ref: str, version: int | Non
     """
     exploration_id = _exploration(ref, "brief")
     ctx = open_context(click_ctx)
-    if explorations.get(ctx.conn, exploration_id) is None:
+    found = explorations.get(ctx.conn, exploration_id)
+    if found is None:
         raise CliError(f"canopy has no {_ref(exploration_id)}")
     marks = version is None and not peek
     try:
@@ -191,7 +192,8 @@ def cmd_exploration_brief(click_ctx: click.Context, ref: str, version: int | Non
     except conversation.Refused as r:
         raise CliError(f"exploration brief refused ({r.guard}): {r.reason}; --peek reads it") from None
     if not newest:
-        click.echo(f"{_ref(exploration_id)} has no brief yet: its first round writes one.")
+        open_ = found.status is ExplorationStatus.OPEN
+        click.echo(f"{_ref(exploration_id)} has no brief{' yet: its first round writes one' if open_ else ''}.")
         return 0
     shown = newest if version is None else version
     brief = exploration_versions.at(ctx.conn, exploration_id, shown)

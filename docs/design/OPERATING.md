@@ -651,9 +651,10 @@ raise them define: `canopy_unavailable` and `disk_low` (§6), `fix_ci_override`,
 `model_missing`, `model_list_failed`, and `trial_ended` (§13), `git_too_old` (§8),
 `review_waiting` and `review_unsettled` (§34),
 `upkeep_failed` (§26), `runtime_failing` (§15), `task_ticket_unrecorded` (§36), `untrusted_artifact_comment` (§38),
-`unobserved_pr` (§37), and `epic_drift` (§43). An item about one unit names its repository, shown as `KEY (repo)`.
-An item about a PR whose latest reviewed commit has a `high` review (§21), or about its ticket, comes first: among the
-tickets as severe on the list, and in a notification.
+`unobserved_pr` (§37), `epic_drift` (§43), and `exploration_changed`, `exploration_stuck`, and `exploration_ended`
+(§47). An item about one unit names its repository, shown as `KEY (repo)`. An item about a PR whose latest reviewed
+commit has a `high` review (§21), or about its ticket, comes first: among the tickets as severe on the list, and in a
+notification.
 
 **Raised by the harness.** Every tick, after reconcile, for a ticket not done, its latest run's status maps to a
 reason: `crashed`, `unpushed`, `unknown_result` (for `unknown` or `timeout`), or `worker_failed` (for `failed`). The

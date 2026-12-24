@@ -22,6 +22,7 @@ from canopy.core import (
     contract,
     conversation,
     db,
+    exploration_items,
     hides,
     memory,
     notice,
@@ -207,6 +208,7 @@ def cmd_status(click_ctx: click.Context, *, every: bool, as_json: bool) -> int:
     _print_hidden(ctx)
     _print_started(ctx, every=every)
     _print_unseen(ctx)
+    _print_explorations(ctx)
     _print_review_requests(ctx)
     _print_workers(ctx)
     _print_recent_runs(ctx)
@@ -396,6 +398,15 @@ def _print_started(ctx: Context, *, every: bool) -> None:
         click.echo(f"  {named(key, title)}  {r.status} {since} ago  phase {phase}{done}{note}")
     if hidden := len(started) - len(listed):
         click.echo(f"  ({hidden} done; `canopy status --all` lists them)")
+
+
+def _print_explorations(ctx: Context) -> None:
+    """A line for the explorations the operator has not stopped (DESIGN §47): how many stand where. None for none."""
+    found = exploration_items.standing(ctx.conn)
+    if not found.any:
+        return
+    ended = f"{found.ended} ended" + (f" ({found.unread} unread)" if found.unread else "")
+    click.echo(f"\nExplorations: {found.open} open, {found.stuck} stuck, {ended}: `canopy exploration list`")
 
 
 def _print_review_requests(ctx: Context) -> None:

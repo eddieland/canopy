@@ -46,6 +46,7 @@ _HOLDS: Final[AbstractSet[str]] = frozenset(
         "awaiting_reply",
         "epic_changed",
         "epic_drift",
+        "exploration_stuck",
         "flaky_rerun",
         "plan_review",
         "review_late",

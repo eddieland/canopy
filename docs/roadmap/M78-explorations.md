@@ -108,12 +108,15 @@ config: its question and advice are conversation, and its state is a brief, not 
 to notify. A run table of the rounds' own, for now: it is a member of some twenty closed lists and six tables'
 checks, for a lifecycle the chore's run already has.
 
+**The next step, before anybody turns explorations on:** an agent definition of the round's own, closed to every tool
+but its result, as the overseer's is closed, in place of the chore's. It ends T6's residual, which matters most here,
+where a round reads the operator's own notes. Until it is merged, `capacity.max_explorations` stays 0 everywhere, the
+live check below included. A round reads the copies of its sources with the agent's own read tools today, so that PR
+says how one reads them then, and the operator settles it there. The operator approved the rounds on 2026-12-24 with
+the feature left off, and not this: it is a new file under `.agents/agents/`, so its PR waits for the operator's word.
+
 **Open, the operator's to settle:**
 
-- An agent definition of the round's own, closed to every tool but its result, as the overseer's is closed, in
-  place of the chore's. It would end T6's residual, which matters most here, where a round reads the operator's own
-  notes; it is a new file under `.agents/agents/`, so it waits for the operator's word. Until then, whether stage 1
-  should be used on notes the operator would not paste into a search box.
 - Whether pages are worth stage 3's program, or D077 should be revisited for a round that runs sandboxed with only
   the named hosts allowed.
 - Whether a round should count within `capacity.max_chores`, as designed, or apart from the chores.
