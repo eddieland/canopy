@@ -100,6 +100,13 @@ from canopy.core.records.epics import (
     EpicRunSlot,
     EpicSource,
 )
+from canopy.core.records.explorations import (
+    Exploration,
+    ExplorationAnswer,
+    ExplorationBrief,
+    ExplorationRead,
+    ExplorationRound,
+)
 from canopy.core.records.memory import (
     Memory,
     MemoryRead,
@@ -223,6 +230,11 @@ __all__ = [
     "EpicRun",
     "EpicRunSlot",
     "EpicSource",
+    "Exploration",
+    "ExplorationAnswer",
+    "ExplorationBrief",
+    "ExplorationRead",
+    "ExplorationRound",
     "FeedbackPlan",
     "FeedbackPlanCheck",
     "FeedbackPlanItem",

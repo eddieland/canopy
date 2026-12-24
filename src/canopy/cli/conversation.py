@@ -26,6 +26,7 @@ import click
 from canopy.cli import attachments as attachments_cli
 from canopy.cli import changes as changes_cli
 from canopy.cli import epics as epics_cli
+from canopy.cli import explorations as explorations_cli
 from canopy.cli import tasks as tasks_cli
 from canopy.cli.common import CliError, open_context
 from canopy.cli.params import REPO
@@ -424,7 +425,8 @@ def cmd_stop(click_ctx: click.Context, ref: str, *, now: bool, wrap_up: bool) ->
     --now ends it: its processes are killed, its slots returned, and it ends `stopped`. With --wrap-up, a ticket's
     running run is told on its next tool call to keep its work (commit and push it), report its result, and start
     nothing new; it ends on its own, or at its timeout if it goes on. A PR's review request ends; a review of it
-    already running finishes.
+    already running finishes. An exploration (`exploration:N`) starts no round again; a round already running
+    finishes.
     """
     _operator("stop")
     subject = _ref(ref, "stop")
@@ -436,6 +438,8 @@ def cmd_stop(click_ctx: click.Context, ref: str, *, now: bool, wrap_up: bool) ->
         return tasks_cli.stop(open_context(click_ctx), int(subject.id), now=now)
     if subject.kind == conversation.EPIC:
         return epics_cli.stop(open_context(click_ctx), int(subject.id), now=now)
+    if subject.kind == conversation.EXPLORATION:
+        return explorations_cli.stop(open_context(click_ctx), int(subject.id), now=now)
     if subject.kind == conversation.PR:
         if now:
             raise click.UsageError("--now is for a ticket's run; a PR's running review finishes")
@@ -500,6 +504,8 @@ def cmd_reply(click_ctx: click.Context, ref: str, text: str | None) -> int:
     On `chore:NAME` it is a note the chore's next runs read, such as a finding to leave out until a date; the loop does
     not wake for it. On `review:ID` it says what to change in that review's draft: the next tick revises it with an
     agent, which reads the PR and the draft and makes a new version, posting nothing, unless you change the draft first.
+    On `exploration:N` it is your advice: its next round reads it and answers it, and one that was stuck or done is
+    open again, if its budget allows a round.
 
     On a running run, `run:ID` for a worker or a planner and `review:ID` for a review, a lone letter is one of the
     options its question offers: the agent hears it on its next tool call, and has worked around the question
@@ -538,6 +544,8 @@ def cmd_reply(click_ctx: click.Context, ref: str, text: str | None) -> int:
         tasks_cli.replied(ctx, int(subject.id), told=replied.told)
     if subject.kind == conversation.EPIC:
         epics_cli.replied(ctx, int(subject.id))
+    if subject.kind == conversation.EXPLORATION:
+        explorations_cli.replied(ctx, int(subject.id))
     return 0
 
 
@@ -996,8 +1004,9 @@ def cmd_show(click_ctx: click.Context, ref: str, *, every_plan: bool, the_diff: 
     the open comments on the newest. A run, `run:ID`, shows each repository's range of commits and where its diffs are
     kept; --diff prints the diff of its own change instead. A chore is `chore:NAME`. A task, `task:N`, shows its text
     and each run, with its branch, the head it left on origin, and its range; --diff prints its newest run's change.
-    An epic, `epic:N`, shows its text and its members. A PR, by its URL, shows your review request on it, if you made
-    one, and canopy's reviews of it.
+    An epic, `epic:N`, shows its text and its members. An exploration, `exploration:N`, shows its question, its
+    sources, its budget, each round, and your advice with each answer. A PR, by its URL, shows your review request on
+    it, if you made one, and canopy's reviews of it.
     """
     subject = _ref(ref, "show")
     if every_plan and subject.kind != conversation.TICKET:
@@ -1005,16 +1014,16 @@ def cmd_show(click_ctx: click.Context, ref: str, *, every_plan: bool, the_diff: 
     if the_diff and subject.kind not in (conversation.RUN, conversation.TASK):
         raise click.UsageError("--diff is for a run or a task")
     ctx = open_context(click_ctx)
-    if the_diff and subject.kind == conversation.RUN:
-        _show_run_diff(ctx, int(subject.id))
-    elif the_diff:
-        tasks_cli.diff(ctx, int(subject.id))
+    if the_diff:
+        _show_diff(ctx, subject)
     elif subject.kind == conversation.RUN:
         _show_run(ctx, int(subject.id))
     elif subject.kind == conversation.TASK:
         tasks_cli.show(ctx, int(subject.id))
     elif subject.kind == conversation.EPIC:
         epics_cli.show(ctx, int(subject.id))
+    elif subject.kind == conversation.EXPLORATION:
+        explorations_cli.show(ctx, int(subject.id))
     elif subject.kind == conversation.CHORE:
         _show_chore(ctx, subject.id)
     elif subject.kind == conversation.PR:
@@ -1022,6 +1031,14 @@ def cmd_show(click_ctx: click.Context, ref: str, *, every_plan: bool, the_diff: 
     else:
         _show_ticket(ctx, subject.id, every_plan=every_plan)
     return 0
+
+
+def _show_diff(ctx: Context, subject: Ref) -> None:
+    """Print the diff of what a run changed, as canopy kept it: run `subject`'s, or that of task `subject`'s newest."""
+    if subject.kind == conversation.RUN:
+        _show_run_diff(ctx, int(subject.id))
+    else:
+        tasks_cli.diff(ctx, int(subject.id))
 
 
 def _show_pr(ctx: Context, url: str) -> None:

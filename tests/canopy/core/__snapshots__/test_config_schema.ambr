@@ -801,6 +801,12 @@
             'title': 'Max Chores',
             'type': 'integer',
           }),
+          'max_explorations': dict({
+            'default': 0,
+            'minimum': 0,
+            'title': 'Max Explorations',
+            'type': 'integer',
+          }),
           'max_reviews': dict({
             'default': 1,
             'minimum': 0,

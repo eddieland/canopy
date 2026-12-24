@@ -23,6 +23,7 @@ from canopy.core import (
     conversation,
     db,
     epics,
+    explorations,
     pause,
     plans,
     reports,
@@ -73,15 +74,15 @@ class Act(reports.Request):
     """`act`: one of the operator's verbs, with the fields it takes."""
 
     verb: Verb = Field(
-        description="pause or resume the loop; start a ticket privately; stop a ticket, task, epic, or PR's review "
-        "request; or reply to a ticket, task, epic, chore, running run, or review.",
+        description="pause or resume the loop; start a ticket privately; stop a ticket, task, epic, exploration, or "
+        "PR's review request; or reply to a ticket, task, epic, exploration, chore, running run, or review.",
     )
     ref: Annotated[StrictStr, Field(min_length=1, max_length=300)] | None = Field(
         default=None,
-        description="What start, stop, and reply act on: a ticket's key, such as PROJ-1; task:N or epic:N (stop, "
-        "reply); a PR's URL (stop: its review request); run:ID (reply: a message to a running worker or planner, or "
-        "a lone letter answering its question); review:ID (reply: a lone letter answering a running review's "
-        "question, or a note on its draft); or chore:NAME (reply: a note its next runs read).",
+        description="What start, stop, and reply act on: a ticket's key, such as PROJ-1; task:N, epic:N, or "
+        "exploration:N (stop, reply); a PR's URL (stop: its review request); run:ID (reply: a message to a running "
+        "worker or planner, or a lone letter answering its question); review:ID (reply: a lone letter answering a "
+        "running review's question, or a note on its draft); or chore:NAME (reply: a note its next runs read).",
     )
     text: Annotated[StrictStr, Field(min_length=1, max_length=conversation.MAX_OPERATOR)] | None = Field(
         default=None,
@@ -195,6 +196,8 @@ def _stop(ctx: Context, ref: str, *, now: bool, wrap_up: bool) -> str:
         return _stop_task(ctx, int(subject.id), now=now)
     if subject.kind == conversation.EPIC:
         return _stop_epic(ctx, int(subject.id), now=now)
+    if subject.kind == conversation.EXPLORATION:
+        return _stop_exploration(ctx, int(subject.id), now=now)
     if subject.kind == conversation.PR:
         if now:
             raise conversation.Refused("unsupported", "now is for a ticket's, task's, or epic's run; a review finishes")
@@ -253,6 +256,21 @@ def _stop_epic(ctx: Context, epic_id: int, *, now: bool) -> str:
     if not now:
         return f"{said}\nIts plan run {run.id} is still working and will finish; stop with now ends it."
     return f"{said}\nIts plan run {run.id} {_ended(epic_runs.stop_now(ctx, run, logs.for_tick(None)))}"
+
+
+def _stop_exploration(ctx: Context, exploration_id: int, *, now: bool) -> str:
+    if now:
+        raise conversation.Refused("unsupported", "now is for a run; an exploration's running round finishes")
+    stopped = explorations.stop(ctx.conn, exploration_id)
+    _log("exploration stopped", exploration=exploration_id)
+    ref = f"{explorations.PREFIX}{exploration_id}"
+    said = (
+        f"{ref} was already stopped."
+        if stopped.already
+        else f"{ref} is stopped; no round of it starts again. Its brief stays to read."
+    )
+    running = stopped.running
+    return f"{said}\nIts round {running.n} is still running and will finish." if running is not None else said
 
 
 def _ended(how: ending.Ending) -> str:

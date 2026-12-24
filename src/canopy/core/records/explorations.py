@@ -1,0 +1,140 @@
+"""Explorations: a question the operator hands canopy to work on over weeks (DESIGN §47).
+
+Each exploration, its rounds, the versions of its brief, the files its rounds read, and their answers to the
+operator's advice.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import ClassVar, LiteralString
+
+from canopy.core.orm import Row
+
+# Imported for real, not under TYPE_CHECKING: `typing.get_type_hints` resolves a row type's fields when it is read.
+from canopy.core.vocab import Confidence, ExplorationStatus, RoundOutcome
+
+
+@dataclass(frozen=True)
+class Exploration(Row):
+    """An exploration the operator opened (DESIGN §47): their question, its sources, its pace, and where it stands."""
+
+    TABLE: ClassVar[LiteralString] = "explorations"
+
+    id: int
+    #: The operator's words: what its rounds work on.
+    question: str
+    #: The operator's words on when it is done, its stopping rule; None for none.
+    until: str | None
+    #: The sources the operator named, a JSON array of `{"name", "path"}`, each path absolute on their machine.
+    sources_json: str
+    #: Its cadence: a round is due this long after the one before it started.
+    every_minutes: int
+    #: Its budget: the most rounds it runs, and the most dollars they may cost; None for no limit in dollars.
+    max_rounds: int
+    max_cost_usd: float | None
+    status: ExplorationStatus
+    #: Why it stands as it does, in canopy's words; None while it is open, and once the operator stopped it.
+    status_reason: str | None
+    status_at: str
+    #: The channel the operator opened it through: `cli`, their shell, the only one that opens one.
+    channel: str
+    opened_at: str
+    #: The newest version of its brief the operator has read; 0 for none.
+    seen_version: int
+    #: When they read it; None until they read one.
+    seen_at: str | None
+
+
+@dataclass(frozen=True)
+class ExplorationRound(Row):
+    """A round of an exploration (DESIGN §47): the run that did it, what it was given, and what came of it."""
+
+    TABLE: ClassVar[LiteralString] = "exploration_rounds"
+
+    id: int
+    exploration_id: int
+    #: Which round of its exploration it is, counted from 1.
+    n: int
+    #: Its run, a row of `chore_runs`: its process, its log, and what it cost.
+    run_id: int
+    #: The tick that started it.
+    tick_id: int | None
+    #: The newest of the operator's advice when it started; None when there was none.
+    message_id: int | None
+    #: The snapshot of its sources it read, a JSON array of `{"name", "digest", "files", "bytes", "left_out",
+    #: "problem"}`.
+    sources_json: str
+    #: What it had to do beside its own next step, `{"answer": [message ids], "refute": key or null, "prune": bool}`.
+    duties_json: str
+    #: How it ended; None while it runs.
+    outcome: RoundOutcome | None
+    #: The step it chose and why, and its summary, as it reported them; None when it reported none.
+    step_kind: str | None
+    step_why: str | None
+    summary: str | None
+    #: Why canopy's rules turned its revision down, in canopy's words; None unless its outcome is `refused`.
+    refused_reason: str | None
+    #: The version of the brief it made; None when it made none.
+    version: int | None
+    started_at: str
+    ended_at: str | None
+
+
+@dataclass(frozen=True)
+class ExplorationBrief(Row):
+    """A version of an exploration's brief (DESIGN §47): what it thought then, kept whole, and the round it came of."""
+
+    TABLE: ClassVar[LiteralString] = "exploration_briefs"
+
+    id: int
+    exploration_id: int
+    #: Which version of its exploration's brief it is, counted from 1.
+    version: int
+    round_id: int
+    #: The brief as canopy checked and stored it, and its hash.
+    brief_json: str
+    sha256: str
+    #: The key of its leading idea; None when it has none.
+    leading: str | None
+    confidence: Confidence
+    #: The characters of the brief as canopy renders it.
+    size: int
+    created_at: str
+
+
+@dataclass(frozen=True)
+class ExplorationRead(Row):
+    """A file a round of an exploration read (DESIGN §47): what a brief's evidence may cite."""
+
+    TABLE: ClassVar[LiteralString] = "exploration_reads"
+
+    id: int
+    exploration_id: int
+    round_id: int
+    #: The source it is in, by the name the operator gave it, and its path inside that source.
+    source: str
+    path: str
+    #: The file's hash in the round's snapshot of the source.
+    sha256: str
+    #: The round's own line on what the file held.
+    gist: str
+    #: Whether an earlier round of the exploration had read the same file with the same hash.
+    repeat: bool
+    read_at: str
+
+
+@dataclass(frozen=True)
+class ExplorationAnswer(Row):
+    """A round's answer to one message of the operator's advice to its exploration (DESIGN §47)."""
+
+    TABLE: ClassVar[LiteralString] = "exploration_answers"
+
+    id: int
+    exploration_id: int
+    round_id: int
+    #: The advice it answers, a message of the operator's.
+    message_id: int
+    #: The round's text: shown beneath the advice, and no instruction to anyone.
+    answer: str
+    answered_at: str

@@ -870,3 +870,43 @@ class FileKind(StrEnum):
     LOCKFILE = "lockfile"
     #: A test's recorded snapshot.
     SNAPSHOT = "snapshot"
+
+
+class ExplorationStatus(StrEnum):
+    """Where an exploration stands, `explorations.status` (DESIGN §47)."""
+
+    #: A round starts when one is due.
+    OPEN = "open"
+    #: Its rounds stopped moving its brief, or it asked the operator a question: no round starts until they advise it.
+    STUCK = "stuck"
+    #: A round met its stopping rule; the operator's advice opens it again.
+    DONE = "done"
+    #: Its budget of rounds or dollars is used up; a larger budget opens it again.
+    SPENT = "spent"
+    #: The operator stopped it, and nothing starts it again.
+    STOPPED = "stopped"
+
+
+class RoundOutcome(StrEnum):
+    """How a round of an exploration ended, `exploration_rounds.outcome` (DESIGN §47); NULL while it runs."""
+
+    #: It made a new version of the brief.
+    REVISED = "revised"
+    #: It reported that nothing it read changes the brief.
+    UNCHANGED = "unchanged"
+    #: It reported a revision canopy's rules turned down: the brief is as it was.
+    REFUSED = "refused"
+    #: It reported that it cannot go on without the operator.
+    STUCK = "stuck"
+    #: It reported that the stopping rule is met.
+    DONE = "done"
+    #: Its run failed, timed out, crashed, or reported no result.
+    FAILED = "failed"
+
+
+class Confidence(StrEnum):
+    """How sure a version of an exploration's brief says it is of its leading idea, `exploration_briefs.confidence`."""
+
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
