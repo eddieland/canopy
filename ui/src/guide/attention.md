@@ -55,21 +55,24 @@ has been that bad longest. How bad an item is comes in four kinds, in this order
    review's finding on code its first review already read ([`review late`](pull-requests#when-canopy-reviews)), a plan
    or a feedback plan to approve (`plan review`), replies a run drafted for you to send (`drafts waiting`), a review
    you asked for that's done with its draft unpublished (`review waiting`), a review you staged on GitHub, or whose
-   post never said how it went (`review unsettled`), and a running worker, planner, or reviewer asking you something
-   it works around meanwhile (`run question`). A failed check a worker judged flaky is here too (`flaky rerun`), once
-   canopy won't rerun it for you: rerun it, or reply that it's real.
+   post never said how it went (`review unsettled`), an exploration that starts no round until you advise it
+   (`exploration stuck`), and a running worker, planner, or reviewer asking you something it works around meanwhile
+   (`run question`). A failed check a worker judged flaky is here too (`flaky rerun`), once canopy won't rerun it for
+   you: rerun it, or reply that it's real.
 3. **Other**: things worth knowing that aren't on fire, such as a PR that `needs reviewer` or is `ready to merge`, a
    lesson a worker proposed for [memory](memory), or a worker's report of follow-up tickets canopy couldn't record
-   (`follow up unrecorded`), until its ticket is done or forgotten. The follow-ups it did record never land here:
-   [How the loop works](how-the-loop-works#public-and-private-tickets) says why. So is a PR held at `ci_running` by
-   one check still pending an hour after every other check on it finished (`check stuck`). It's usually a merge
-   queue's status or a sign-off, neither of which turns green on an open PR, however long you wait; the item names the
-   line to add under `[repos.<repo>.checks]` if it isn't CI. If it is, the item leaves when the build finally does.
-   Once you've given it a role, `needs reviewer` and `ready to merge` name it while it's open: "passes CI; human
-   sign-off pending" or "merge gate pending", and a gate that failed, which no worker is sent to fix. Green CI and a
-   red sign-off are different problems, and only one of them is a bug. An approved PR whose CI is red says that too:
-   `ready to merge` names the check that failed, and whether it's waiting on you to rerun it. The PR's page lists every
-   gate with what it says of itself ([Pull requests](pull-requests#the-pull-requests-page)).
+   (`follow up unrecorded`), until its ticket is done or forgotten. The follow-ups it did record never land here: [How
+   the loop works](how-the-loop-works#public-and-private-tickets) says why. An exploration whose brief changed its
+   mind (`exploration changed`), or that concluded or spent its budget (`exploration ended`), is here until you read
+   its brief. So is a PR held at `ci_running` by one check still pending an hour after every other check on it
+   finished (`check stuck`). It's usually a merge queue's status or a sign-off, neither of which turns green on an
+   open PR, however long you wait; the item names the line to add under `[repos.<repo>.checks]` if it isn't CI. If it
+   is, the item leaves when the build finally does. Once you've given it a role, `needs reviewer` and `ready to merge`
+   name it while it's open: "passes CI; human sign-off pending" or "merge gate pending", and a gate that failed, which
+   no worker is sent to fix. Green CI and a red sign-off are different problems, and only one of them is a bug. An
+   approved PR whose CI is red says that too: `ready to merge` names the check that failed, and whether it's waiting
+   on you to rerun it. The PR's page lists every gate with what it says of itself ([Pull
+   requests](pull-requests#the-pull-requests-page)).
 4. **Findings**: what your chores found. If you'd rather read them on each chore's page, **Hide chore findings** in
    [Settings](settings#attention) leaves them off the list, its count, and the nav's badge, and a line above the
    list says how many it left out.
