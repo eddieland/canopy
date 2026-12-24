@@ -1,0 +1,127 @@
+# Explorations
+
+Part of the canopy design, normative like all of it: a question the operator opens for canopy to research over days
+or weeks, round by round, in a brief it keeps and revises. Sections are numbered across the whole design; the
+[README](README.md) has the map. Previous: [The comment on a done ticket](DONE_COMMENTS.md). Next:
+[Whether a change helped](EVALS.md).
+
+## 47. Explorations
+
+Proposed (REQUIREMENTS R31, ROADMAP M78): stage 1, off until the operator raises `capacity.max_explorations`.
+
+An **exploration** is a question the operator opens in their own words, with the sources to read, how often to work,
+a budget, and when to stop. canopy works it in **rounds**, one agent run each, and keeps a **brief**: what it thinks
+now, the candidate answers with the evidence for and against each, the open questions, and the dead ends with why.
+The operator drops in, reads what changed, and leaves advice; otherwise it works alone, and speaks up only when it
+has something to say. It is neither a task (§36), which runs once for each word of the operator's and may write
+code, nor a chore (§19), which config defines and which reports findings about the world rather than refining one
+answer. Like a task it is private (§22): nothing of it touches the tracker.
+
+### Opening
+
+The operator opens one with its question and its sources, and may set the time between rounds, a budget in rounds
+and in dollars, and a stopping rule in words; `exploration:N` names it afterwards (D075). The opening is the
+authorization, as a task's submission is: only the operator's channels write it, refused inside a tick or any
+agent's run (TRUST_MODEL T1), and the same holds for advice, a change of budget, a stop, and the mark that the
+operator read the brief. One is opened from the shell alone, since it names paths on the operator's machine. The
+question, the stopping rule, and the advice are the operator's instructions; everything a round reads, and
+everything an earlier round wrote, is data. An exploration never reaches the overseer, so no tracker or PR text
+reaches one through it.
+
+### A round
+
+A tick starts a due round in code, as it starts a task (§36); a dry run starts none (D036). A round is due when the
+exploration is open, none of its rounds is running, and either the time between rounds has passed since the last one
+started or the operator has advised since. Guards in code hold it (§4): one round per exploration at a time; at most
+`capacity.max_explorations` rounds at once, 0 by default, which starts none; and the budget, counted from the
+journal when a round would start. An exploration whose rounds have reached their bound, or whose rounds' recorded
+cost has reached its dollar bound, is spent, and starts no round until the operator raises the budget. A round that
+reported no cost still counts as a round, so the bound in rounds is the one that always holds. A round a guard
+holds waits.
+
+A round is a chore's run (§19) in every way its lifecycle cares about: canopy's chore agent, unchanged, started
+detached in a directory of the exploration's own, with a timeout and no lease, branch, or push, counted within
+`capacity.max_chores`, and closed by reconcile when its process dies. So a round has the chore's reach and no more:
+no edit, shell, or web tool (D077), and its only output is its result (D133). TRUST_MODEL T6 says what that reach
+still leaves. Rejected: a run table of the rounds' own, a member of every closed list of run tables for a lifecycle
+the chore's run already has.
+
+A **source**, in stage 1, is a file or a directory the operator names. Before each round canopy copies each one,
+within bounds, into that directory, records what it copied by content, and removes the copies when the round ends:
+the agent is given the copies, never the operator's files. What does not fit, and what is not plain text, is left
+out and counted, and the round is told, so a cut never reads as the whole. A source that cannot be read is named to
+the round and shown with the exploration; when none can, no run starts and the exploration is stuck. The agent
+never chooses what is copied.
+
+Each round takes one step of its own choosing, the most valuable it sees, and says which and why, on a prompt of
+canopy's own that sets the operator's words apart from everything else, which is data.
+
+### The brief
+
+The brief is structured, not free text: a paragraph of what canopy thinks now, naming the leading idea and how
+confident it is; candidates, each a claim with the evidence for and against it; open questions; and dead ends, each
+with why. canopy renders it for the operator, keeps every version, and shows what changed between any two. A round
+sends the whole revised brief in its result, and canopy adopts it as the next version only if it holds to rules
+checked in code, the same ones the agent is held to while it can still put a refusal right (§13). A revision
+refused leaves the brief as it was. Rejected: a file the agent edits, as a planner's (§25), which would leave every
+rule below to a reading of its prose.
+
+Each rule answers one way an exploration goes wrong:
+
+- **Circles.** What a round rules out stays ruled out: canopy remembers every dead end's name, and no candidate may
+  take one. A candidate leaves the brief only by becoming a dead end, with why. An idea ruled out comes back only as
+  a new candidate under a new name, which the digest shows as added, so nothing returns quietly. A leading idea
+  that keeps going back to one it left leaves the exploration stuck.
+- **Drift.** The question is canopy's line, never part of what a round revises. Every piece of evidence cites a
+  file of a named source that some round reported reading, and a reported read is of a file canopy copied for that
+  round.
+- **Bloat.** Each part is bounded, and so is the whole. Near the bound, the next round must come back smaller; the
+  oldest dead ends may then leave the brief, their names still remembered.
+- **Repeats.** canopy keeps what each round reported reading, by content. A round is told what was read, what it
+  yielded, and which files have changed since; a read of unchanged content is recorded as a repeat, and counts as
+  nothing new.
+- **Self-deception.** While the brief has a leading idea, a round carries an attempt to refute it, and how it came
+  out; an idea refuted no longer leads. canopy checks that the attempt is there, not that it was a good one: that
+  is the operator's reading, and later a critic's (Open).
+
+What a round did is typed, never read out of its prose. A run of rounds that bring nothing new that canopy counts,
+no file not read before, no evidence, candidate, or question added or closed, the leading idea and its confidence as
+they were, leaves the exploration stuck, and the reason says which it was: rounds that failed or were refused, or
+rounds that found nothing new. So a broken setup is never heard as quiet. An exploration is **stuck** when it
+cannot go on without the operator: a round said so, with its question; no source could be read; or a rule above
+stopped it.
+
+### Advice
+
+Advice is a reply to the exploration (§22). It makes a round due at once, and that round answers each piece it has
+not answered, in a sentence canopy keeps beside the advice: what it did with it. A result that leaves advice
+unanswered is refused. Advice reopens an exploration that is stuck or done; one that is spent waits for its budget,
+and one the operator stopped stays stopped.
+
+### Speaking up
+
+An exploration reaches the operator through the attention list (§14), keyed `exploration:N`, in three cases:
+`exploration_changed`, when the brief's leading idea or its confidence differs from the version the operator last
+read; `exploration_stuck`; and `exploration_ended`, when a round concluded or the budget is spent. Each names the
+exploration and what canopy counted, never its question or a round's words. The first and the last go once the
+operator has read the brief's newest version, a mark only the operator writes; a stuck one stays until they reply
+or stop it. A round that only reads, refines, or prunes raises nothing.
+
+What is new since the operator last read is a digest canopy builds in code from the versions between. No model
+writes it (D035), and no round decides whether to speak.
+
+### Ending
+
+A round may report that the stopping rule is met, with its conclusion, or that it is stuck. Either can only end
+rounds sooner: nothing a round reports starts one, extends the budget, or reopens an exploration. A stop is the
+operator's and final; nothing is deleted, so the versions, the rounds, and what they cost stay to read.
+
+### Trust model changes
+
+TRUST_MODEL T1, T3, T6, and §7 hold them, each added with the code that makes it true (ROADMAP M78). The one to
+read first is T6: a round has the chore's residual, which weighs more where it reads the operator's own files.
+
+### Open
+
+ROADMAP M78 holds the stages after this one, and what the operator has yet to settle. The one that bears on trust:
+an agent definition of the round's own, closed to every tool but its result, in place of the chore's.

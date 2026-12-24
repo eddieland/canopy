@@ -2,7 +2,7 @@
 
 Part of the canopy design, normative like all of it: the one comment canopy posts of its own, on a public ticket it
 marks done. Sections are numbered across the whole design; the [README](README.md) has the map. Previous:
-[What a run changed](RUN_CHANGES.md).
+[What a run changed](RUN_CHANGES.md). Next: [Explorations](EXPLORATIONS.md).
 
 ## 46. The comment on a done ticket
 
