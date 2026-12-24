@@ -1,6 +1,13 @@
 """The mock journal's explorations (DESIGN §47): one in each state, with briefs a round could have written."""
 
-from canopy.core import exploration_brief, exploration_budget, exploration_versions, explorations, records
+from canopy.core import (
+    exploration_brief,
+    exploration_budget,
+    exploration_items,
+    exploration_versions,
+    explorations,
+    records,
+)
 from canopy.core.exploration_brief import EMPTY
 from canopy.core.vocab import ExplorationStatus, RoundOutcome
 from canopy.serve.backend import Backend
@@ -43,6 +50,10 @@ def test_the_mock_holds_an_exploration_in_each_state_and_lets_rounds_start(backe
         spent = every[mock_explorations.SPENT]
         used = exploration_budget.spent(ctx.conn, spent.id)
         assert spent.status_reason == exploration_budget.over_budget(spent, used)
+        # Its end alone is unread, which its page offers to mark; the done one was read since it concluded.
+        assert not exploration_versions.digest(ctx.conn, spent.id).view_changed
+        assert exploration_items.unread_since(ctx.conn, spent) is not None
+        assert exploration_items.unread_since(ctx.conn, every[mock_explorations.DONE]) is None
         assert explorations.rounds_of(ctx.conn, mock_explorations.NEW) == []
         # No round runs, so none holds a chore's place.
         assert all(explorations.running_round(ctx.conn, e) is None for e in every)
