@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -665,6 +666,14 @@ def _sane(ticket: Mapping[str, Any], observed: Mapping[str, Any]) -> Called:
     return decides(key)
 
 
+def _stop_logging() -> None:
+    """Take canopy's log off the world's file: its directory goes next, and the process may log on, as a test does."""
+    logger = logging.getLogger("canopy")
+    for handler in list(logger.handlers):
+        logger.removeHandler(handler)
+        handler.close()
+
+
 @contextlib.contextmanager
 def opened(tmp: Path, settings: Settings | None = None) -> Generator[World]:
     """A new world in the empty directory `tmp`, until the block ends.
@@ -706,6 +715,7 @@ def opened(tmp: Path, settings: Settings | None = None) -> Generator[World]:
     }
     clock = Clock()
     with contextlib.ExitStack() as stack:
+        stack.callback(_stop_logging)
         stack.enter_context(mock.patch.dict(os.environ, variables))
         # As the tests' own fixture does: `make soak` may itself run in a canopy worker, whose variables name its run.
         for name in [k for k in os.environ if k.startswith(RECORDED_ENV_PREFIXES)]:
