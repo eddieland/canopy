@@ -30,7 +30,7 @@ def test_the_mock_epics_are_listed_newest_first_each_where_it_stands(backend: Ba
     # Stopped as soon as it was submitted: it says when, and no plan run of it ever started.
     assert (stopped["stopped_at"], stopped["entries"]) == (stopped["submitted_at"], None)
     assert all(e["stopped_at"] is None for e in (planning, proposed, approved))
-    assert (planning["repos"], planning["members"], planning["entries"]) == (["api", "web"], 0, None)
+    assert (planning["repos"], planning["members"], planning["entries"]) == (["web"], 0, None)
     # A proposed plan's breakdown is counted; no member is registered against one.
     assert (proposed["entries"], proposed["entries_with_members"]) == (3, 0)
     # Only the two with a plan are planned.

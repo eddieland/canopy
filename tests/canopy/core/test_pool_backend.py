@@ -557,6 +557,11 @@ def test_a_slot_an_epic_s_plan_run_works_in_is_shown_held_and_not_released(
     assert f"({holder})" in capsys.readouterr().out
     assert main(["workspace", "release", "repo", held.slot_path]) == 1
     assert f"is held by {holder}, still running" in capsys.readouterr().err
+    # `status`, which counts it among the running workers, lists it there.
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "Running workers (1/2):\n  epic:1  plan run" in out
+    assert f"repo {held.slot_path}" in out
     # The worktrees page, too, does not call the lease stale or offer to release it.
     c, _ = signed_in_client(ctx)
     [found] = c.get("/api/worktrees").json()

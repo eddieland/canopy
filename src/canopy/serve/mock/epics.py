@@ -1,23 +1,22 @@
 """The mock journal's epics (DESIGN §43), for `python -m canopy.serve --mock`.
 
 Four epics across the workspace's repositories, one in each place an epic's plan stands, and one the operator stopped.
-Epic 1, over api, web, and mobile, was planned before its tickets existed: its plan run's plan, approved, breaks it into
-four entries, of which B4 is marked trivial. The operator filed tickets for two and registered each after the approval:
-ABC-103 fulfils B1, its PR 91 open, and ABC-104 fulfils B2, its resume running; ABC-100, a ticket the breakdown did not
-foresee, is a member of no entry. ABC-103 was planned first: its planner read the approved plan, so its own plan,
-approved, follows it. ABC-107, B2's mobile half, was planned and approved too, before its first implement. Then the
-operator replied, asking that a refund take an idempotency key: a second plan run changed C1, and they approved it.
-The change reached every member: ABC-107, approved with no branch yet, has its implement held (`epic_changed`) until
-they approve its plan again or ask for a new one, and the rest, at work or with a branch, are only told. They granted it
-one more plan run than the policy allows, for the next change. Epic 2, over
-mobile and web, had a plan the operator replied to, asking for changes; its second plan run wrote the plan that now
-waits on them, with an open decision for its page to offer. Epic 3, over api and web, was just submitted, and its
-first plan run works. Epic 4, over web, the operator stopped as soon as they submitted it, before a tick started its
-plan run: it has no plan, and none starts again.
+Epic 1, over api, web, and mobile, was planned before its tickets existed: its plan run's plan, approved, breaks it
+into four entries, of which B4 is marked trivial. The operator filed tickets for two and registered each after the
+approval: ABC-103 fulfils B1, its PR 91 open, and ABC-104 fulfils B2, its resume running; ABC-100, a ticket the
+breakdown did not foresee, is a member of no entry. ABC-103 was planned first: its planner read the approved plan, so
+its own plan, approved, follows it. ABC-107, B2's mobile half, was planned and approved too, before its first
+implement. Then the operator replied, asking that a refund take an idempotency key: a second plan run changed C1, and
+they approved it. The change reached every member: ABC-107, approved with no branch yet, has its implement held
+(`epic_changed`) until they approve its plan again or ask for a new one, and the rest, at work or with a branch, are
+only told. They granted it one more plan run than the policy allows, for the next change. Epic 2, over mobile and web,
+had a plan the operator replied to, asking for changes; its second plan run wrote the plan that now waits on them, with
+an open decision for its page to offer. Epic 3, over web, was just submitted, and its first plan run works, in
+web's seventh slot. Epic 4, over web, the operator stopped as soon as they submitted it, before a tick started its plan
+run: it has no plan, and none starts again.
 
 The plan runs, ABC-103's and ABC-107's too, report no cost, so the spend page's totals are what they were without
-them. The running one holds no slot in the mock's pools, which show no lease for it. Every row and message here takes
-its id after every other fixture's: `seed` runs last.
+them. Every row and message here takes its id after every other fixture's: `seed` runs last.
 """
 
 from __future__ import annotations
@@ -25,9 +24,9 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import conversation, db, epic_changes, epics, plans, records
+from canopy.core import conversation, db, epic_changes, epics, plans, pools, records
 from canopy.core.items import Item
-from canopy.core.vocab import PlanEffort, PlannerApproval, PlanStatus, RunKind, RunStatus
+from canopy.core.vocab import PlanEffort, PlannerApproval, PlanStatus, PoolKind, RunKind, RunStatus
 from canopy.runs import desks, epic_runs
 
 if TYPE_CHECKING:
@@ -41,6 +40,10 @@ APPROVED: Final = 1
 PROPOSED: Final = 2
 #: The epic whose first plan run works.
 PLANNING: Final = 3
+#: Its run, the slot of web's pool the run holds, and the lease the mock's pool shows on that slot.
+RUNNING_RUN: Final = 4
+RUNNING_SLOT: Final = 7
+RUNNING_LEASE: Final = "lease-5"
 #: The epic the operator stopped before any plan run of it started.
 STOPPED: Final = 4
 
@@ -58,7 +61,7 @@ _OFFLINE: Final = (
 
 _DARK: Final = "Give the web app a dark theme that follows the system's setting."
 
-_FLAGS: Final = "Replace the feature flags read from the `flags` table with the flags service, in api and web."
+_FLAGS: Final = "Replace the feature flags read from the `flags` table with the flags service, in web."
 
 _BILLING_PLAN: Final = """\
 # Billing on v2
@@ -293,7 +296,7 @@ _EPICS: Final = (
     # id, text, repositories, project, channel, submitted
     (APPROVED, _BILLING, ("api", "web", "mobile"), "ABC", "cli", -720),
     (PROPOSED, _OFFLINE, ("mobile", "web"), "ABC", "web", -260),
-    (PLANNING, _FLAGS, ("api", "web"), None, "cli", -3),
+    (PLANNING, _FLAGS, ("web",), None, "cli", -3),
     (STOPPED, _DARK, ("web",), "ABC", "web", -1),
 )
 
@@ -316,7 +319,7 @@ _RUNS: Final[tuple[_Run, ...]] = (
     (_APPROVED_RUN, APPROVED, -715, -690, RunStatus.DONE, "A plan of four entries; B4 is trivial.", _BILLING_PLAN),
     (2, PROPOSED, -258, -240, RunStatus.DONE, "A plan of two entries, one per repository.", _OFFLINE_FIRST),
     (3, PROPOSED, -190, -170, RunStatus.DONE, "Kept it to mobile, and added clearing at sign-out.", _OFFLINE_SECOND),
-    (4, PLANNING, -2, None, RunStatus.RUNNING, None, None),
+    (RUNNING_RUN, PLANNING, -2, None, RunStatus.RUNNING, None, None),
     (_SECOND_RUN, APPROVED, -75, -62, RunStatus.DONE, "C1's refund takes an idempotency key.", _BILLING_SECOND),
 )
 
@@ -329,8 +332,11 @@ _MEMBERS: Final = (
 )
 
 
-def seed(conn: sqlite3.Connection, state_dir: Path, root: Path, at: Callable[[int], str]) -> None:
-    """Insert the epics, their plan runs, plans, and members, and write each plan's file, epic 1's approved copy too."""
+def seed(conn: sqlite3.Connection, state_dir: Path, root: Path, at: Callable[[int], str], slot: str) -> None:
+    """Insert the epics, their plan runs, plans, and members, and write each plan's file, epic 1's approved copy too.
+
+    `slot` is the path of the slot of web's pool the running plan run holds.
+    """
     for epic_id, text, repos, project, channel, submitted in _EPICS:
         records.insert(
             records.Epic,
@@ -384,6 +390,16 @@ def seed(conn: sqlite3.Connection, state_dir: Path, root: Path, at: Callable[[in
         ).run(conn)
         if plan is not None and ended is not None:
             written_by[run_id] = _plan(conn, state_dir, (epic_id, run_id), plan, at(ended))
+    records.insert(
+        records.EpicRunSlot,
+        run_id=RUNNING_RUN,
+        repo="web",
+        slot_path=slot,
+        lease_id=RUNNING_LEASE,
+        lease_holder=pools.holder_for(epic_runs.desk_key(PLANNING)),
+        base_branch="main",
+        pool=PoolKind.TREEHOUSE,
+    ).run(conn)
     for run_id, text, approved in _APPROVALS:
         _approve(conn, state_dir, (run_id, text), written_by[run_id].sha256, at(approved))
     records.update(records.Epic).set(stopped_at=at(_STOPPED_AT)).where("id = ?", STOPPED).run(conn)
