@@ -15,7 +15,7 @@ from unittest import mock
 import pytest
 
 from canopy.cli.main import main
-from canopy.core import chore_runs, config, db, dead_runs, definitions, pools, records, review_runs, treehouse
+from canopy.core import chore_runs, config, db, dead_runs, definitions, hostgit, pools, records, review_runs, treehouse
 from canopy.core.vocab import RunStatus, StartStatus, TickStatus
 from canopy.infra import lock, logs, procs
 from canopy.loop import attention
@@ -563,6 +563,38 @@ def test_a_slot_the_operator_returned_untidied_keeps_what_it_needs(
     assert db.running_runs(conn, table) == []
     assert (str(path) in {str(call.args[1]) for call in tidied.call_args_list}) is not leased_again
     assert (objects / "kept").exists() is leased_again
+
+
+@pytest.mark.parametrize(("table", "start"), LEASING)
+@pytest.mark.usefixtures("worktree_pool", "agent_log")
+def test_a_git_file_a_dead_run_changed_is_put_back_in_a_slot_another_has_now(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    table: db.RunTable,
+    start: Callable[[CanopyEnv], int],
+) -> None:
+    """Returned by hand, the slot was not tidied; git on the host would run what the worker's link names."""
+    run_id = start(canopy_env)
+    ctx = inline_context(canopy_env)
+    [slot, *_] = dead_with_slots(canopy_env, conn, table)
+    path = Path(slot.slot_path)
+    link = present(hostgit.read_link(path))
+    if table == "runs":
+        db.set_slot_link(conn, run_id, "repo", link)
+    elif table == "task_runs":
+        tasks.set_git_link(conn, run_id, link)
+    else:
+        epic_runs.set_git_link(conn, run_id, "repo", link)
+    pool_ = ctx.pool("repo")
+    pool_.return_slot(path, lease_id=slot.lease_id, lease_holder=slot.lease_holder)
+    assert pool_.lease_as("operator:PROJ-2").path == path
+    (path / "work.txt").write_text("not committed yet\n")
+    git("add", "work.txt", cwd=path)
+    hostgit.restore_link(path, b"gitdir: /planted\n")
+
+    reconcile.run(ctx, logs.for_tick(None))
+    assert hostgit.read_link(path) == link
+    assert "work.txt" in git("diff", "--cached", "--name-only", cwd=path)
 
 
 @pytest.mark.parametrize(("table", "start"), LEASING)

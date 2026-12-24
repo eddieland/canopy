@@ -101,22 +101,8 @@ def tidy(
         return False
     _drop_copy(slot, log, fields)
     _drop_attachments(slot, log, fields)
-    if link is not None and hostgit.read_link(slot) != link:
-        try:
-            hostgit.restore_link(slot, link)
-        except OSError as e:
-            failed = {**fields, "error": str(e)}
-            log.error("slot's .git link changed and was not put back; slot kept", extra=failed)  # noqa: TRY400
-            return False
-        log.warning("slot's .git link changed during the run; put back", extra=dict(fields))
-    if link is not None and hostgit.commondir_moved(slot, link):
-        try:
-            hostgit.restore_commondir(slot, link)
-        except OSError as e:
-            failed = {**fields, "error": str(e)}
-            log.error("slot's commondir changed and was not put back; slot kept", extra=failed)  # noqa: TRY400
-            return False
-        log.warning("slot's commondir changed during the run; put back", extra=dict(fields))
+    if link is not None and not _put_back(slot, link, log, fields):
+        return False
     if not used(objects):
         return True
     try:
@@ -131,6 +117,31 @@ def tidy(
         log.error("slot names the run's own objects and was not moved off them; slot kept", extra=failed)  # noqa: TRY400
         return False
     log.info("slot moved off the run's own objects", extra=dict(fields))
+    return True
+
+
+def _put_back(slot: Path, link: bytes, log: logs.TickAdapter, fields: Mapping[str, object]) -> bool:
+    """Put back `slot`'s `.git` file, which held `link` as its run started, and the `commondir` there, if changed.
+
+    Returns:
+        False if one was changed and could not be put back.
+    """
+    if hostgit.read_link(slot) != link:
+        try:
+            hostgit.restore_link(slot, link)
+        except OSError as e:
+            failed = {**fields, "error": str(e)}
+            log.error("slot's .git link changed and was not put back; slot kept", extra=failed)  # noqa: TRY400
+            return False
+        log.warning("slot's .git link changed during the run; put back", extra=dict(fields))
+    if hostgit.commondir_moved(slot, link):
+        try:
+            hostgit.restore_commondir(slot, link)
+        except OSError as e:
+            failed = {**fields, "error": str(e)}
+            log.error("slot's commondir changed and was not put back; slot kept", extra=failed)  # noqa: TRY400
+            return False
+        log.warning("slot's commondir changed during the run; put back", extra=dict(fields))
     return True
 
 
@@ -154,6 +165,17 @@ def _drop_attachments(slot: Path, log: logs.TickAdapter, fields: Mapping[str, ob
     except OSError as e:
         # The next run's copies are written afresh, whatever is left here.
         log.warning("attachments' copies not removed", extra={**fields, "error": str(e)})
+
+
+def restore_git_file(slot: Path, link: bytes | None, log: logs.TickAdapter, fields: Mapping[str, object]) -> None:
+    """Put back the `.git` file and `commondir` of `slot`, which is another's now, if its last run changed them.
+
+    A slot returned by hand was not tidied, and git on the host would run what a worker's link names. No work of the
+    slot's holder is in either file. Where the git directory `link` names is gone or another worktree's, the slot is not
+    the one the run had, and nothing changes. What fails is logged alone: the slot is not this run's to keep.
+    """
+    if link is not None and hostgit.named_by_git_dir(slot, link) == slot:
+        _put_back(slot, link, log, fields)
 
 
 def keep_objects(path: Path, log: logs.TickAdapter, fields: Mapping[str, object]) -> bool:

@@ -358,6 +358,7 @@ def end_run(ctx: Context, run: db.ShownRun, status: RunStatus, note: str, log: l
             link = slot.git_link
             pool_ = ctx.pool_of(slot.pool, slot.repo)
             if pools.held_by_another(pool_, Path(slot.slot_path), slot.lease_id):
+                tidy.restore_git_file(Path(slot.slot_path), bytes(link) if link is not None else None, log, where)
                 tidied = tidied and not tidy.keep_objects(objects, log, where)
                 returned.add(slot.lease_id)
                 outcomes.append("another's now")

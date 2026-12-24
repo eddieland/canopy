@@ -415,6 +415,7 @@ def release(ctx: Context, run: records.EpicRun, log: logs.TickAdapter) -> Releas
         pool_ = ctx.pool_of(slot.pool, slot.repo)
         if pools.held_by_another(pool_, path, slot.lease_id):
             # Its own process returned it, and died before it closed the run, or the operator did.
+            tidy.restore_git_file(path, link, log, fields)
             tidied = tidied and not tidy.keep_objects(objects, log, fields)
             continue
         if not tidy.tidy(ctx.runner, path, link=link, base=slot.base_branch, objects=objects, log=log, fields=fields):

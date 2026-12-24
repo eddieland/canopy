@@ -374,6 +374,7 @@ def _close(ctx: Context, run: records.TaskRun, status: RunStatus, note: str, log
         if pools.held_by_another(ctx.pool_of(run.pool, run.repo), Path(run.slot_path), run.lease_id):
             # `_task` returned its slot, and died before it closed the run, or the operator did.
             cards.remove_answers(starts.answers_dir(Path(run.log_path)))
+            tidy.restore_git_file(Path(run.slot_path), run.git_link, log, fields)
             objects = starts.objects_dir(Path(run.log_path))
             if not tidy.keep_objects(objects, log, fields):
                 tidy.remove_objects(objects, log)
