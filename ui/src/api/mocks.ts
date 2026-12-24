@@ -307,8 +307,8 @@ export const mockEpics: EpicSummary[] = [
     },
     {
         id: 3,
-        text: 'Replace the feature flags read from the `flags` table with the flags service, in api and web.',
-        repos: ['api', 'web'],
+        text: 'Replace the feature flags read from the `flags` table with the flags service, in web.',
+        repos: ['web'],
         project: null,
         tracker_epic: null,
         channel: 'cli',

@@ -6,15 +6,15 @@ operator's desks (`desks`), the models the runtime lists, and the skills it find
 belong to the loop, `runs`, `reviews`, and `chores`, and there is no treehouse, git, or runtime to ask (backend.py): the
 models are those its runs' sessions name, and the skills five the `skills` module makes up. A try records its run and
 starts nothing, so the run stays running.
-It is a workspace (DESIGN §18), canopy's usual shape: `api` has no clone, `mobile` and `web` do, `web`'s pool holds two
-slots past its declared size, and run 43 holds a slot in both. Two chores are configured (§19), `deps` and
-`build-health`, `deps` on a model of its own (§13). Two ticks recorded decisions about tickets, a unit, a repository,
-a chore, and a PR (§6). The
-workspace's policy allows one resume and two reviews, so ABC-100 is at its resume limit in web, where its run 40, a
-`fix-ci` from before a resume fixed CI, counts as one (§8), and PR 88 at its review limit (§22's grants). Run 43,
-running, is a resume for a failed check and review feedback together. The running runs 41 and 43 have the latest tool
-call on each one's row (§8). Every run on T0's day that ended reported its first model call, on the definitions snapshot
-and the runtime's version the history's last week used, so the spend page's weekly hit rate goes on from it (§13).
+It is a workspace (DESIGN §18), canopy's usual shape: `api` has no clone, `mobile` and `web` do, `web`'s pool holds
+three slots past its declared size, and run 43 holds a slot in both. Two chores are configured (§19), `deps` and
+`build-health`, `deps` on a model of its own (§13). Two ticks recorded decisions about tickets, a unit, a repository, a
+chore, and a PR (§6). The workspace's policy allows one resume and two reviews, so ABC-100 is at its resume limit in
+web, where its run 40, a `fix-ci` from before a resume fixed CI, counts as one (§8), and PR 88 at its review limit
+(§22's grants). Run 43, running, is a resume for a failed check and review feedback together. The running runs 41 and
+43 have the latest tool call on each one's row (§8). Every run on T0's day that ended reported its first model call, on
+the definitions snapshot and the runtime's version the history's last week used, so the spend page's weekly hit rate
+goes on from it (§13).
 Each feature's fixtures are in a module of their own in this package, named for the feature, which `seed` calls: plans,
 memory, chore runs, review runs, review replies, feedback plans in each state, personas, a workers' model trial, one-off
 tasks, the worker runs' answers to the checklists, the PRs' check runs, the connectors' runs, GitHub's times on the PRs,
@@ -141,7 +141,8 @@ cmd = "canopy-connect-jira --site jira.example"
 slots_per_repo = 2
 # A round of an exploration starts, so the explorations page shows them at work, not turned off.
 max_explorations = 1
-# Runs 41 and 43, and task 6's run, which counts against max_workers too: the limit is full, never past it.
+# Runs 41 and 43, and task 6's run, which counts against max_workers too, fill it. Epic 3's plan run is a fourth, so the
+# mock is one past it, as a limit lowered while runs work leaves it.
 max_workers = 3
 
 [capacity.repo_slots]
@@ -295,8 +296,9 @@ def slot_path(root: Path, repo: str, slot: int) -> str:
 def _pools(root: Path) -> dict[str, list[pools.Slot]]:
     """What `treehouse status --json` would show for each cloned repository's pool.
 
-    web: the two running runs' slots, a shell someone opened in a third, one idle, one dirty, and the one ABC-103's desk
-    leases, six for a declared size of four. mobile: run 43's other slot, and the running task's (tasks.py).
+    web: the two running runs' slots, a shell someone opened in a third, one idle, one dirty, the one ABC-103's desk
+    leases, and epic 3's plan run's (epics.py), seven for a declared size of four. mobile: run 43's other slot, and the
+    running task's (tasks.py).
 
     Returns:
         Each cloned repository's slots, by repository name, numbered from 1.
@@ -324,6 +326,14 @@ def _pools(root: Path) -> dict[str, list[pools.Slot]]:
             {"status": "dirty", "detached": True},
             # ABC-103's desk leases it (desks.py).
             {"status": "available", "detached": True},
+            {
+                "status": "leased",
+                "detached": True,
+                "lease_id": epics.RUNNING_LEASE,
+                "lease_holder": pools.holder_for(epic_runs.desk_key(epics.PLANNING)),
+                "leased_at": at(-2),
+                "processes": [{"pid": 48702, "name": "opencode"}],
+            },
         ],
         "mobile": [
             {
@@ -497,7 +507,7 @@ def seed(directory: Path) -> Backend:  # noqa: PLR0915  (a list of the fixtures,
             # Last, so its runs take ids after every other fixture's.
             plan_approvals.seed(ctx.conn, ws.state_dir, root)
             # After every other fixture, so the reply it writes takes a message id after theirs.
-            epics.seed(ctx.conn, ws.state_dir, root, at)
+            epics.seed(ctx.conn, ws.state_dir, root, at, slot_path(root, "web", epics.RUNNING_SLOT))
             # After the approved plans its tickets were drawn by, which `plan_approvals` and `epics` write.
             trials.seed(ctx.conn, at)
             # After every run, which it names: it writes offers and loads alone.

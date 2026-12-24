@@ -49,7 +49,7 @@ from canopy.loop.render import (
 )
 from canopy.notify import deliver
 from canopy.reviews import evals, review_requests
-from canopy.runs import attachments, drafted, tasks
+from canopy.runs import attachments, drafted, epic_runs, tasks
 from canopy.runtime.implementation import deprecation
 
 if TYPE_CHECKING:
@@ -446,6 +446,10 @@ def _print_workers(ctx: Context) -> None:
     for t in tasks.running(ctx.conn):
         click.echo(f"  task:{t.task_id}  run {t.id}  {attention.age(t.started_at)}  {t.slot_path}")
         _print_card(t, f"task:{t.task_id}")
+    # And an epic's run, a slot in each repository it names (DESIGN §43).
+    for e in epic_runs.running(ctx.conn):
+        where = ", ".join(f"{s.repo} {s.slot_path}" for s in epic_runs.slots_of(ctx.conn, e.id))
+        click.echo(f"  epic:{e.epic_id}  {e.kind} run {e.id}  {attention.age(e.started_at)}  {where}")
     if not busy:
         click.echo("  none")
 
