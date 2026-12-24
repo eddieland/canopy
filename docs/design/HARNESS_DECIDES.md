@@ -62,17 +62,20 @@ becomes normative, and the harness records it for the tickets it decides.
 
 ### The evidence gate
 
-A row moves into code only when a measurement shows the derivation (§30) right on it: a day of the loop in shadow,
-recorded in MEASUREMENTS, each disagreement on the row read and attributed, and none the derivation's. Rows are enabled
-one at a time, in code, each by a PR citing its measurement; a row not enabled stays the overseer's, listed to it with
-the derivation's reading. What the harness reads from its own journal alone (a run's status, attempt counts, a review's
-outcome, a plan's status) needs no measurement. Rejected: a switch per row in config, which would keep the prompt's
-procedure for every row in case one is off, the procedure this section removes.
+A row moves into code only when a measurement recorded in MEASUREMENTS shows the derivation (§30) right on it, over the
+tickets only that row held for: at least three distinct situations, and every pattern of disagreements on the row ruled
+the overseer's mistake, or fixed in the derivation. A disagreement about the phase alone is counted apart and never
+against the row. The operator rules once per pattern, and the ruling is kept on record, so a later measurement asks only
+about new ones. Rows are enabled one at a time, in code, each by a PR citing its measurement; a row not enabled stays
+the overseer's, listed to it with the derivation's reading. What the harness reads from its own journal alone (a run's
+status, attempt counts, a review's outcome, a plan's status) needs no measurement. Rejected: a switch per row in config,
+which would keep the prompt's procedure for every row in case one is off, the procedure this section removes.
 
 `ci_red`'s `resume` is the row the overseer overruled most, on facts outside the table: a PR humans had shelved with
 labels, an outage, a stacked ticket's open blocker, a build still running (MEASUREMENTS 2026-10-15). It moves only if a
-measurement with PR labels and every context observed shows the derivation right (Open); until then only its cooldown's
-`wait` is the harness's.
+measurement with PR labels and every context observed shows the derivation right, and with a shared list of the PR
+labels that hold a PR, since such a label only holds and authorizes nothing; until then only its cooldown's `wait` is
+the harness's.
 
 ### Order and capacity
 
@@ -133,10 +136,3 @@ The prompt keeps only that judgment; its holds, order, candidates, phase table, 
   in flight. T5: each decision says whether the harness or the overseer made it.
 - D008 and D020 are edited in place: rows move into code on a measurement, and the overseer's items are held until
   what they name is handled.
-
-### Open
-
-- The bar a row clears in the measurement. Recommended: at least three distinct situations, each disagreement the
-  overseer's mistake; a row seen less often waits for a re-measurement that sees it.
-- Whether `ci_red`'s `resume` also needs a list of PR labels that hold a PR, for the shelved PR the measurement found.
-  Recommended: yes, shared, since such a label only holds and authorizes nothing.
