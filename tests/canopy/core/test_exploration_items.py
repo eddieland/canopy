@@ -235,6 +235,38 @@ def test_advice_that_leaves_an_exploration_spent_does_not_read_how_it_ended(conn
     assert reasons(conn) == []
 
 
+def test_a_version_a_running_round_makes_after_the_end_was_read_is_told(scenario: Scenario) -> None:
+    """The budget is lowered under a running round: they read that it is spent, then the round changes the view."""
+    conn = scenario.conn
+    opened(conn)
+    adopted(conn, 1, CACHE)
+    explorations.set_status(conn, 1, ExplorationStatus.SPENT, "it has run 2 of the 1 rounds its budget allows")
+    explorations.mark_read(conn, 1)
+    assert reasons(conn) == []
+    scenario.time_passes(minutes=5)
+    adopted(conn, 1, CACHE.model_copy(update={"confidence": Confidence.HIGH}))
+    [item] = exploration_items.items(conn)
+    newest = records.select(records.ExplorationBrief).where("version = 2").one(conn)
+    assert newest is not None
+    assert (item.reason, item.since) == (ENDED, newest.created_at)
+    assert exploration_items.standing(conn).unread == 1
+    explorations.mark_read(conn, 1)
+    assert reasons(conn) == []
+
+
+def test_an_exploration_that_ended_without_a_brief_says_so_until_the_operator_looks(conn: sqlite3.Connection) -> None:
+    opened(conn, max_rounds=1)
+    a_round(conn, 1)
+    explorations.set_status(conn, 1, ExplorationStatus.SPENT, "its 1 round is used")
+    [item] = exploration_items.items(conn)
+    assert item.detail == (
+        f"{REF} spent its budget after 1 round: it made no brief, and `canopy exploration brief {REF}` marks that "
+        f"read; `canopy exploration budget {REF}` gives it more"
+    )
+    explorations.mark_read(conn, 1)
+    assert reasons(conn) == []
+
+
 def test_a_budget_that_leaves_a_read_exploration_spent_says_nothing_again(scenario: Scenario) -> None:
     """Spent under another bound is spent since when it was: only what holds it is named anew."""
     conn = scenario.conn
@@ -300,7 +332,7 @@ def test_an_item_holds_no_word_an_agent_a_source_or_the_operator_wrote(scenario:
     )
     made_by = adopted(conn, 1, said)
     answered(conn, made_by, advised(conn, 1, f"{MARKER} advice"), f"{MARKER} answer")
-    # Advice reads the brief as it stood: what follows comes after.
+    # The operator reads the brief as it stood: what follows comes after.
     scenario.time_passes(minutes=5)
     adopted(conn, 1, said.model_copy(update={"confidence": Confidence.LOW, "thinking": f"{MARKER} again"}))
     a_round(conn, 1, summary=f"{MARKER} summary")
