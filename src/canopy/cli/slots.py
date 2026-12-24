@@ -2,10 +2,10 @@
 
 `slots` lists every slot of each repository's pools: the one `pools.backend` names and, after a switch, the other's
 while it still has slots, since a lease goes back to the pool that made it. Each slot comes with the running run,
-review, or task whose lease holds it, matched by lease id as reconcile matches them. `release` frees a slot nothing
-running holds: one a failed seeding quarantined, which only the operator frees, or a `canopy:` lease the next tick's
-reconcile would return, tidied first as reconcile tidies it (`runs.ended_slots`). `remove-slot` removes one slot only if
-nothing in it could be lost, as sync's trim does. Both change a pool only between ticks.
+review, task, or epic's plan run whose lease holds it, matched by lease id as reconcile matches them. `release` frees a
+slot nothing running holds: one a failed seeding quarantined, which only the operator frees, or a `canopy:` lease the
+next tick's reconcile would return, tidied first as reconcile tidies it (`runs.ended_slots`). `remove-slot` removes one
+slot only if nothing in it could be lost, as sync's trim does. Both change a pool only between ticks.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from canopy.core import conversation, db, pool, pools, records, reports, workspa
 from canopy.core.vocab import PoolKind
 from canopy.infra import logs
 from canopy.infra.text import one_line, printable
-from canopy.runs import checkouts, ended_slots, tasks
+from canopy.runs import checkouts, ended_slots, epic_runs, tasks
 
 if TYPE_CHECKING:
     import sqlite3
@@ -53,8 +53,8 @@ class Found:
 def cmd_slots(click_ctx: click.Context, repos: tuple[str, ...], *, as_json: bool) -> int:
     """List each pool's slots, with what holds each, for every repository in the map or those named.
 
-    Each slot shows its number, its status, its lease's holder and when it was taken, the running run, review, or
-    task that holds that lease, and its path; under canopy's pool, the files seeding wrote, and with `--json` the
+    Each slot shows its number, its status, its lease's holder and when it was taken, the running run, review, task, or
+    epic that holds that lease, and its path; under canopy's pool, the files seeding wrote, and with `--json` the
     branch its last lease was based on. A slot that waits on you has a note saying what frees it. After a switch of
     `pools.backend`, the other pool is listed too while it has slots. Changes nothing; exits 1 when a pool could not
     be read.
@@ -91,12 +91,12 @@ def cmd_release(click_ctx: click.Context, repo: str, slot: str) -> int:
     Two holds are freed. When seeding finds a file already in a reused slot, the lease fails and the pool holds the slot
     as `quarantined: worktree seeding failed`, counted as busy, until it is released. Look at the slot first: release
     resets it as a return does and keeps its ignored files, the one seeding collided with too, so a lease that seeds it
-    fails again until you remove that file. And a `canopy:` lease whose run, review, or task is no longer running is
-    returned now, as the next tick's reconcile would return it: its processes ended, its changes and unpushed commits
-    discarded. If canopy could not tidy the slot when its run ended, release tries again, and refuses while it cannot,
-    saying how to give the slot up. SLOT is the slot's number, as `canopy workspace slots` shows it, or its path. A slot
-    a running run, review, or task holds is refused: its lease goes back when that ends. Waits for a running tick to
-    end.
+    fails again until you remove that file. And a `canopy:` lease whose run, review, task, or epic's plan run is no
+    longer running is returned now, as the next tick's reconcile would return it: its processes ended, its changes and
+    unpushed commits discarded. If canopy could not tidy the slot when its run ended, release tries again, and refuses
+    while it cannot, saying how to give the slot up. SLOT is the slot's number, as `canopy workspace slots` shows it, or
+    its path. A slot a running run, review, task, or epic's plan run holds is refused: its lease goes back when that
+    ends. Waits for a running tick to end.
     """
     _refuse_inside_run("release")
     require_workspace()
@@ -166,7 +166,7 @@ def cmd_remove_slot(click_ctx: click.Context, repo: str, slot: str) -> int:
 
 
 def holders(conn: sqlite3.Connection) -> dict[str, str]:
-    """What running in the journal holds each lease, by lease id: a ticket's run, a review, or a task's run.
+    """What running in the journal holds each lease, by lease id: any kind of run that leases one.
 
     Returns:
         How each holder is named, such as `run:12 of PROJ-1`, by the lease id it holds.
@@ -180,6 +180,10 @@ def holders(conn: sqlite3.Connection) -> dict[str, str]:
             held[str(review.lease_id)] = f"review:{review.id} of {review.pr_url}"
     for run in tasks.running(conn):
         held[run.lease_id] = f"task:{run.task_id}#{run.id}"
+    # A plan run holds one slot in each repository its epic names (DESIGN §43).
+    for plan_run in epic_runs.running(conn):
+        name = f"epic:{plan_run.epic_id}'s plan run {plan_run.id}"
+        held |= {s.lease_id: name for s in epic_runs.slots_of(conn, plan_run.id)}
     return held
 
 
