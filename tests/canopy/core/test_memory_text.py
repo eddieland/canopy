@@ -14,15 +14,18 @@ from canopy.core.memory_text import (
     TextRefused,
     check_key,
     check_text,
+    find_hidden,
     hidden_char,
     looks_secret,
     normalized,
     quoted,
+    shows_as_written,
     visible,
 )
 
 #: Characters a note may not hold, from each category: control but the line feed and tab, format (zero-width, bidi,
-#: tag), surrogate, private use, unassigned, and the line and paragraph separators.
+#: tag), surrogate, private use, unassigned, and the line and paragraph separators; and a variation
+#: selector of each block.
 HIDDEN: Final = [
     "\x00",
     "\r",
@@ -35,6 +38,18 @@ HIDDEN: Final = [
     "\U000e0041",
     "\ue000",
     "\u2028",
+    "\u180b",
+    "\ufe00",
+    "\U000e0101",
+]
+#: Emoji with a variation selector of their own, as people write them.
+EMOJI: Final = [
+    "\u2764\ufe0f",  # red heart
+    "\U0001f3f3\ufe0f",  # white flag
+    "\u2194\ufe0f",  # left-right arrow, a mathematical symbol
+    "\u2139\ufe0f",  # information, a letter
+    "\u21a9\ufe0e",  # a footnote's way back, in its text form
+    "1\ufe0f\u20e3",  # keycap 1
 ]
 
 
@@ -106,8 +121,9 @@ def test_repeats_compare_casefolded_with_whitespace_collapsed() -> None:
 def test_visible_text_holds_no_hidden_character_and_names_each(text: str) -> None:
     assume("<U+" not in text)
     shown = visible(text)
-    # Only a joiner between two emoji is kept.
-    assert all(not hidden_char(c) or (c == "\u200d" and 0 < i < len(shown) - 1) for i, c in enumerate(shown))
+    # Only an emoji's joiner or variation selector is kept.
+    assert all(not hidden_char(c) or (c in "\u200d\ufe0e\ufe0f" and i > 0) for i, c in enumerate(shown))
+    assert shown == text or not shows_as_written(text)
     # Each name reads back as the character it stands for, so nothing is lost or changed.
     assert re.sub(r"<U\+([0-9A-F]{4,6})>", lambda m: chr(int(m.group(1), 16)), shown) == text
 
@@ -140,12 +156,37 @@ def test_a_joiner_outside_an_emoji_sequence_is_named(text: str, shown: str) -> N
     assert visible(text) == shown
 
 
+@pytest.mark.parametrize("emoji", EMOJI)
+def test_an_ordinary_emoji_with_its_selector_raises_nothing(emoji: str) -> None:
+    text = f"thanks {emoji}!"
+    assert (visible(text), check_text(text, 400), list(find_hidden(text))) == (text, text, [])
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("pass\ufe0fword", "pass<U+FE0F>word"),
+        ("\u2764\ufe0f\ufe0f", "\u2764\ufe0f<U+FE0F>"),
+        ("\U0001f44d\U000e0154\U000e0155", "\U0001f44d<U+E0154><U+E0155>"),
+        ("1\ufe0f2", "1<U+FE0F>2"),
+        ("\ufe0f", "<U+FE0F>"),
+        ("a\ufe0f\u200d\U0001f44d", "a<U+FE0F><U+200D>\U0001f44d"),
+    ],
+)
+def test_a_selector_that_is_no_emojis_is_named_and_refused(text: str, shown: str) -> None:
+    """A run of them spells text no person sees, after an emoji too."""
+    assert visible(text) == shown
+    assert not shows_as_written(text)
+    with pytest.raises(TextRefused, match="a character that hides text"):
+        check_text(text, 400)
+
+
 @given(st.text())
 def test_quoted_text_puts_the_prefix_before_each_line_and_names_the_rest(text: str) -> None:
     assume("<U+" not in text)
     shown = quoted(text, "> ")
     assert all(line.startswith("> ") for line in shown.split("\n"))
-    assert not any(hidden_char(c) and c not in "\n\t\u200d" for c in shown)
+    assert not any(hidden_char(c) and c not in "\n\t\u200d\ufe0e\ufe0f" for c in shown)
     lines = [line.removeprefix("> ") for line in shown.split("\n")]
     assert re.sub(r"<U\+([0-9A-F]{4,6})>", lambda m: chr(int(m.group(1), 16)), "\n".join(lines)) == text
 

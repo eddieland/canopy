@@ -1,10 +1,10 @@
 """What a memory's text may hold, and how it is shown (DESIGN §28, Bounds); a draft's is held to the same (§29).
 
-A note or a proposal is worker text that may reach later prompts, so it is checked in code when it is written, never
-cut or cleaned: a refused entry is stored nowhere, and why is recorded with its run. A key is a slug. A text is plain
-text, its lines broken by line feeds, without the characters that hide text from a person who reads it (control, format,
-and separator characters, zero-width, bidi, and tag characters among them), and without anything that looks like a
-secret.
+A note or a proposal is worker text that may reach later prompts, so it is checked in code when it is written, never cut
+or cleaned: a refused entry is stored nowhere, and why is recorded with its run. A key is a slug. A text is plain text,
+its lines broken by line feeds, without the characters that hide text from a person who reads it (control, format, and
+separator characters, zero-width, bidi, and tag characters among them, and variation selectors), and without anything
+that looks like a secret.
 
 What the journal holds may still have been written past these checks, by hand, so every surface shows a memory's text
 through `visible` or `quoted`, with each such character named.
@@ -32,8 +32,23 @@ HIDDEN_CATEGORIES: Final = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
 _ZWJ: Final = "\u200d"
 #: The five skin tone modifiers, which follow an emoji such as 👍 to make 👍🏽.
 _SKIN_TONES: Final = frozenset(chr(c) for c in range(0x1F3FB, 0x1F400))
-#: The variation selector that asks for a character's emoji form, as in ❤️.
+#: The variation selectors that ask for a character's emoji form, as in ❤️, and for its text form, as in ↩︎.
 _EMOJI_PRESENTATION: Final = "\ufe0f"
+_TEXT_PRESENTATION: Final = "\ufe0e"
+#: Every variation selector of Unicode's. Its category is a combining mark's, and it shows nothing of its own, so a run
+#: of them after any character is text a model reads and a person never sees: hidden, but for an emoji's.
+_SELECTORS: Final = frozenset(
+    chr(c)
+    for block in ((0x180B, 0x180E), (0x180F, 0x1810), (0xFE00, 0xFE10), (0xE0100, 0xE01F0))
+    for c in range(*block)
+)
+_SELECTOR_RE: Final = re.compile(f"[{''.join(sorted(_SELECTORS))}]")
+#: The emoji that are punctuation, letters, or mathematical symbols to Unicode, where every other is a symbol (`So`):
+#: ‼, ⁉, the information letter, ↔, ⤴, ⤵, ◻, ◼, ◽, ◾, 〰, and 〽.
+_OTHER_EMOJI: Final = frozenset("\u203c\u2049\u2139\u2194\u2934\u2935\u25fb\u25fc\u25fd\u25fe\u3030\u303d")
+#: What makes a keycap such as 1️⃣ of the characters it stands for, each before its selector and this mark.
+_KEYCAP: Final = "\u20e3"
+_KEYCAPS: Final = frozenset("0123456789#*")
 #: Known shapes of credentials: a private key, cloud and VCS tokens, chat and model API keys, a JWT, a bearer header,
 #: and a password or key assigned a value that is not a placeholder (`$VAR`, `<token>`, `{secret}`).
 _SECRET_RES: Final = tuple(
@@ -85,7 +100,7 @@ def check_text(value: object, limit: int) -> str:
     """Return a memory's text, trimmed, refusing what canopy never stores (DESIGN §28, Bounds).
 
     Line feeds and tabs are allowed: a memory may break its lines, and a draft's reply (DESIGN §29) may hold paragraphs
-    and code. Every other character `hidden_char` names is refused.
+    and code. Every other character `first_hidden` finds is refused.
 
     Returns:
         The text without surrounding spaces.
@@ -101,7 +116,7 @@ def check_text(value: object, limit: int) -> str:
         raise TextRefused("its text is blank")
     if len(text) > limit:
         raise TextRefused(f"its text is {len(text)} characters, over {limit}")
-    hidden = next((c for c in text if hidden_char(c) and c not in "\n\t"), None)
+    hidden = first_hidden(text, allowed="\n\t")
     if hidden is not None:
         raise TextRefused(f"its text holds {_name(hidden)}, a character that hides text")
     if looks_secret(text):
@@ -110,18 +125,44 @@ def check_text(value: object, limit: int) -> str:
 
 
 def hidden_char(c: str) -> bool:
-    """Whether `c` is a character a memory's text may not hold: one of `HIDDEN_CATEGORIES`.
+    """Whether `c`, whatever is around it, is a character that can hide text: `first_hidden` reads it where it stands.
 
     Returns:
-        True for a control, format, surrogate, private-use, unassigned, or line or paragraph separator character.
+        True for a control, format, surrogate, private-use, unassigned, or line or paragraph separator character, and
+        for a variation selector.
     """
-    return unicodedata.category(c) in HIDDEN_CATEGORIES
+    return unicodedata.category(c) in HIDDEN_CATEGORIES or c in _SELECTORS
+
+
+def first_hidden(text: str, *, allowed: str = "") -> str | None:
+    """Return the first character of `text` that hides text from a person, which what canopy stores may not hold.
+
+    An emoji's own variation selector, as in ❤️, hides none. A joiner is refused even between two emoji, where `visible`
+    keeps it.
+
+    Returns:
+        The character, never one of `allowed`; None when there is none.
+    """
+    return next(
+        (c for i, c in enumerate(text) if hidden_char(c) and c not in allowed and not _emoji_selector(text, i)),
+        None,
+    )
+
+
+def shows_as_written(text: str) -> bool:
+    """Whether `text` surely holds nothing `visible` names, told without reading it a character at a time.
+
+    Returns:
+        True only when `visible` would return `text` as it is; False when it may not.
+    """
+    return text.isprintable() and (text.isascii() or _SELECTOR_RE.search(text) is None)
 
 
 def find_hidden(text: str) -> Iterator[tuple[int, str]]:
     """Find each character of `text` that hides text from a person who reads it, as `visible` would name it.
 
-    Line feeds and tabs are not hidden, nor is a carriage return before a line feed, nor an emoji's joiner.
+    Line feeds and tabs are not hidden, nor is a carriage return before a line feed, nor an emoji's joiner or
+    variation selector.
 
     Yields:
         The character's line, counted from 1, and its name: its code point, and what Unicode calls it.
@@ -130,7 +171,7 @@ def find_hidden(text: str) -> Iterator[tuple[int, str]]:
     for i, c in enumerate(text):
         if c == "\n":
             line += 1
-        elif c != "\t" and hidden_char(c) and not _emoji_joiner(text, i) and text[i : i + 2] != "\r\n":
+        elif c != "\t" and hidden_char(c) and not _of_an_emoji(text, i) and text[i : i + 2] != "\r\n":
             yield line, _name(c)
 
 
@@ -158,14 +199,14 @@ def visible(text: str) -> str:
     """Return `text` with every hidden character named, `<U+200B>`, so a person sees all a model would read.
 
     A zero-width joiner inside an emoji sequence, such as 👩🏽‍💻, is kept: it hides no text, only joins two emoji into
-    one, and naming it breaks every such emoji in a coworker's comment. A joiner anywhere else is named.
+    one, and naming it breaks every such emoji in a coworker's comment. So is the one variation selector after an emoji,
+    as in ❤️ or 1️⃣. Either anywhere else is named.
 
     Returns:
-        `text`, each character of `HIDDEN_CATEGORIES` but an emoji's joiner replaced by its code point in angle
-        brackets.
+        `text`, each character `hidden_char` finds but an emoji's own replaced by its code point in angle brackets.
     """
     return "".join(
-        f"<U+{ord(c):04X}>" if hidden_char(c) and not _emoji_joiner(text, i) else c for i, c in enumerate(text)
+        f"<U+{ord(c):04X}>" if hidden_char(c) and not _of_an_emoji(text, i) else c for i, c in enumerate(text)
     )
 
 
@@ -180,6 +221,30 @@ def quoted(text: str, prefix: str) -> str:
     return "\n".join(prefix + "\t".join(map(visible, line.split("\t"))) for line in text.split("\n"))
 
 
+def _of_an_emoji(text: str, i: int) -> bool:
+    """Whether `text[i]` is an emoji's own joiner or variation selector, which hides nothing.
+
+    Returns:
+        True when `_emoji_joiner` or `_emoji_selector` says so.
+    """
+    return _emoji_joiner(text, i) or _emoji_selector(text, i)
+
+
+def _emoji_selector(text: str, i: int) -> bool:
+    """Whether `text[i]` is the variation selector of the emoji before it.
+
+    Returns:
+        True for the emoji or the text presentation selector right after a symbol that may be an emoji, so for one and
+        never a run of them, and for the emoji one inside a keycap.
+    """
+    if text[i] not in (_EMOJI_PRESENTATION, _TEXT_PRESENTATION) or i == 0:
+        return False
+    before = text[i - 1]
+    if before in _KEYCAPS:
+        return text[i : i + 2] == _EMOJI_PRESENTATION + _KEYCAP
+    return unicodedata.category(before) == "So" or before in _OTHER_EMOJI
+
+
 def _emoji_joiner(text: str, i: int) -> bool:
     """Whether `text[i]` is a zero-width joiner between two emoji.
 
@@ -189,7 +254,11 @@ def _emoji_joiner(text: str, i: int) -> bool:
     if text[i] != _ZWJ or i == 0 or i + 1 == len(text):
         return False
     before, after = text[i - 1], text[i + 1]
-    ends_emoji = unicodedata.category(before) == "So" or before == _EMOJI_PRESENTATION or before in _SKIN_TONES
+    ends_emoji = (
+        unicodedata.category(before) == "So"
+        or (before == _EMOJI_PRESENTATION and _emoji_selector(text, i - 1))
+        or before in _SKIN_TONES
+    )
     return ends_emoji and unicodedata.category(after) == "So"
 
 

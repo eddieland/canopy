@@ -280,7 +280,7 @@ def _read(repo: str, path: Path) -> str:
 
     Raises:
         ChecklistError: the file cannot be read, is not UTF-8, is over `MAX_BYTES`, or holds a character that hides
-            text: one `memory_text.hidden_char` names, but a line feed or a tab.
+            text: one `memory_text.first_hidden` finds, but a line feed or a tab.
     """
     where = f"the checklist of {repo} at {path}"
     try:
@@ -290,7 +290,7 @@ def _read(repo: str, path: Path) -> str:
         raise ChecklistError(f"{where} cannot be read: {e}") from e
     if len(data) > MAX_BYTES:
         raise ChecklistError(f"{where} is {len(data)} bytes, over {MAX_BYTES}")
-    hidden = next((c for c in text if memory_text.hidden_char(c) and c not in "\n\t"), None)
+    hidden = memory_text.first_hidden(text, allowed="\n\t")
     if hidden is not None:
         raise ChecklistError(f"{where} holds U+{ord(hidden):04X}, a character that hides text")
     return text

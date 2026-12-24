@@ -31,6 +31,13 @@ describe('visibleText', () => {
         expect(visibleText('line\nbreak\u2028sep')).toBe('line<U+000A>break<U+2028>sep')
     })
 
+    it('names a variation selector, but not the one of an ordinary emoji', () => {
+        const emoji = '\u2764\uFE0F \u21A9\uFE0E \u2194\uFE0F 1\uFE0F\u20E3 \u{1F3F3}\uFE0F'
+        expect(visibleText(emoji)).toBe(emoji)
+        expect(visibleText('a\u{E0101}b\uFE0F')).toBe('a<U+E0101>b<U+FE0F>')
+        expect(visibleText('\u2764\uFE0F\uFE0F 1\uFE0F2')).toBe('\u2764\uFE0F<U+FE0F> 1<U+FE0F>2')
+    })
+
     it('leaves Markdown and links as the characters they are', () => {
         const text = 'See [the fix](https://evil.test) and **this**.'
         expect(visibleText(text)).toBe(text)

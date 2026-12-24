@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from canopy.core.memory_text import quoted
+from canopy.core.memory_text import quoted, shows_as_written
 from canopy.explorations import sources
 
 if TYPE_CHECKING:
@@ -163,6 +163,6 @@ def _size(name: str, path: str, raw: bytes) -> int:
     Exactly, for a file sized too small would be told as waiting for a round that never comes. Marking is slow, and most
     of a large source waits, so a file without a character `_marked` changes is counted and not marked.
     """
-    if raw.replace(b"\n", b"").replace(b"\t", b"").decode("utf-8").isprintable():
+    if shows_as_written(raw.replace(b"\n", b"").replace(b"\t", b"").decode("utf-8")):
         return len(_marked(name, path, b"").encode()) + len(raw) + len(MARK) * raw.count(b"\n") + len(_BETWEEN)
     return len(_marked(name, path, raw).encode()) + len(_BETWEEN)

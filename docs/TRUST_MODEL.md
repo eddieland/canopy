@@ -393,7 +393,7 @@ Controls:
   bounded by the brief's size and the operator's stop. What holds that: the round's definition denies it every tool
   but its result (T6), so a steered round changes only the brief, canopy's record of the round, where the exploration
   stands, and whether an item for it is on the attention list; the sources' text stands in its message with canopy's
-  mark before every line and its control and format characters named, so no line of a file passes for canopy's or the
+  mark before every line and each hidden character named, so no line of a file passes for canopy's or the
   operator's, and a file's own name stands as JSON the message says is somebody else's; the rules are checked in code,
   so evidence cites a file whose text some round was given, a dead end is not taken up again under its name, and text
   that hides characters or looks like a secret is refused; every version is kept, with the round that wrote it and what
@@ -405,11 +405,11 @@ Controls:
   `{{PREVIOUS_RUNS}}`, with one new property: a note outlives the tracker comment that steered it, bounded by the
   ticket's life (marking it done invalidates its notes) and by `canopy forget`. `_run` writes only the notes of the
   run's own ticket, read from its row, never from the result; a run renews, drops, or retires only notes rendered into
-  its own prompt; and the bounds, in code, refuse hidden characters (zero-width, bidi, tag, and control) and what looks
-  like a secret. A prompt frames the notes as data to check against the branch and PR, and keeps them off the tracker
-  and PRs. The overseer reads none, reviews and chores get none, and at `record` no agent reads them. `memory.*` is
-  private (T7). `canopy memory forget` and `purge`, which delete notes' text, refuse when `CANOPY_TICK_ID` or
-  `CANOPY_RUN_ID` is set.
+  its own prompt; and the bounds, in code, refuse hidden characters (zero-width, bidi, tag, control, and variation
+  selectors) and what looks like a secret. A prompt frames the notes as data to check against the branch and PR, and
+  keeps them off the tracker and PRs. The overseer reads none, reviews and chores get none, and at `record` no agent
+  reads them. `memory.*` is private (T7). `canopy memory forget` and `purge`, which delete notes' text, refuse when
+  `CANOPY_TICK_ID` or `CANOPY_RUN_ID` is set.
 - Workspace lessons (DESIGN §28, ROADMAP M50) are operator text, beside the standing instructions. Workers only
   propose them, with `memory.proposals` not off: a proposal is stored pending, bounded as a note is, at most 3 a run and
   20 waiting, and reaches no prompt at any mode. Only `canopy memory promote`, in the operator's shell, makes one, or
