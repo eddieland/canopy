@@ -70,8 +70,8 @@ def run(ctx: Context, log: logs.TickAdapter) -> Reconciled:
         The capacity left, and each cloned repository's slots still leased, for the state block.
 
     Raises:
-        pools.PoolError: the configured backend's pool could not be read, or the slot of a run closed here could not be
-            returned. The tick stops.
+        pools.PoolError: the configured backend's pool could not be read, or the slot of a ticket's run closed here
+            could not be returned. The tick stops.
     """
     ws = ctx.workspace
     found: list[tuple[str, pools.Pool, Sequence[pools.Slot]]] = []

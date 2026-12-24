@@ -723,7 +723,8 @@ def _reset(git: _Git, path: Path, commit: str, seeded: Iterable[str]) -> None:
     """Reset the slot at `path` to `commit`, detached: remove what seeding wrote, restore tracked files, drop untracked.
 
     Ignored files stay (`clean` without `-x`). The caller holds the pool's lock and found no process in the slot, so a
-    lock there is one a killed git left, and it is removed: git would refuse the slot until someone did.
+    lock there is one a killed git left, and it is removed: git would refuse the slot until someone did. A `git gc` run
+    elsewhere takes each worktree's `HEAD.lock` for a moment too, and losing that costs a reflog entry at most.
 
     Raises:
         PoolError: git could not reset the slot, or a lock in it could not be removed.
@@ -738,7 +739,8 @@ def _reset(git: _Git, path: Path, commit: str, seeded: Iterable[str]) -> None:
 def _drop_dead_locks(path: Path) -> None:
     link = hostgit.read_link(path)
     own = hostgit.own_git_dir(path, link) if link is not None else None
-    if own is None:
+    if link is None or own is None or hostgit.named_by_git_dir(path, link) != path:
+        # Another slot's git directory, whose locks may be a live git's there.
         return
     for name in _RESET_LOCKS:
         try:
