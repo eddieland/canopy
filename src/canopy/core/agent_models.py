@@ -51,13 +51,14 @@ if TYPE_CHECKING:
 #: A key of `[runtime.models]`: the role of canopy's it chooses a model for.
 type Role = Literal["worker", "planner", "reviewer", "overseer", "chore"]
 #: Each key of `[runtime.models]`, the role it chooses a model for, and the agents that role is, by the names the
-#: runtime runs them by: a worker is the public or the private one, and a task's run is the private one.
+#: runtime runs them by: a worker is the public or the private one, and a task's run is the private one; an
+#: exploration's round is a chore's run, on an agent of its own.
 AGENTS: Final[Mapping[Role, tuple[str, ...]]] = {
     "worker": (agents.WORKER, agents.PRIVATE_WORKER),
     "planner": (agents.PLANNER,),
     "reviewer": (agents.REVIEWER,),
     "overseer": (agents.OVERSEER,),
-    "chore": (agents.CHORE,),
+    "chore": (agents.CHORE, agents.EXPLORATION),
 }
 #: The directory of a workspace's state directory that holds each installed chore's runtime config directory, by the
 #: chore's name, with the agent `canopy chore install` copied for it (DESIGN §19).
@@ -137,7 +138,8 @@ def by_agent(models: Mapping[str, str], chores: Mapping[str, str] | None = None)
     `chores` is each chore's own `model`, by the chore's name, which its own copy of the chore's agent takes.
 
     Returns:
-        Each agent with a model, by its name: both workers for `worker`, and each chore's copy for its chore.
+        Each agent with a model, by its name: both workers for `worker`, the chores' and an exploration's round's for
+        `chore`, and each chore's copy for its chore.
     """
     found = {agent: parse(models[role]) for role, names in AGENTS.items() if role in models for agent in names}
     found.update({agents.chore_agent(chore): parse(model) for chore, model in (chores or {}).items()})

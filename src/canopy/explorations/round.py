@@ -1,10 +1,12 @@
 """`canopy _explore <round_id>`: one round of an exploration, from claiming its run to settling it (DESIGN §47).
 
-A round is a chore's run by the chore's definition, unchanged (TRUST_MODEL T6): canopy's chore agent, started in the
-exploration's desk, which holds only canopy's copies of the sources, with the chore's history server and no other of
-canopy's, on a prompt canopy wrote. Its one output is its `result` call. `settle` holds that to the rules in code,
-whatever the tool held it to while the agent ran, records what canopy keeps of it, and removes the copies; it is
-called on every exit path this process can see, and `settle_dead` settles the round of a process that is gone.
+A round is a chore's run by an agent of its own, `canopy-exploration`, which is denied every tool but its `result`
+(TRUST_MODEL T6). Its message is the prompt canopy wrote and then the sources' text, which canopy reads from its own
+copies and marks (`texts`); the copies go before the agent starts, so the desk it starts in is empty. It is given the
+chore's history server, which holds its `result`, and no other of canopy's. Its one output is its `result` call.
+`settle` holds that to the rules in code, whatever the tool held it to while the agent ran, records what canopy keeps
+of it, and removes the copies; it is called on every exit path this process can see, and `settle_dead` settles the
+round of a process that is gone.
 """
 
 from __future__ import annotations
@@ -14,7 +16,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
 
 from canopy.chores import history
-from canopy.chores import start as chore_start
 from canopy.core import (
     agent_env,
     chore_runs,
@@ -33,11 +34,13 @@ from canopy.core import (
 )
 from canopy.core.config import render_command
 from canopy.core.vocab import ChoreRunStatus
-from canopy.explorations import sources, start
+from canopy.explorations import sources, start, texts
 from canopy.infra import logs, procs, stopping
 from canopy.runtime import project_config, servers, stdout
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from canopy.core import records
     from canopy.core.context import Context
     from canopy.core.exploration_result import Report
@@ -182,8 +185,9 @@ def stop_running(ctx: Context, exploration_id: int) -> records.ExplorationRound 
 def run_env(ctx: Context, run_id: int, standing_path: Path) -> dict[str, str]:
     """The environment a round's agent runs with: a chore's, less canopy's reports, with its own result (§47).
 
-    The operator's commands refuse inside it (DESIGN §22). It is given the chore's history server alone, whose
-    `result` tool takes an exploration's report, held while the agent runs to the `Standing` at `standing_path`.
+    The operator's commands refuse inside it (DESIGN §22). It is given the chore's history server alone, whose history
+    its definition denies and whose `result` tool takes an exploration's report, held while the agent runs to the
+    `Standing` at `standing_path`.
 
     Returns:
         The variables to set on the agent's process.
@@ -235,28 +239,31 @@ def _work(
         when the harness decided it, a timeout.
 
     Raises:
-        SetupError: the chores' command runs another agent, runtime config at the desk or above it shadows one of
-            canopy's agents, or a git checkout encloses the desk.
+        SetupError: the chores' command is one no round runs, runtime config at the desk or above it shadows one of
+            canopy's agents, a git checkout encloses the desk, or a copy of a source is not what canopy copied.
     """
     run_id = run.id
     log_path = Path(run.log_path)
     prompt = start.prompt_file(log_path).read_text(encoding="utf-8")
     desk = sources.desk_of(ctx.state_dir, found.exploration_id)
     runtime = ctx.config.runtime
-    # The chore's own definition is merged with whatever runtime config its directory has (D044), and the runtime
+    # The round's own definition is merged with whatever runtime config its directory has (D044), and the runtime
     # reads project config from the directories above it too.
     here = desk.resolve()
     refused = project_config.refusal((here, *here.parents), version=runtime.version)
     if refused is not None:
         raise SetupError(refused)
     # `start.prepare` refuses these two first and leaves the exploration stuck; here they hold whoever started it.
-    if not chore_start.runs_chore_agent(runtime.chore_cmd):
-        raise SetupError(start.OTHER_AGENT)
+    try:
+        template = start.command(ctx.config)
+    except start.NotStarted as e:
+        raise SetupError(str(e)) from None
     checkout = project_config.enclosing_checkout(desk)
     if checkout is not None:
         raise SetupError(project_config.enclosed_message(desk, checkout, "an exploration's round"))
+    message = _message(prompt, desk, exploration_rounds.given_of(found))
     snapshot = definitions.ensure(ctx.state_dir, ctx.config)
-    rendered = render_command(runtime.chore_cmd, prompt, snapshot, f"{explorations.PREFIX}{found.exploration_id}")
+    rendered = render_command(template, message, snapshot, f"{explorations.PREFIX}{found.exploration_id}")
     argv = sandboxing.wrap(runtime, (), "chore", rendered.argv, snapshot)
     log.info("running exploration round", extra={"chore_run_id": run_id, "cmd": argv[0], "cwd": str(desk)})
     out.write("--- chore stdout ---\n")
@@ -324,3 +331,19 @@ def _work(
         said = f"reported a result canopy refused ({why})" if why is not None else run_result.MISSING
         return None, f"the round {said}", None
     return report, "", None
+
+
+def _message(prompt: str, desk: Path, given: Mapping[str, Mapping[str, str]]) -> str:
+    """Return a round's whole message, `prompt` and then the text of the files `given`, and remove the copies in `desk`.
+
+    Raises:
+        SetupError: a copy could not be read, or is not what canopy copied.
+    """
+    try:
+        section = texts.section(desk, given, result=run_result.tool_name(history.SERVER))
+    except (OSError, texts.ChangedError) as e:
+        # An error of the system names the file, and a file's name in a source is whatever anyone called it.
+        why = (e.strerror or type(e).__name__) if isinstance(e, OSError) else str(e)
+        raise SetupError(f"the text of its sources could not be read: {why}") from None
+    sources.clear(desk)
+    return f"{prompt.rstrip()}\n\n{section}"

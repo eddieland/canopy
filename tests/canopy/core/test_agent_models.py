@@ -330,6 +330,7 @@ def test_a_chore_with_a_model_of_its_own_runs_its_own_copy_of_the_chore_agent(ca
     cfg = config.load(canopy_env.root, canopy_env.user_file)
     assert agent_models.by_agent(cfg.runtime.models, {"triage": f"{OTHER}@low"}) == {
         agents.CHORE: Model(MODEL),
+        agents.EXPLORATION: Model(MODEL),
         "canopy-chore-triage": Model(OTHER, "low"),
     }
     template = agent_models.chore_template(cfg.runtime.chore_cmd, "triage", f"{OTHER}@low")

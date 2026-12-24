@@ -329,6 +329,7 @@ RENAMED: Final = {"bash": "shell", "task": "subagent", "write": "edit", "patch":
 #: tool added to canopy's list of them fails here until each agent's line says whether it is sent.
 SENT: Final = {
     "canopy-chore": ("glob", "grep", "read", "skill"),
+    "canopy-exploration": (),
     "canopy-overseer": ("glob", "grep", "read"),
     "canopy-planner": ("edit", "glob", "grep", "read", "skill", "write"),
     "canopy-reviewer": ("glob", "grep", "read", "skill"),

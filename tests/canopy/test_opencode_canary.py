@@ -37,8 +37,8 @@ path, must reach the worktree: OpenCode's search does not follow the links in a 
 one.
 
 A seventh asks OpenCode what it offers each of canopy's shipped agents (DESIGN §13), through a private
-`opencode serve`, which needs no model: that each is read without an error, and that the chore and the reviewer, which
-may push nothing, are offered no MCP server whole.
+`opencode serve`, which needs no model: that each is read without an error, that the chore and the reviewer, which may
+push nothing, are offered no MCP server whole, and that an exploration's round is offered nothing at all.
 
 An eighth is a worker's own copy of a skill (DESIGN §13), under OpenCode 2 alone, with canopy's plugin: a skill found
 outside the worker's directory, of which canopy made the run a copy, is named by its copy in the skill tool's result,
@@ -610,6 +610,11 @@ def test_opencode_says_what_it_offers_each_of_canopys_agents(tmp_path: Path) -> 
     for offer in found.agents:
         if offer.agent in {"canopy-chore", "canopy-reviewer"}:
             assert all(s.reach != "all" for s in offer.servers), offer
+        if offer.agent == "canopy-exploration":
+            # A round is offered nothing: its result tool's server is in its own run's config alone (TRUST_MODEL T6).
+            assert all(s.reach == "none" for s in offer.servers), offer
+            # `skill` may be listed, for a rule OpenCode adds after canopy's: with no skill to load it is not sent.
+            assert (set(offer.tools) - {"skill"}, offer.skills) == (set(), ()), offer
 
 
 ERROR_EVENT: Final = (

@@ -19,7 +19,7 @@ briefs that keep every rule against themselves: keys of their own, a leading ide
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Unpack
 
 from hypothesis import strategies as st
 
@@ -29,7 +29,7 @@ from canopy.core.exploration_result import Report, Standing
 from canopy.core.vocab import ChoreRunStatus, Confidence, RoundOutcome
 from canopy.explorations import round as exploration_round
 from canopy.explorations import start as exploration_start
-from tests.canopy.helpers import chore_reports, present
+from tests.canopy.helpers import present, reported, scripted
 
 if TYPE_CHECKING:
     import sqlite3
@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from canopy.core.context import Context
+    from tests.canopy.helpers import Behavior, Called
 
 #: A question an operator might open an exploration of.
 QUESTION: Final = "Why are the nightly builds slow, and what is the cheapest fix?"
@@ -387,7 +388,16 @@ def run_round(
 
 
 @contextmanager
-def round_reports(sent: Report) -> Iterator[None]:
-    """Until the block ends, the fake chore agent a round runs reports `sent` with its `result` tool."""
-    with chore_reports(sent.model_dump(mode="json", exclude_none=True)):
+def round_reports(
+    sent: Report | None,
+    *commands: list[str],
+    tools: Sequence[Called] = (),
+    **behavior: Unpack[Behavior],
+) -> Iterator[None]:
+    """Until the block ends, the fake agent a round runs reports `sent` with its `result` tool, or nothing if None.
+
+    It makes the calls `tools` names first. The fake holds no permission: what it could call here, the runtime refuses.
+    """
+    report = "" if sent is None else sent.model_dump(mode="json", exclude_none=True)
+    with scripted("EXPLORATION", reported(report, commands, tools), behavior):
         yield

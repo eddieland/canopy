@@ -28,9 +28,9 @@ page somebody would eventually find a creative use for. The shell is also where 
 Explorations are off until you turn them on. While `capacity.max_explorations` is 0, opening one records it and no
 round starts; the Explorations page, under [Work](/work) in the rail, says so in the panel at its top.
 
-Leave it at 0 for now. A round still runs as the agent your chores use, which can call the read tools of your MCP
-servers, so a line planted in a file could talk it into sending what it read to one of them. An agent of the rounds'
-own, closed to those servers, comes first.
+A round can't be talked into much, whatever a line planted in a file says. Its agent has one tool, the one that hands
+in its result: it can't open a file, run a command, search the web, or call your MCP servers. canopy puts the text of
+your sources in its message instead, and that message goes to your model provider, so name only files you'd send there.
 
 ## The list
 
@@ -81,4 +81,7 @@ canopy's words. A round that asked you something, or said it was done, shows its
 that, labelled as the round's: those words are a model's, not canopy's.
 
 **Sources** lists the files and directories you named, with how many files the newest round's copy held and how many
-it left out (hidden files, anything that isn't text, anything past a bound). A source canopy couldn't read says why.
+it left out (hidden files, anything that isn't text, anything past a bound). A round holds about 256 KiB of text, so
+with a larger source the line also says how many files the last round was given; the rest take their turn in later
+rounds, and a waiting file you name by its path in your advice goes first. A file too large for any round is counted as
+that: split it if it matters. A source canopy couldn't read says why.

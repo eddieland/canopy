@@ -377,6 +377,7 @@ Agent definitions ship in `agents/`:
   by name, and of GitHub, issue reads only when they are the tickets.
 - `canopy-chore`: no edits or subagents, and no shell but its own history; MCP write tools denied by name, and of the
   tracker's server, its read tools only, by name (§19).
+- `canopy-exploration`: no tool but its result, denied by one rule and not by name (§47).
 
 Every definition but the overseer's denies canopy's own tools, `canopy_*`; a chore's then allows its history, and the
 reviewer's and the planner's canopy's read-only git tools, each by exact name (§27).

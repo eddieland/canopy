@@ -20,6 +20,8 @@ PLANNER: Final = "canopy-planner"
 REVIEWER: Final = "canopy-reviewer"
 OVERSEER: Final = "canopy-overseer"
 CHORE: Final = "canopy-chore"
+#: An exploration's round (DESIGN §47): its definition denies every tool but its result, whatever config says.
+EXPLORATION: Final = "canopy-exploration"
 #: The agents whose definition takes, as its body, the fixed instructions of the prompt a run of it is started with,
 #: above the prompt's run marker (DESIGN §13): rendered into a snapshot for the run, so every run of one kind shares the
 #: system prompt the provider caches. Another agent gets the whole prompt as its message.

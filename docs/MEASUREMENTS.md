@@ -2142,3 +2142,29 @@ How long each report takes over a journal far larger than any real one yet, to f
 - `health` scans every decision four times for the refusals of two windows, most of its time over 7 days.
 - The rest grows with its window and is served by indexes: `tools` and `skills` look up each run's rows by its id, and
   `spend/breakdown` runs some 74 queries.
+
+## 2026-12-24: what an exploration's round is sent, on both runtime versions
+
+Whether the round's own agent, `canopy-exploration`, is closed as its definition says, and whether the runtime takes a
+message as long as a round's. Cited by M78.
+
+### Setup
+
+- OpenCode 1.19.6 and 2.6.7 from npm, each with a home of its own whose config allows every tool and has one more MCP
+  server, and a skill and a secret file beside it. A stand-in model that records each request and calls what a steered
+  agent would: a file read, a shell command, that server's tool, the chores' history, a result that claims a file the
+  round was not given, then a sound result.
+- One round each, started by canopy's own code: a source of nine files, one past the bound alone and one with planted
+  lines that name the secret file in each way OpenCode expands (`@path`, a command in backticks, `/init`).
+- OpenCode 1 ran on a copy of canopy's definitions without its plugin: in this container that version hung as it
+  loaded any plugin, an empty one too.
+
+### What it found
+
+- Every request offered the model one tool, `canopy_chore_result`, on both versions.
+- The four calls to anything else came back as calls to a tool that is not there. The result that claimed the file not
+  given was refused, with the reason, and the sound one was taken: the round made version 1 of the brief.
+- The message was 240,034 bytes and arrived whole, its last line canopy's. The planted lines were in it as text; the
+  secret and the skill were in no request.
+- `canopy agents` under OpenCode 2 lists the `skill` tool for the round's agent, and for the overseer, whose skills are
+  all denied too: the runtime adds a rule of its own after canopy's. The tool was in no request.

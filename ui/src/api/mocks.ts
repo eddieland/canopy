@@ -1259,12 +1259,22 @@ export const mockExploration: ExplorationDetail = {
     cadence: '1d',
     status_reason: null,
     sources: [
-        { name: 'notes', path: '/home/mock-operator/notes/checkout-drop', files: 38, left_out: 2, problem: null },
+        {
+            name: 'notes',
+            path: '/home/mock-operator/notes/checkout-drop',
+            files: 38,
+            left_out: 2,
+            given: 21,
+            too_large: 1,
+            problem: null,
+        },
         {
             name: 'tickets',
             path: '/home/mock-operator/exports/support-tickets',
             files: null,
             left_out: null,
+            given: null,
+            too_large: null,
             problem: null,
         },
     ],

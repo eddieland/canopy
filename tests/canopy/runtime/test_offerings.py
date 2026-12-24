@@ -144,7 +144,7 @@ def test_canopy_agents_says_which_agents_keep_a_server_out_of_their_own_runs(
     assert main(["agents", "--json"]) == 0
     found = json.loads(capsys.readouterr().out)
     assert found["disabled_servers"] == []
-    off = {agent: ["github"] for agent in ("canopy-planner", "canopy-reviewer", "canopy-overseer", "canopy-chore")}
+    off = {agent: ["github"] for agent in definitions.agent_names() if "worker" not in agent}
     assert found["mcp_servers_off"] == off
     assert main(["agents"]) == 0
     out = capsys.readouterr().out

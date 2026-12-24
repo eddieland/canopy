@@ -1,10 +1,11 @@
 """Starting an exploration's round (DESIGN §47): what is due, the guards in code, and the round's prompt."""
 
 import errno
+import json
 from collections.abc import Collection, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 from unittest import mock
 
 import pytest
@@ -14,7 +15,8 @@ from canopy.core import chore_runs, exploration_rounds, explorations, records
 from canopy.core.context import Context
 from canopy.core.exploration_brief import Brief
 from canopy.core.vocab import ChoreRunStatus, ExplorationStatus
-from canopy.explorations import sources, start
+from canopy.explorations import round as exploration_round
+from canopy.explorations import sources, start, texts
 from canopy.infra import logs, procs
 from canopy.runtime.implementation import Version
 from tests.canopy.exploration_helpers import (
@@ -236,7 +238,7 @@ def test_no_round_starts_while_the_chores_command_runs_another_agent(
     tmp_path: Path,
     spawned: list[list[str]],
 ) -> None:
-    """A round's reach is `canopy-chore`'s: an agent of the operator's may hold a shell, so none is given a round."""
+    """A round takes `canopy-chore`'s place in it: an operator's own agent may come with a setup of its own."""
     cmd = context(scenario.env).config.runtime.chore_cmd
     scenario.configures(runtime={"chore_cmd": cmd.replace("canopy-chore", "my-agent")})
     ctx = allowed(scenario)
@@ -245,3 +247,67 @@ def test_no_round_starts_while_the_chores_command_runs_another_agent(
     assert (spawned, explorations.rounds_of(ctx.conn, exploration.id)) == ([], [])
     found = present(explorations.get(ctx.conn, exploration.id))
     assert (found.status, found.status_reason) == (ExplorationStatus.STUCK, start.OTHER_AGENT)
+
+
+def test_no_round_starts_while_the_chores_command_passes_the_prompt_as_an_argument(
+    scenario: Scenario,
+    tmp_path: Path,
+    spawned: list[list[str]],
+) -> None:
+    """Every process on the machine reads an argument, and one is too short for the sources' text (D023)."""
+    scenario.configures(runtime={"chore_cmd": f"{context(scenario.env).config.runtime.chore_cmd} {{prompt}}"})
+    ctx = allowed(scenario)
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES))
+    assert start_due(ctx) == []
+    assert spawned == []
+    found = present(explorations.get(ctx.conn, exploration.id))
+    assert (found.status, found.status_reason) == (ExplorationStatus.STUCK, start.PROMPT_ARGUMENT)
+
+
+def shown_sources(prompt: str) -> list[dict[str, Any]]:
+    """The sources a round's prompt lists, from the last block of JSON in it."""
+    found: list[dict[str, Any]] = json.loads(prompt.rsplit("```json\n", 1)[1].split("\n```", 1)[0])
+    return found
+
+
+def test_a_file_past_the_bound_is_named_and_the_rest_comes_round(ctx: Context, tmp_path: Path) -> None:
+    """Every file a round was not given is in its prompt by name, and the next round is given what waited."""
+    files = {"a.md": "a" * 60, "b.md": "b" * 60, "whole.md": "w" * 400}
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, files))
+    with mock.patch.object(texts, "MAX_TEXT_BYTES", 120):
+        one = start.prepare(ctx, exploration, tick_id=None)
+        exploration_round.settle(ctx, one.round.id, None)
+        two = start.prepare(ctx, exploration, tick_id=None)
+    [shown] = shown_sources(one.prompt)
+    assert {k: shown[k] for k in ("files", "given", "fresh", "waiting", "too_large")} == {
+        "files": 3,
+        "given": 1,
+        "fresh": ["a.md"],
+        "waiting": ["b.md"],
+        "too_large": ["whole.md"],
+    }
+    # A read or a piece of evidence of a file it was not given is refused: canopy gave it no text of that file.
+    assert {path for held in one.standing.sources.values() for path in held} == {"a.md"}
+    [shown] = shown_sources(two.prompt)
+    assert (shown["fresh"], shown["waiting"], shown["too_large"]) == (["b.md"], ["a.md"], ["whole.md"])
+
+
+def test_files_past_what_the_prompt_names_are_counted(ctx: Context, tmp_path: Path) -> None:
+    files = {f"{n:03}.md": "x" * 60 for n in range(start.MAX_NOT_GIVEN + 8)}
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, files))
+    with mock.patch.object(texts, "MAX_TEXT_BYTES", 120):
+        [shown] = shown_sources(start.prepare(ctx, exploration, tick_id=None).prompt)
+    assert (len(shown["waiting"]), shown["waiting_more"]) == (start.MAX_NOT_GIVEN, 7)
+
+
+def test_an_exploration_whose_every_file_is_past_the_bound_is_stuck(ctx: Context, tmp_path: Path) -> None:
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES))
+    with mock.patch.object(texts, "MAX_TEXT_BYTES", 10), pytest.raises(start.NotStarted):
+        start.prepare(ctx, exploration, tick_id=None)
+    found = present(explorations.get(ctx.conn, exploration.id))
+    assert (found.status, found.status_reason) == (
+        ExplorationStatus.STUCK,
+        "no file of its sources fits the 256 KiB of text a round is given",
+    )
+    assert explorations.rounds_of(ctx.conn, exploration.id) == []
+    assert not (sources.desk_of(ctx.state_dir, exploration.id) / sources.SOURCES_DIR).exists()

@@ -8,7 +8,7 @@ or weeks, round by round, in a brief it keeps and revises. Sections are numbered
 ## 47. Explorations
 
 REQUIREMENTS R31, ROADMAP M78: stage 1 is built, off until the operator raises `capacity.max_explorations`, which
-waits for a round's own agent definition (Open, below).
+waits for their live check.
 
 An **exploration** is a question the operator opens in their own words, with the sources to read, how often to work,
 a budget, and when to stop. canopy works it in **rounds**, one agent run each, and keeps a **brief**: what it thinks
@@ -40,19 +40,22 @@ cost has reached its dollar bound, is spent, and starts no round until the opera
 reported no cost still counts as a round, so the bound in rounds is the one that always holds. A round a guard
 holds waits.
 
-A round is a chore's run (§19) in every way its lifecycle cares about: canopy's chore agent, unchanged, started
-detached in a directory of the exploration's own, with a timeout and no lease, branch, or push, counted within
-`capacity.max_chores`, and closed by reconcile when its process dies. So a round has the chore's reach and no more:
-no edit, shell, or web tool (D077), and its only output is its result (D133). TRUST_MODEL T6 says what that reach
-still leaves. Rejected: a run table of the rounds' own, a member of every closed list of run tables for a lifecycle
-the chore's run already has.
+A round is a chore's run (§19) in every way its lifecycle cares about: the chores' command, started detached in a
+directory of the exploration's own, with a timeout and no lease, branch, or push, counted within `capacity.max_chores`,
+and closed by reconcile when its process dies. Its agent is its own, `canopy-exploration`, whose one tool is its result
+(D133): a round reads the operator's own files, so nothing it could call may carry what it read anywhere (TRUST_MODEL
+T6). Rejected: a run table of the rounds' own, a member of every closed list of run tables for a lifecycle the chore's
+run already has.
 
 A **source**, in stage 1, is a file or a directory the operator names. Before each round canopy copies each one,
-within bounds, into that directory, records what it copied by content, and removes the copies when the round ends:
-the agent is given the copies, never the operator's files. What does not fit, and what is not plain text, is left
-out and counted, and the round is told, so a cut never reads as the whole. A source that cannot be read is named to
-the round and shown with the exploration; when none can, no run starts and the exploration is stuck. The agent
-never chooses what is copied.
+within bounds, into that directory, records what it copied by content, puts the copies' text into the round's message,
+marked as somebody else's, and removes them before the agent starts. One message holds only so much text, so canopy
+gives a round whole files, those earlier rounds were given least first, and names or counts for it every file it was
+not given: a cut never reads as the whole, and a source larger than one round is read over several. Rejected: a tool
+that returns the copies by name, a second tool for the agent to be steered through, until one round's text proves too
+little. What is not plain text, and what is past the bounds of the copy, is left out and counted. A source that cannot
+be read is named to the round and shown with the exploration; when none can, no run starts and the exploration is stuck.
+The agent never chooses what is copied.
 
 Each round takes one step of its own choosing, the most valuable it sees, and says which and why, on a prompt of
 canopy's own that sets the operator's words apart from everything else, which is data.
@@ -74,7 +77,7 @@ Each rule answers one way an exploration goes wrong:
   a new candidate under a new name, which the digest shows as added, so nothing returns quietly. A leading idea
   that keeps going back to one it left leaves the exploration stuck.
 - **Drift.** The question is canopy's line, never part of what a round revises. Every piece of evidence cites a
-  file of a named source that some round reported reading, and a reported read is of a file canopy copied for that
+  file of a named source that some round reported reading, and a reported read is of a file whose text canopy gave that
   round.
 - **Bloat.** Each part is bounded, and so is the whole. Near the bound, a round that revises it must
   leave it smaller; dead ends may then leave the brief, their names still remembered.
@@ -122,10 +125,8 @@ versions, the rounds, and what they cost stay to read.
 ### Trust model changes
 
 TRUST_MODEL T1, T3, T6, and §7 hold them, each added with the code that makes it true (ROADMAP M78). The one to
-read first is T6: a round has the chore's residual, which weighs more where it reads the operator's own files.
+read first is T6: what a round reaches, and the one place its sources' text goes.
 
 ### Open
 
-ROADMAP M78 holds the stages after this one, and what the operator has yet to settle. One comes before anybody raises
-`capacity.max_explorations`: an agent definition of the round's own, closed to every tool but its result, in place of
-the chore's.
+ROADMAP M78 holds the stages after this one, and what the operator has yet to settle.

@@ -129,8 +129,8 @@ def test_a_read_names_a_file_that_is_there() -> None:
     assert refusal(elsewhere, standing()) == "`reads[1].source` names none of this exploration's sources: `docs`"
     made_up = revised(FIRST, reads=reads("notes/a.md", "notes/made-up.md"))
     assert refusal(made_up, standing()) == (
-        "`reads[1].path` names no file of the source `docs` as this round has it: a read is a file your message "
-        "lists, by its path there"
+        "`reads[1].path` names no file of the source `docs` this round was given: a read is a file whose text "
+        "your message holds, by its path there"
     )
     # A failed round's reads are held to it too: what it read is recorded.
     assert refusal(report("failed", summary="Could not.", reads=reads("nope.md")), standing()) is not None
@@ -394,7 +394,7 @@ def test_the_first_rule_broken_is_the_one_named() -> None:
     )
     story: list[tuple[dict[str, object], str | None]] = [
         ({"summary": "x\u200by", "reads": reads("nope.md"), "brief": dropped}, "`summary` cannot be kept"),
-        ({"summary": "Read."}, "`reads[0].path` names no file of the source `docs` as this round has it"),
+        ({"summary": "Read."}, "`reads[0].path` names no file of the source `docs` this round was given"),
         ({"reads": reads("log.txt")}, "the operator's advice 12 has no answer"),
         (
             {"answers": [{"advice": 12, "answer": "Did it."}]},

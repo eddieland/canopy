@@ -216,6 +216,8 @@ def _sources(found: records.Exploration, latest: records.ExplorationRound | None
                 path=conversation.printable(source.path),
                 files=_count(copy.get("files")),
                 left_out=_count(copy.get("left_out")),
+                given=_length(copy.get("given")),
+                too_large=_length(copy.get("too_large")),
                 problem=_flat(problem) if isinstance(problem, str) and problem else None,
             ),
         )
@@ -235,6 +237,10 @@ def _snapshot(text: str) -> dict[str, dict[str, object]]:
 
 def _count(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _length(value: object) -> int | None:
+    return len(value) if isinstance(value, list) else None
 
 
 def _costs(conn: sqlite3.Connection, exploration_id: int) -> dict[int, float | None]:

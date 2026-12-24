@@ -37,6 +37,9 @@ from tests.canopy.helpers import APPROVE, OPERATOR_HOME, TRACKER_POSTS, permissi
 from tests.conftest import CanopyEnv
 
 PROMPT_MARKER: Final = "<!-- canopy: overseer prompt -->\n"
+#: The agents whose definition names each tool it denies: an exploration's round denies them all by one rule, which
+#: `test_a_rounds_agent_reaches_no_tool_but_its_result` holds to more than these.
+NAMING_AGENTS: Final = [name for name in runtime_definitions.agent_names() if name != agents.EXPLORATION]
 SKILL_MARKER: Final = "    # canopy: skill rule\n"
 
 
@@ -101,7 +104,7 @@ def test_the_snapshots_digest_changes_with_its_plugins(tmp_path: Path) -> None:
     assert (changed / "plugins" / "canopy.js").read_text().endswith("// changed\n")
 
 
-@pytest.mark.parametrize("name", runtime_definitions.agent_names())
+@pytest.mark.parametrize("name", NAMING_AGENTS)
 def test_no_agent_has_web_tools(name: str) -> None:
     # Fetched and searched pages are text anyone can shape (TRUST_MODEL T1, D077), and code mode's code can fetch them.
     # Scalars, so a repository's config cannot loosen them (D044).
@@ -110,7 +113,7 @@ def test_no_agent_has_web_tools(name: str) -> None:
         assert f"\n  {tool}: deny\n" in frontmatter
 
 
-@pytest.mark.parametrize("name", runtime_definitions.agent_names())
+@pytest.mark.parametrize("name", NAMING_AGENTS)
 def test_no_agent_is_sent_the_runtimes_question_tool(canopy_env: CanopyEnv, name: str) -> None:
     # It waits on a person at the session, and a run has none: an agent asks the operator through canopy.
     frontmatter = (resources.agents_dir() / f"{name}.md").read_text().split("---")[1]
@@ -135,7 +138,7 @@ def test_the_operator_skill_is_not_in_the_snapshot(tmp_path: Path) -> None:
     assert names
 
 
-@pytest.mark.parametrize("agent", runtime_definitions.agent_names())
+@pytest.mark.parametrize("agent", NAMING_AGENTS)
 def test_no_agent_is_offered_the_operator_skill(canopy_env: CanopyEnv, agent: str) -> None:
     # The operator may install it where OpenCode finds skills for every agent, canopy's too (DESIGN §13).
     frontmatter = resources.operator_skill().read_text().split("---")[1]
@@ -803,6 +806,40 @@ def test_the_chores_agent_reports_through_its_history_server(canopy_env: CanopyE
     ruleset = _ruleset(canopy_env, agents.CHORE)
     assert _opencode_action(ruleset, run_result.tool_name(history.SERVER), "*") == "allow"
     assert _opencode_disabled(ruleset, run_result.tool_name(cards.SERVER))
+
+
+#: What an exploration's round must not reach, as the runtime names each tool or asks for it: the built-in tools of
+#: both versions and what they ask besides, the tools that read an MCP server's resources, one a later version may add,
+#: and tools of a server of the operator's, of one named like canopy's, and of its own that serves the chores' history.
+CLOSED_TO_A_ROUND: Final = (
+    *("read", "list", "glob", "grep", "lsp", "edit", "write", "patch", "apply_patch", "bash", "shell"),
+    *("task", "subagent", "skill", "question", "todowrite", "todoread", "webfetch", "websearch", "codesearch"),
+    *("execute", "batch", "plan_enter", "plan_exit", "external_directory", "doom_loop", "invalid"),
+    *("list_mcp_resources", "read_mcp_resource", "a_tool_of_tomorrow"),
+    *("notes_search", "slack_post_message", "louvre_artifact_publish", "canopy_result", "canopy_run_result"),
+    *("canopy_chore_history", "canopy_chore_result2", "canopy_chore2_result", "xcanopy_chore_result"),
+)
+
+
+@pytest.mark.parametrize("provider", ["github", "jira"])
+def test_a_rounds_agent_reaches_no_tool_but_its_result(canopy_env: CanopyEnv, provider: str) -> None:
+    """TRUST_MODEL T6: a source can steer a round, so nothing it could call carries what it read anywhere (DESIGN §47).
+
+    The rules hold after any of the operator's own, whatever they allow, since the last that matches wins (D021).
+    """
+    _set_provider(canopy_env, provider)
+    _publish(canopy_env)
+    allowed = [("*", "*", "allow"), *((tool, "*", "allow") for tool in CLOSED_TO_A_ROUND)]
+    for operators in (allowed[:0], allowed):
+        ruleset = [*operators, *_ruleset(canopy_env, agents.EXPLORATION)]
+        everything = {*CLOSED_TO_A_ROUND, *GITHUB_TOOLS, *CANOPY_TOOLS, *STORE_TOOLS}
+        assert {tool for tool in everything if not _opencode_disabled(ruleset, tool)} == set()
+        assert not _opencode_disabled(ruleset, run_result.tool_name(history.SERVER))
+    # Nothing canopy renders for a tracker, a store, or anything else is added to it.
+    assert _ruleset(canopy_env, agents.EXPLORATION) == [
+        ("*", "*", "deny"),
+        (run_result.tool_name(history.SERVER), "*", "allow"),
+    ]
 
 
 @pytest.mark.parametrize("provider", ["github", "jira"])
@@ -1626,7 +1663,7 @@ MODEL_ROLES: Final = [
     ("planner", (agents.PLANNER,)),
     ("reviewer", (agents.REVIEWER,)),
     ("overseer", (agents.OVERSEER,)),
-    ("chore", (agents.CHORE,)),
+    ("chore", (agents.CHORE, agents.EXPLORATION)),
 ]
 
 
