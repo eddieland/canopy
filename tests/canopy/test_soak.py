@@ -17,6 +17,7 @@ from typing import Any, Final
 from unittest import mock
 
 import pytest
+from _pytest.mark import ParameterSet
 
 from canopy.core import conversation, db, dead_runs, recorded_runs
 from canopy.core.context import Context
@@ -73,6 +74,16 @@ def test_a_tick_interrupted_after_a_spawn_leaves_the_run_its_slot(settings: Sett
 
 def test_a_run_whose_tick_was_killed_after_its_spawn_gets_its_decision(settings: Settings) -> None:
     held = machine.play([Step((FILES,)), Step((Event("tick_dies", ("spawn",)),)), Step()], settings)
+    assert held.ok, str(held)
+
+
+@pytest.mark.parametrize("since", [(), (Event("ends", (0, "")),)], ids=["left alone", "stopped before the next tick"])
+def test_a_run_that_died_with_its_tick_before_it_claimed_its_row_gets_its_decision(
+    since: tuple[Event, ...],
+    settings: Settings,
+) -> None:
+    both = Step((Event("worker", ("crashes",)), Event("tick_dies", ("spawn",))))
+    held = machine.play([Step((FILES,)), both, Step(since), Step()], settings)
     assert held.ok, str(held)
 
 
@@ -519,13 +530,7 @@ def test_the_machine_sees_a_guard_taken_out(
 
 #: The shortest plan that shows each open finding, by its issue. Fixed, its test passes, which fails it here: the
 #: invariant then joins the rest (`invariants.py`), and the plan the tests above.
-FINDINGS: Final = [
-    pytest.param(
-        2876,
-        [Step((FILES,)), Step((Event("worker", ("crashes",)), Event("tick_dies", ("spawn",)))), Step()],
-        id="a run that died with its tick, before it claimed its row, has no decision",
-    ),
-]
+FINDINGS: Final[list[ParameterSet]] = []
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason="an open finding")

@@ -141,7 +141,8 @@ def _settled(ctx: Context, recorded: records.RecordedRun) -> bool:
     match recorded.kind:
         case RecordedKind.DISPATCH:
             run = db.get_run(ctx.conn, recorded.run_id)
-            if run is None or not _spawned(run):
+            # A `stop --now` since the tick died has closed the run and removed its lifelock's file.
+            if run is None or not (_spawned(run) or run.stop_asked_at is not None):
                 return False
             tools.settle_dispatch(ctx, recorded, run)
         case RecordedKind.REVIEW | RecordedKind.REVISION:
@@ -164,12 +165,17 @@ def _settled(ctx: Context, recorded: records.RecordedRun) -> bool:
 
 
 def _spawned(run: records.Run | records.ReviewRun | records.ChoreRun) -> bool:
-    """Whether `run`'s own process was spawned: one claimed the run, or holds its lifelock and has yet to claim it.
+    """Whether `run`'s own process was spawned: one claimed the run, or its lifelock's file is there, held or not.
+
+    `procs.spawn` makes that file just before the process and removes it if none starts, and this is asked before
+    reconcile closes the run, so one nothing holds is of a process that died before it claimed the run. A tick killed
+    between the two leaves the file with no process: that run reads as started and crashed, and waits on the operator as
+    any crashed run does.
 
     Returns:
         True if it was, though it may have ended since.
     """
-    return run.pid is not None or procs.running(Path(run.log_path), run.pid)
+    return run.pid is not None or procs.lifelock(Path(run.log_path)).exists()
 
 
 class _Watch:

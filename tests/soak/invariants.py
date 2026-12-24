@@ -203,10 +203,11 @@ def no_recorded_run_outlives_its_tick(world: World) -> Iterator[str]:
             yield f"recorded run {row['id']} is {row['status']} with closed_at {row['closed_at']}"
 
 
-def _undecided(world: World) -> Iterator[tuple[sqlite3.Row, str]]:
-    """Each run no decision of its tick names as started, once that tick is over, and what is wrong."""
+@invariant("DESIGN §40; TRUST_MODEL: `decisions` is a complete log of what the loop did and why")
+def every_run_has_its_decision(world: World) -> Iterator[str]:
+    """Each run has the decision that started it, one a killed tick started once the next tick has recorded it."""
     query = """
-        SELECT r.id, r.kind, r.ticket_key, r.tick_id, r.pid IS NULL AND t.status = 'abandoned' AS unseen
+        SELECT r.id, r.kind, r.ticket_key, r.tick_id
         FROM runs r JOIN ticks t ON t.id = r.tick_id
         WHERE t.status != 'running' AND NOT EXISTS (
             SELECT 1 FROM decisions d WHERE d.tick_id = r.tick_id AND d.ticket_key = r.ticket_key
@@ -214,18 +215,7 @@ def _undecided(world: World) -> Iterator[tuple[sqlite3.Row, str]]:
         )
     """
     for row in rows(world, query):
-        yield row, f"run {row['id']}, a {row['kind']} of {row['ticket_key']}, has no decision in tick {row['tick_id']}"
-
-
-@invariant("DESIGN §40; TRUST_MODEL: `decisions` is a complete log of what the loop did and why")
-def every_run_has_its_decision(world: World) -> Iterator[str]:
-    """Each run has the decision that started it, one a killed tick started once the next tick has recorded it."""
-    yield from (why for row, why in _undecided(world) if not row["unseen"])
-
-
-@invariant("DESIGN §40: the next tick finishes the record of each run a killed tick had spawned", finding=2876)
-def a_run_that_never_claimed_its_row_has_its_decision(world: World) -> Iterator[str]:
-    yield from (why for row, why in _undecided(world) if row["unseen"])
+        yield f"run {row['id']}, a {row['kind']} of {row['ticket_key']}, has no decision in tick {row['tick_id']}"
 
 
 @invariant("DESIGN §7, §8: a dispatch's cursors move only once its worker has started; any other move is a decision")
