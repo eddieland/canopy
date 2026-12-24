@@ -618,11 +618,6 @@ reading guide (M81) would give context before findings, name reasons rather than
 
 ### In code today
 
-- **`_run` imports from the repository root.** `runs/dispatch.py` spawns `python -m canopy _run` with the repository
-  root as cwd, so a top-level `inspect.py`, `sqlite3/`, or `canopy/` there shadows canopy's imports. A branch a worker
-  wrote, checked out in the main checkout, would run on the host outside any sandbox. Hermes hit this: a workspace
-  `inspect.py` crashed every dispatch ([#126896](https://github.com/NousResearch/hermes-agent/pull/126896)), and an
-  open Hermes PR proposes `python -P`.
 - **An `implement` run that commits nothing is recorded as the worker reports it.** `_ensure_pushed` in
   `runs/worker.py` treats "no new commits" as pushed, and nothing checks HEAD, the result's branch, or a dirty tree, so
   a worker that says `done` is recorded `done`. With no branch on origin the ticket derives as `ready` again (§7) and

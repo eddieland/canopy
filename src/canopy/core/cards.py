@@ -29,7 +29,6 @@ import os
 import re
 import shutil
 import sqlite3
-import sys
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -50,7 +49,7 @@ from pydantic import (
 
 from canopy.core import db, items, records, sql
 from canopy.core.vocab import ReviewRunStatus, RunStatus
-from canopy.infra import text
+from canopy.infra import procs, text
 from canopy.runtime import servers
 
 if TYPE_CHECKING:
@@ -60,9 +59,8 @@ if TYPE_CHECKING:
 #: `canopy_run_status`.
 SERVER: Final = "canopy_run"
 TOOL: Final = "status"
-#: How the runtime starts the server: this interpreter's canopy, which `-P` keeps off the working directory's modules
-#: (TRUST_MODEL T7).
-SERVER_COMMAND: Final = (sys.executable, "-P", "-m", "canopy", "_mcp", "--status")
+#: How the runtime starts the server.
+SERVER_COMMAND: Final = (*procs.CANOPY, "_mcp", "--status")
 #: A run's CANOPY_RUN_ID that names a run keeping a card: a worker's or a planner's id, a review's, `review-7`, or a
 #: one-off task's, `task-3`.
 RUN_ID_RE: Final = re.compile(r"(?:review-|task-)?[0-9]{1,18}")

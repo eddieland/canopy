@@ -14,7 +14,6 @@ from __future__ import annotations
 import contextlib
 import os
 import signal
-import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -98,8 +97,7 @@ def start(runner: procs.Runner, root: Path, state_dir: Path, loop_args: Sequence
         raise DaemonError(f"another canopy loop is running on {state_dir}; stop it first")
     log_path = current.log_path
     offset = log_path.stat().st_size if log_path.exists() else 0
-    # The interpreter that runs this canopy, as dispatch starts `_run` (DESIGN §5): PATH may name another canopy.
-    argv = [sys.executable, "-m", "canopy", "loop", *loop_args]
+    argv = [*procs.CANOPY, "loop", *loop_args]
     try:
         pid = runner.spawn(argv, cwd=root, log_path=log_path)
     except procs.ProcError as e:

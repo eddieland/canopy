@@ -696,7 +696,7 @@ def test_a_review_whose_process_started_keeps_its_slot_whatever_is_raised_after(
         assert not overseer_calls(reviews(head(git_pool)), runner=runner).error
         with mock.patch.object(db, "claim_run", autospec=True, side_effect=error), pytest.raises(type(error)):
             tick_starts(runner)
-    assert runner.spawned == [(sys.executable, "-m", "canopy", "_review", "1")]
+    assert runner.spawned == [(*procs.CANOPY, "_review", "1")]
     assert present(review_runs.get_review_run(conn, 1)).status == "running"
     assert pool_statuses(treehouse_state) == ["leased", "available"]
 

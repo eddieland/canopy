@@ -47,6 +47,20 @@ def test_python_m_canopy_answers_version_as_the_console_script_does() -> None:
     assert result.stdout == f"canopy {distribution.version()}\n"
 
 
+@pytest.mark.parametrize("name", ["json.py", "canopy/__init__.py"])
+def test_canopy_started_in_a_workspace_loads_no_file_of_it(tmp_path: Path, name: str) -> None:
+    planted = tmp_path / name
+    planted.parent.mkdir(exist_ok=True)
+    planted.write_text("raise SystemExit('loaded from the workspace')\n")
+    # `--help` loads the whole command line. Python itself, asked without `-P`, does load the file.
+    runner = procs.SubprocessRunner()
+    unsafe = runner.run([sys.executable, "-m", "canopy", "--help"], cwd=tmp_path)
+    assert "loaded from the workspace" in unsafe.stderr
+    started = runner.run([*procs.CANOPY, "--help"], cwd=tmp_path)
+    assert started.ok, started.stderr
+    assert started.stdout.startswith("Usage: ")
+
+
 @pytest.mark.parametrize("argv", [["--help"], ["--version", "--help"], ["--help", "--version"]])
 def test_the_console_script_hands_anything_but_version_alone_to_the_cli(
     capsys: pytest.CaptureFixture[str],

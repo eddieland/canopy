@@ -62,7 +62,7 @@ from canopy.core import (
     run_inbox,
     run_result,
 )
-from canopy.infra import logs, tracing
+from canopy.infra import logs, procs, tracing
 from canopy.loop import acts, chore_tools, observation_tools, readback, review_tools, status_report, tools, waiting
 from canopy.runs import epic_run, task_run, worker
 
@@ -70,15 +70,12 @@ if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
     from canopy.core.context import Context
-    from canopy.infra import procs
 
 #: The overseer's server, as its inline config names it, and as the server names itself: the runtime puts it before each
 #: tool's name, `canopy_dispatch`, and no workspace config may name a server so (DESIGN §13).
 SERVER: Final = "canopy"
-#: How the runtime starts the server for the overseer, and how a tick checks it starts (DESIGN §6): this interpreter's
-#: canopy. `-P` keeps the working directory, the workspace root, off the import path, so no file a workspace holds can
-#: stand in for canopy's own modules (TRUST_MODEL T7).
-COMMAND: Final = (sys.executable, "-P", "-m", "canopy", "_mcp")
+#: How the runtime starts the server for the overseer, and how a tick checks it starts (DESIGN §6).
+COMMAND: Final = (*procs.CANOPY, "_mcp")
 #: How a call opens the workspace: a context whose journal closes when the block ends.
 type Opener = Callable[[], AbstractContextManager[Context]]
 #: What a tool's call answers with: its text, with its result when it has one.

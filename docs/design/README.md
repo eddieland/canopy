@@ -256,8 +256,8 @@ ui/              the web UI (D079): a Vite and React app, its own rules in ui/AG
 `prompts/`, `personas/`, `agents/`, `skills/`, and `operator-skill/` live under `.agents/` in this repository; the
 wheel bundles them with `migrations/` and the built UI. canopy installs from PyPI as `eddieland-canopy` with
 `uv tool install` (D046), which puts `canopy` and every shipped workspace member's script on `PATH`. Dispatch, chores,
-and reviews start their detached processes via `sys.executable -m canopy`, so whatever runs canopy must be an
-interpreter that imports it.
+and reviews start their detached processes via `sys.executable -P -m canopy`, so whatever runs canopy must be an
+interpreter that imports it, and no file in the workspace's root stands in for a module canopy imports.
 
 Where later work goes:
 

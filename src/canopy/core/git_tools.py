@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import fnmatch
 import re
-import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Annotated, Final, Self
@@ -95,9 +94,8 @@ _PATCH_HEADER: Final = "diff --git "
 REVISION_RE: Final = re.compile(r"(?!.*\.\.)[A-Za-z0-9@][A-Za-z0-9_./~^@{}+-]{0,199}")
 #: How the planner and the reviewer name a checkout to read: as its repository is named, or the reviewer's `checkout`.
 NAME_RE: Final = config.REPO_NAME_RE
-#: How the runtime starts the server, before the checkouts it reads: this interpreter's canopy, which `-P` keeps off
-#: the working directory's modules (TRUST_MODEL T7).
-SERVER_COMMAND: Final = (sys.executable, "-P", "-m", "canopy", "_mcp")
+#: How the runtime starts the server, before the checkouts it reads.
+SERVER_COMMAND: Final = (*procs.CANOPY, "_mcp")
 #: The flags before git's subcommand, over `hostgit.argv`'s, which turn hooks and the filesystem monitor off. No pager,
 #: no replace refs, which a worker can write to the pool's shared refs, and pathspecs taken as they are written. Every
 #: transport is refused: a promisor remote in the repository's config would otherwise fetch a missing object.
