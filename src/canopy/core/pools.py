@@ -144,6 +144,46 @@ class Pool(Protocol):
         ...
 
 
+def holds(pool: Pool, lease_id: str) -> bool:
+    """Whether lease `lease_id` holds a slot of `pool` now.
+
+    Slots are leased under the dispatch lock, so the answer lasts while the caller holds it.
+
+    Returns:
+        True if so.
+
+    Raises:
+        PoolError: the pool cannot be read.
+    """
+    return any(slot.lease_id == lease_id for slot in pool.status())
+
+
+def held_by_another(pool: Pool, path: Path, lease_id: str) -> bool:
+    """Whether the slot at `path` is someone else's now, as `leased_to_another` says of the slots `pool` lists.
+
+    Returns:
+        True if so, and nothing in it may be touched. False when the pool cannot be read: the slot is then taken for
+        the run's own, as it nearly always is, and is tidied.
+    """
+    try:
+        return leased_to_another(pool.status(), path, lease_id)
+    except PoolError:
+        return False
+
+
+def leased_to_another(slots: Collection[Slot], path: Path, lease_id: str) -> bool:
+    """Whether the pool that lists `slots` has the one at `path` leased, and none under lease `lease_id`.
+
+    One the pool lists as free is nobody's, and one it does not list may still be the run's, moved or not mounted.
+
+    Returns:
+        True if so.
+    """
+    if any(slot.lease_id == lease_id for slot in slots):
+        return False
+    return any(slot.path == path and bool(slot.lease_id or slot.lease_holder) for slot in slots)
+
+
 def gone_back(slots: Collection[Slot], path: Path, lease_id: str) -> bool:
     """Whether the slot at `path` went back to its pool, which lists `slots`, since lease `lease_id` held it.
 
