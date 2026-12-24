@@ -239,9 +239,12 @@ def present[T](value: T | None) -> T:
 def in_tick(conn: sqlite3.Connection, *, dry_run: bool = False, ends_ok: bool = False) -> Iterator[int]:
     """Start a tick and act inside it, as the overseer does: CANOPY_TICK_ID names it until the block ends.
 
-    With `ends_ok`, the tick ends ok as the block does, as one whose overseer finished; without it, it is still running.
+    The tick has read the journal as it stands, as a real one has before its overseer runs, so every message sent before
+    the block was shown to it. With `ends_ok`, it ends ok as the block does, as one whose overseer finished; without it,
+    it is still running.
     """
     tick_id = db.start_tick(conn, dry_run=dry_run)
+    db.set_tick_read(conn, tick_id)
     with mock.patch.dict(os.environ, {"CANOPY_TICK_ID": str(tick_id)}):
         yield tick_id
         if ends_ok:

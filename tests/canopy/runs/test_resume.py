@@ -236,7 +236,7 @@ def test_needs_plan_is_refused_naming_plan(scenario: Scenario, mode: str) -> Non
             "cursor comment is handled by a resume for reply: add reply to reasons",
         ),
         (
-            dispatches(kind=RunKind.RESUME, reasons=[CI], cursors={"message": "4"}),
+            dispatches(kind=RunKind.RESUME, reasons=[CI], cursors={"message": "1"}),
             "cursor message is handled by a resume for reply: add reply to reasons",
         ),
         (
@@ -257,6 +257,8 @@ def test_a_resume_names_why_it_runs_and_each_cursor_needs_its_reason(
     said = {"kind": "comment", "ticket": KEY, "id": "c1", "author": "bob", "time": "2026-10-18T10:00:00Z"}
     connector_state.write_text(json.dumps({TRACKER_SOURCE: {"lines": [said]}}))
     tracker_holds(scenario.conn)
+    # The first message, for the same reason.
+    scenario.operator("reply", KEY, "Go ahead.")
     assert scenario.refuses(move) == [("refused:bad_reason", reason)]
     assert not treehouse_state.exists()  # refused before leasing
 

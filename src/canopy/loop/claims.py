@@ -15,7 +15,8 @@ a decision, as every guard's is:
   feedback with no operator message after it among those it carries (D089). With feedback plans on, the approval of
   the plan is the gate instead (§32), so the review check is not made; nor is it on a joint `resume`, which carries
   no unit's `review` cursor, so its review claim stays a claim.
-- `unobserved`: a cursor names no item observed for its subject, or passes one the block left out for its bound.
+- `unobserved`: a cursor names no item observed for its subject, or passes one the block left out for its bound; a
+  `message` cursor names no message of the ticket the tick had read, or one before the ticket's present cursor.
 - `handled`: a `resume` for `ci` alone has no failure at its PR's head that a worker has not had: each is at or behind
   the unit's `ci` cursor, or repeats, at the same head and context, one that is, so a re-run that went red to red
   starts nothing (PRIOR_ART, CI newness).
@@ -109,6 +110,7 @@ def check(
     one = repos[0] if len(set(repos)) == 1 else None
     pr = _fresh_pr(units.get(one)) if one is not None else None
     _check_comment(reader, record, cursors.get("comment"))
+    _check_message(ctx, tick_id, record, cursors.get("message"))
     if pr is not None:
         _check_ci(reader, pr, cursors.get("ci"))
     unit = next((u for u in reader.units_of.get(key, []) if one is not None and u.repo == one), None)
@@ -150,6 +152,7 @@ def check_cursors(
         return
     reader = observations.Reader.read(ctx, phases.recorded(ctx.conn, tick_id), now, [record])
     _check_comment(reader, record, cursors.get("comment"))
+    _check_message(ctx, tick_id, record, cursors.get("message"))
     unit = next((u for u in reader.units_of.get(key, []) if repo is not None and u.repo == repo), None)
     seen = next((u for u in reader.units(key) if u["repo"] == repo), None)
     if unit is None or unit.pr_url is None or seen is None or seen["observed"] == "unobserved":
@@ -480,6 +483,47 @@ def _check_comment(reader: observations.Reader, record: records.Ticket, cursor: 
             f"comment cursor {cursor} passes comments on {record.key} the state block left out; advance it no "
             "further than the newest comment it shows",
         )
+
+
+def _check_message(ctx: Context, tick_id: int, record: records.Ticket, cursor: str | None) -> None:
+    """Refuse a `message` cursor that would hide a reply the overseer was not shown, or make a handled one new again.
+
+    It names a message of the ticket that tick `tick_id` had read (`ticks.message_id`), at or past the ticket's present
+    cursor: the block shows every operator message and authorized artifact comment up to there, so it passes none the
+    overseer did not see. One past every message, such as a comment's number, would hide each later reply. A present
+    cursor that is no message of the ticket's, as one set before this check may be, may move back.
+
+    Raises:
+        Refusal: `unobserved`.
+    """
+    if cursor is None:
+        return
+    tick = db.get_tick(ctx.conn, tick_id)
+    read = 0 if tick is None else tick.message_id or 0
+    named = _number(cursor)
+    if named is None or named > read or not _message_of(ctx, record.key, named):
+        raise Refusal(
+            "unobserved",
+            f"message cursor {cursor} is the id of no message on {record.key} this tick had read; take it from an "
+            "operator message's id in the state block, and leave one sent since to the next tick",
+        )
+    present = record.last_message_id
+    if present is not None and named < present and _message_of(ctx, record.key, present):
+        raise Refusal(
+            "unobserved",
+            f"message cursor {cursor} is before {record.key}'s present one, {present}, and would make messages "
+            "already handled new again",
+        )
+
+
+def _message_of(ctx: Context, key: str, message_id: int) -> bool:
+    """Whether message `message_id` is one of ticket `key`'s conversation.
+
+    Returns:
+        True if it is; False for another subject's, or none.
+    """
+    found = db.get_message(ctx.conn, message_id)
+    return found is not None and (found.subject_kind, found.subject_id) == (conversation.TICKET, key)
 
 
 def _check_ci(reader: observations.Reader, pr: observations.PrObservation, cursor: str | None) -> None:

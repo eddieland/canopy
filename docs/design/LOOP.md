@@ -234,8 +234,9 @@ a subject no source observes keep their claims, checked again by the worker (D05
   comment that is authority (§38); a `resume` for `review` covering no trusted reviewer's item, nor the canopy review it
   names with `canopy:review` trusted, or covering anyone else's with no operator message after it. With feedback plans
   on, §32's approval is the gate instead.
-- `unobserved`: a cursor naming no item observed for its subject, or passing one the block left out for its bound. A
-  tick's `ticket-set` is checked so too, and moves no stale subject's cursor past what it already passed.
+- `unobserved`: a cursor naming no item observed for its subject, or passing one the block left out for its bound, or
+  a `message` cursor moving back. A tick's `ticket-set` is checked so too, and moves no stale subject's cursor past what
+  it already passed.
 - `stale`: the ticket, the PR of a unit a `resume` names, or a stacked dispatch's blocker's PR (§10), not observed
   within `connect.max_age_minutes`. One whose source keeps failing waits for it to recover (§30).
 - `handled`: a `resume` for CI alone whose every failure at the head is behind the `ci` cursor or repeats, at the same
