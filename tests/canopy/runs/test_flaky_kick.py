@@ -6,8 +6,10 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Final, override
+from typing import Any, Final, Literal, assert_never, override
 from unittest import mock
+
+import pytest
 
 from canopy.core import contract, records
 from canopy.core.vocab import ResumeReason, RunKind
@@ -229,19 +231,33 @@ def test_a_kick_whose_push_fails_is_not_counted(scenario: Scenario, git_pool: Gi
 
 @dataclass
 class LosesTheAnswer(InlineRunner):
-    """A kick's push lands, and git never hears so: it times out. With `offline`, origin answers nothing after it."""
+    """A kick's push lands, and git never hears so: it times out. What origin says of its head after that, `then` says.
 
-    offline: bool = False
+    `offline`, it answers nothing; `slow`, it still names the head it had, as while a hook of its own holds the push.
+    """
+
+    then: Literal["landed", "offline", "slow"] = "landed"
     lost: bool = False
+    before: str = ""
 
     @override
     def run(self, args: Sequence[str], **kwargs: Any) -> procs.Result:
-        if self.offline and self.lost and "ls-remote" in args:
-            return procs.Result(tuple(args), 128, "", "fatal: unable to access origin", timed_out=False)
         ran = super().run(args, **kwargs)
+        if self.lost and "ls-remote" in args:
+            match self.then:
+                case "landed":
+                    return ran
+                case "offline":
+                    return replace(ran, returncode=128, stdout="", stderr="fatal: unable to access origin")
+                case "slow":
+                    return replace(ran, stdout=f"{self.before}\t{args[-1]}\n")
+                case unknown:
+                    assert_never(unknown)
         if any(a.startswith("--force-with-lease") for a in args):
             assert ran.ok, ran.stderr
             self.lost = True
+            # The lease names the head origin had.
+            [self.before] = [a.rpartition(":")[2] for a in args if a.startswith("--force-with-lease")]
             return replace(ran, returncode=-9, timed_out=True)
         return ran
 
@@ -266,14 +282,19 @@ def test_a_kick_that_landed_though_its_push_timed_out_is_counted_and_told(
     assert git_pool.remote_head(BRANCH) == head
 
 
-def test_a_kick_canopy_cannot_tell_landed_is_counted(scenario: Scenario, git_pool: GitPool) -> None:
+@pytest.mark.parametrize("then", ["offline", "slow"])
+def test_a_kick_canopy_cannot_tell_landed_is_counted_once_it_has(
+    then: Literal["offline", "slow"],
+    scenario: Scenario,
+    git_pool: GitPool,
+) -> None:
     scenario.configures(trust={"max_flaky_kicks": 1})
     scenario.run(worker=pushes())
     main_moves(git_pool, "m1")
-    unsure = leaves_flaky(scenario, runner=LosesTheAnswer(offline=True))
+    unsure = leaves_flaky(scenario, runner=LosesTheAnswer(then=then))
     head = git_pool.remote_head(BRANCH)
     assert harness_note(unsure) == (
-        "repo: not kicked: git push timed out; whether it landed is unknown, so it counts as a kick"
+        "repo: not kicked: git push timed out; it may still land, and then counts as a kick"
     )
     assert "kicked" not in contract.stored_object(unsure.row.result_json)
 

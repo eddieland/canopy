@@ -6,8 +6,8 @@ branch where the run found it, it rebases the branch onto its base (`checkpoint.
 and pushes it with a lease on that head, the one forced push this allows (TRUST_MODEL T1), telling the sinks of each
 (`ci.kicked`). A head gets at most that many kicks; a push of work starts a head of its own. A slot that is not
 kicked, for the limit, a rebase that stops or would drop a change, or a push that fails, is named in the run's note,
-and the overseer asks the operator to rerun its checks, as without kicks. A push that failed may have landed, as one
-whose answer was lost did, so origin's head is read again before its kick is forgotten.
+and the overseer asks the operator to rerun its checks, as without kicks. A push that failed may have landed, or, timed
+out, may land yet, so its kick is forgotten only once origin is known not to have it.
 """
 
 from __future__ import annotations
@@ -132,9 +132,9 @@ def _kick(
         checkpoint.push_kick(git, branch, head)
     except checkpoint.SetupError as e:
         landed = _landed(git, branch, made)
-        if landed is None:
-            # Kept: one that did not land counts for nothing, since origin's head is then none that a kick made.
-            raise checkpoint.SetupError(f"{e}; whether it landed is unknown, so it counts as a kick") from e
+        if landed is None or (not landed and isinstance(e, checkpoint.TimedOutError)):
+            # Kept, as the limit counts it only once origin's head is the kick's.
+            raise checkpoint.SetupError(f"{e}; it may still land, and then counts as a kick") from e
         if not landed:
             flaky_kicks.forget(ctx.conn, run_id, git.name)
             raise
@@ -161,7 +161,7 @@ def _kick(
 
 
 def _landed(git: checkpoint.Git, branch: str, made: str) -> bool | None:
-    """Whether origin has `branch` at `made`, a kick whose push failed: one timed out may have landed all the same.
+    """Whether origin has `branch` at `made`, a kick whose push failed: its answer alone may have been lost.
 
     Returns:
         Whether it does, or None when origin could not be asked.
