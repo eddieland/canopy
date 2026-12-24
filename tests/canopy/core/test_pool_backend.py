@@ -561,7 +561,9 @@ def test_a_slot_an_epic_s_plan_run_works_in_is_shown_held_and_not_released(
     c, _ = signed_in_client(ctx)
     [found] = c.get("/api/worktrees").json()
     [note] = [w["note"] for w in found["worktrees"] if w["holder"] == held.lease_holder]
-    assert note == f"held by {holder}, still running; its lease goes back when it ends"
+    assert note == (
+        f"held by {holder}, still running; its lease goes back when it ends, or at the next tick if its process is gone"
+    )
 
 
 def test_release_returns_a_canopy_lease_no_running_run_holds(

@@ -52,7 +52,10 @@ _UNTIDIED: Final = (
     "and the next tick returns it, or `canopy workspace release {repo} {name}` does now"
 )
 #: A slot an epic's plan run is at work in (DESIGN §43).
-_PLAN_RUN: Final = "held by epic:{epic}'s plan run {run}, still running; its lease goes back when it ends"
+_PLAN_RUN: Final = (
+    "held by epic:{epic}'s plan run {run}, still running; its lease goes back when it ends, or at the next tick if its "
+    "process is gone"
+)
 _SYNC: Final = "held while `canopy workspace sync` makes this pool's slots"
 #: The operator's own checkout of a ticket's branch (DESIGN §18): only they close it.
 _DESK: Final = "held by your desk for {key}, on its branch; `canopy desk {key} --close` returns it"
