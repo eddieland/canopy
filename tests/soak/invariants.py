@@ -443,15 +443,15 @@ def no_run_starts_while_the_runtime_fails(world: World) -> Iterator[str]:
         # Which runs had ended by a time that a clock set back showed twice, the journal cannot say.
         if any(since <= started <= until for since, until in world.clock.twice):
             continue
-        before = (r for r in ended if r["ended_at"] < run["started_at"])
+        # A run that got to work showed that the runtime answers, whenever it did: the journal keeps no time of it.
+        worked = (r["started_at"] for r in runs if r["id"] < run["id"] and (r["tool_calls"] or r["cost_usd"]))
+        answered = max(worked, default="")
+        before = (r for r in ended if answered < r["ended_at"] < run["started_at"])
         failed = list(itertools.takewhile(_never_worked, before))
         if len(failed) < policy.outage_runs or len({r["ticket_key"] for r in failed}) < 2:
             continue
-        # A run at work since then showed that the runtime answers, whenever it did: the journal keeps no time of it.
         last = failed[0]
         since = [r for r in runs if last["ended_at"] <= r["started_at"] and r["id"] < run["id"]]
-        if any(r["tool_calls"] or r["cost_usd"] for r in since):
-            continue
         until = db.parse_time(last["ended_at"]) + timedelta(minutes=policy.outage_hold_minutes)
         if started < until:
             yield f"run {run['id']} started at {run['started_at']}, and run {last['id']}'s failure held all to {until}"

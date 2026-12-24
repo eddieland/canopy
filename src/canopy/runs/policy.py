@@ -400,8 +400,8 @@ def blocked(
     return None
 
 
-#: The guard that refuses a dispatch during an outage, and the attention item about the workspace the harness raises
-#: while it holds (DESIGN §14, §15).
+#: The guard that refuses a dispatch while an outage holds, and the attention item about the workspace the harness
+#: raises from its start until a run gets to work (DESIGN §14, §15).
 RUNTIME_FAILING: Final = "runtime_failing"
 
 
@@ -469,10 +469,11 @@ def failing(conn: sqlite3.Connection, config: Config, now: datetime) -> Outage |
     """Whether the agent's runtime looks to be failing at `now`, read from the newest runs to end (DESIGN §15).
 
     It does when at least `policy.outage_runs` runs in a row, back from the newest to end, each ended `unknown` with an
-    error the runtime reported in its note, no tool call, and no cost, on at least two tickets, and no run started since
-    has got to work. A run that crashed or timed out, or whose runtime reported nothing, may be a restart or the
-    ticket's own trouble, so it is no outage's. The runs are counted back past `policy.outage_runs`, so tries on one
-    ticket again and again do not make an outage that ticket's own trouble. `policy.outage_runs` 0 turns it off.
+    error the runtime reported in its note, no tool call, and no cost, on at least two tickets. A run still at work that
+    made a tool call or spent something shows that the runtime answers: what failed before it started counts no more.
+    A run that crashed or timed out, or whose runtime reported nothing, may be a restart or the ticket's own trouble,
+    so it is no outage's. The runs are counted back past `policy.outage_runs`, so tries on one ticket again and again
+    do not make an outage that ticket's own trouble. `policy.outage_runs` 0 turns it off.
 
     Returns:
         The outage, whether it `holds` dispatches now or its hold has lapsed and no run has tried the runtime yet; None
@@ -488,26 +489,20 @@ def failing(conn: sqlite3.Connection, config: Config, now: datetime) -> Outage |
         .limit(_OUTAGE_READ)
         .all(conn)
     )
-    failed = list(itertools.takewhile(_failed_to_start, newest))
+    running = records.select(records.Run).where("status = ?", RunStatus.RUNNING).order_by("started_at, id").all(conn)
+    worked = max((r.started_at for r in running if r.tool_calls or r.cost_usd), default="")
+    failed = list(itertools.takewhile(lambda r: _failed_to_start(r) and (r.ended_at or "") > worked, newest))
     if len(failed) < count or len({r.ticket_key for r in failed}) < 2:  # noqa: PLR2004 - two tickets, not one's own
         return None
     ended = failed[0].ended_at
     if ended is None:  # never: the query reads only ended runs
         return None
-    since = (
-        records.select(records.Run)
-        .where("status = ? AND started_at >= ?", RunStatus.RUNNING, ended)
-        .order_by("started_at, id")
-        .all(conn)
-    )
-    # Its agent called a tool or spent something, so the runtime answers: nothing waits for the run to end.
-    if any(r.tool_calls or r.cost_usd for r in since):
-        return None
     until = db.parse_time(ended) + timedelta(minutes=config.policy.outage_hold_minutes)
     if until > now:
         return Outage(failed, until)
     # Any run started since the newest ended is the probe; the outage holds until it gets to work.
-    return Outage(failed, until, since[0].id if since else None, holds=bool(since))
+    probe = next((r.id for r in running if r.started_at >= ended), None)
+    return Outage(failed, until, probe, holds=probe is not None)
 
 
 def _failed_to_start(run: records.Run) -> bool:

@@ -718,16 +718,17 @@ open item is never notified twice, and an item that returns after going away is 
 - Worker exits without a result, times out, reports `failed`, or leaves commits unpushed: `_run` returns the slot and
   records the status; the ticket goes to attention (§14). A run that prints nothing for `runtime.stall_minutes`, when
   set, is ended as a timeout, its note naming the silence rather than the timeout; one whose spend passes
-  `runtime.max_run_cost_usd` likewise, its note naming what it spent. A note of a worker with no result names what the
-  runtime reported, so `canopy health` counts one outage's runs as one cause.
+  `runtime.max_run_cost_usd` likewise, its note naming what it spent. A note of a worker or a planner with no result
+  names what the runtime reported, so `canopy health` counts one outage's runs as one cause.
 - The agent's runtime failing, a rate limit or its provider down: with `policy.outage_runs` set (off by default), when
   at least that many of the newest runs to end, in a row, all ended with an error the runtime reported before their
   agent made a tool call or spent anything, on two tickets or more, every dispatch is refused `runtime_failing` until
   `policy.outage_hold_minutes` after the newest ended, as the overseer's state block says; the run after that goes
-  through to try the runtime, the hold stands until that run gets to work, and failing the same way starts the hold
-  again. One item about the workspace says so until a run gets to work. A run that crashed or timed out is no outage's.
-  So an outage spends one attempt a hold, not every ticket's (D030). The item's detail is canopy's words alone; what
-  the runtime said is in each run's note. Reviews, chores, tasks, and epic plans are not held.
+  through to try the runtime, the hold stands until that run gets to work, after which the failures before it count no
+  more, and failing the same way starts the hold again. One item about the workspace says so until a run gets to work.
+  A run that crashed or timed out is no outage's. So an outage spends one attempt a hold, not every ticket's (D030).
+  The item's detail is canopy's words alone; what the runtime said is in each run's note. Reviews, chores, tasks, and
+  epic plans are not held.
 - Stale lease without a run: returned in reconcile, tidied first; one that cannot be is kept (§8 step 6).
 - treehouse unavailable or failing in reconcile: the tick closes `reconcile_failed`; the overseer does not run.
 - The server of the overseer's tools does not answer `initialize`: the tick closes `canopy_unavailable`, the overseer

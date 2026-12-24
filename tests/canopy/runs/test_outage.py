@@ -77,7 +77,9 @@ def test_the_hold_and_the_item_go_once_the_run_that_tries_the_runtime_gets_to_wo
     probe.has_called(1)
     scenario.tick(*waits("PROJ-1", "PROJ-2", "PROJ-3", "PROJ-4"), dry_run=True)
     assert (None, policy.RUNTIME_FAILING) not in scenario.attention()
-    assert scenario.run(dispatches("PROJ-5")).status == RunStatus.DONE
+    # What failed before it started counts no more: one failure beside it is one, not the row's fourth.
+    scenario.run(dispatches("PROJ-5"), worker=limited())
+    assert scenario.run(dispatches("PROJ-6")).status == RunStatus.DONE
     probe.finishes()
 
 

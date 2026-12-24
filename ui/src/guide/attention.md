@@ -46,8 +46,8 @@ has been that bad longest. How bad an item is comes in four kinds, in this order
    ticket or PR at its `attempt limit` or `review limit`; a chore or review that failed; a run refused because the
    runtime no longer lists its model (`model missing`) or its list couldn't be read (`model list failed`);
    `canopy unavailable`, when the overseer couldn't run canopy at all; `disk low`, when the disk was too full for
-   the overseer to run; or `runtime failing`, while canopy holds new runs because the last few all died in the agent's
-   runtime ([Guards](how-the-loop-works#guards)).
+   the overseer to run; or `runtime failing`, once the last few runs all died in the agent's runtime and until one gets
+   to work, while canopy holds new ones back ([Guards](how-the-loop-works#guards)).
 2. **Waiting on you**, in amber: a worker's question (`awaiting reply`), a review from someone the loop doesn't trust
    (`untrusted review`), a comment on one of a ticket's artifacts by someone you haven't listed in
    `artifacts.authorized_authors` (`untrusted artifact comment`), a review's rebuttal of a finding the worker
