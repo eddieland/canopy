@@ -183,6 +183,7 @@ from tests.canopy.helpers import (
     planner_does,
     present,
     reported_tools,
+    scripted,
     seen,
     state_block,
     tick_starts,
@@ -233,6 +234,16 @@ BLOCKER_BRANCH: Final = "agent/PROJ-9-base"
 #: How many lines of what a command printed to stdout its step in the story keeps; what it printed to stderr, where a
 #: refusal says why, the story keeps whole.
 TOLD_LINES: Final = 2
+
+#: An `error` event's `error` that either runtime names as `RATE_LIMITED`: OpenCode 1 by its `name` and `data`'s
+#: message, 2 by its `type` and message.
+_RATE_LIMIT: Final = {
+    "name": "RateLimitError",
+    "type": "RateLimitError",
+    "message": "Too many requests.",
+    "data": {"message": "Too many requests."},
+}
+RATE_LIMITED: Final = "RateLimitError: Too many requests."
 
 #: How long a held worker, or a test waiting on one, waits before it gives up.
 HOLD_TIMEOUT: Final = 60
@@ -1181,6 +1192,12 @@ def asks(question: str = QUESTION) -> Script:
 def fails(summary: str = "could not build") -> Script:
     """The worker pushes nothing and reports it failed, saying `summary`."""
     return worker_does(result=json.dumps({"status": "failed", "summary": summary}))
+
+
+def limited(role: str = "WORKER") -> Script:
+    """The runtime fails the agent in `role` before its first tool call, spending nothing, and reports a rate limit."""
+    failed: Behavior = {"exit_code": 1, "step_cost": "0", "errors": json.dumps([_RATE_LIMIT])}
+    return scripted(role, {"COMMANDS": "[]", "RESULT": ""}, failed)
 
 
 def reads_messages(worker: Script) -> Script:

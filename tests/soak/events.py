@@ -191,7 +191,10 @@ def abandons(world: World, index: int) -> None:
 # The agents
 
 
-@event(10, one_of("forgets", "fails", "asks", "silent", "times_out", "crashes", "slow", "slow", "slow", "waits"))
+@event(
+    10,
+    one_of("forgets", "fails", "asks", "silent", "times_out", "crashes", "slow", "slow", "slow", "waits", "limited"),
+)
 def worker(world: World, fate: Fate) -> None:
     """The next runs to start have workers that do `fate`."""
     world.coming.fate = fate

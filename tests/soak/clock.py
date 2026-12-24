@@ -38,6 +38,9 @@ class Clock:
     offset: timedelta = field(default_factory=timedelta)
     #: The real time the files of the last step were stamped up to.
     stamped: float = field(default_factory=REAL_TIME)
+    #: The world's times it lived twice, each from when a clock set back read to when it was: an order read from two
+    #: times in one is a guess.
+    twice: list[tuple[datetime, datetime]] = field(default_factory=list)
 
     def now(self) -> datetime:
         """The world's time."""
@@ -45,6 +48,9 @@ class Clock:
 
     def passes(self, delta: timedelta) -> None:
         """Move the world's time by `delta`, back if it is negative, as a clock set back would."""
+        if delta < timedelta():
+            now = self.now()
+            self.twice.append((now + delta, now))
         self.offset += delta
 
     def stamp(self, *roots: Path) -> None:

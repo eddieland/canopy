@@ -26,10 +26,11 @@ everything.
 Between ticks the loop waits `loop.interval_minutes`, 15 by default. When a tick finds nothing new, the next wait is
 longer, doubling up to `loop.idle_max_minutes`, so a quiet afternoon doesn't cost a tick every quarter hour. Anything
 you do that the loop should hear about ends the wait early: a reply, a start or stop, a grant, a notice to workers.
-So does a run ending, a cooldown running out, a chore coming due, or a notice lapsing. Even then no
-tick starts sooner than `loop.min_gap_minutes` after the last one started, one minute by default. So when a tick takes
-longer than that, a reply you sent meanwhile, or a run that ended, starts the next as soon as it's over. A change in
-your tracker or on GitHub starts it once a poll has read it. **Tick now** in the header skips even the gap.
+So does a run ending, a cooldown running out, a chore coming due, a notice lapsing, or the end of a hold on a failing
+runtime. Even then no tick starts sooner than `loop.min_gap_minutes` after the last one started, one minute by
+default. So when a tick takes longer than that, a reply you sent meanwhile, or a run that ended, starts the next as
+soon as it's over. A change in your tracker or on GitHub starts it once a poll has read it. **Tick now** in the header
+skips even the gap.
 
 While it waits, the loop also polls: every `connect.every_minutes`, two by default, it runs the connectors that read
 your tracker and GitHub into canopy's own record, and the comments on your artifacts if you set up a source for them.
@@ -175,6 +176,10 @@ it as the CLI does. The ones you'll meet most:
   and **Allow one more** on its page grants it another run.
 - `cooldown`: a resume for failed checks alone waits `policy.ci_cooldown_minutes` after the last run that worked on
   CI. A resume with review comments or your reply goes at once, and fixes the build on the way.
+- `runtime_failing`: off until you set `policy.outage_runs`. When that many runs in a row die in the agent's runtime
+  before their agents do a thing, on two tickets or more, it isn't the tickets: no ticket's run starts for
+  `policy.outage_hold_minutes`, 30 by default, and then one goes ahead of the rest to see if it lives. Reviews,
+  chores, and tasks go on.
 - `running`: one run per ticket, a worker's or a planner's. A second one would only argue with the first.
 
 And the guard that never lifts: canopy never approves or merges a PR, and never moves a ticket to Done. Those stay

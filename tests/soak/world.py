@@ -44,7 +44,7 @@ from tests.canopy.helpers import (
     titled_workers,
     worker_does,
 )
-from tests.canopy.scenario_helpers import asks, dispatches, fails, pushes
+from tests.canopy.scenario_helpers import asks, dispatches, fails, limited, pushes
 from tests.conftest import (
     HERMETIC_GIT,
     RECORDED_ENV_PREFIXES,
@@ -69,7 +69,19 @@ if TYPE_CHECKING:
 #: The repository every ticket is worked in.
 REPO: Final = "repo"
 #: What the next runs' workers do, by name: see `World._script`.
-type Fate = Literal["pushes", "forgets", "fails", "asks", "silent", "times_out", "crashes", "dies", "slow", "waits"]
+type Fate = Literal[
+    "pushes",
+    "forgets",
+    "fails",
+    "asks",
+    "silent",
+    "times_out",
+    "crashes",
+    "dies",
+    "slow",
+    "waits",
+    "limited",
+]
 #: How the overseer plays a tick it is run in, by name: see `World._overseer`.
 type Overseer = Literal["sane", "greedy", "idle", "fails", "silent"]
 #: Notes the commit a worker just made, in a file named for its run in the directory given: `work_reached_origin` asks
@@ -365,6 +377,8 @@ class World:
                 script = asks().for_ticket(key)
             case "silent":
                 script = worker_does(result="not json")
+            case "limited":
+                script = limited()
             case "times_out":
                 return procs.Result(tuple(argv), -9, "fake agent: starting\n", "", timed_out=True)
             case _:
@@ -704,6 +718,8 @@ def opened(tmp: Path, settings: Settings | None = None) -> Generator[World]:
             {
                 "connect": {"sources": {"jira": {"kind": "tracker", "cmd": "connector jira"}}},
                 "capacity": {"max_workers": settings.max_workers},
+                # As few as config takes, so two runs of one tick are enough to hold the next (DESIGN §15).
+                "policy": {"outage_runs": 2},
                 "trust": {"authorized_repliers": [REPLIER], "trusted_reviewers": [REPLIER]},
                 **settings.config,
             },

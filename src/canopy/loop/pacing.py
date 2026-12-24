@@ -3,11 +3,11 @@
 A tick is idle when it dispatched nothing, no poll woke it, and nothing reached the journal after the tick before read
 it (`idle`); only the overseer's runs count (`count`, DESIGN §39).
 After the n-th idle tick in a row the wait is `base * 2^n`, up to the cap and never below `base`; the CI cooldown's end
-or a chore's `due_at` still ahead, a PR head's settle time, or the lapse of the operator's notice to workers, ends it
-sooner (`gate`). While the loop waits, a run that ends after the tick read the journal (`read_at`) wakes it, as the
-operator's own acts do. With the cap not above `base`, idle pacing is off: the wait is `base`, no gate shortens it,
-and only the operator's acts wake it: a message, a start or stop, a grant, a task, a review requested, a notice set
-or cleared, or an exploration opened, reopened, or advised.
+or a chore's `due_at` still ahead, a PR head's settle time, the lapse of the operator's notice to workers, or the end of
+the hold while the agent's runtime fails, ends it sooner (`gate`). While the loop waits, a run that ends after the tick
+read the journal (`read_at`) wakes it, as the operator's own acts do. With the cap not above `base`, idle pacing is off:
+the wait is `base`, no gate shortens it, and only the operator's acts wake it: a message, a start or stop, a grant, a
+task, a review requested, a notice set or cleared, or an exploration opened, reopened, or advised.
 
 The count lives in the loop, not the journal, so a restarted loop starts at `base`.
 """
@@ -194,11 +194,11 @@ def explorations_moved(ctx: Context, since: str) -> bool:
 
 
 def gate(ctx: Context, now: datetime) -> datetime | None:
-    """The earliest harness gate still ahead of `now`: a cooldown, a chore due, a head settling, or a notice lapsing.
+    """The earliest harness gate still ahead of `now`: a cooldown, a chore due, a head settling, or a hold's end.
 
-    A CI cooldown's end, a configured chore's `due_at`, a PR head's settle time (DESIGN §21), and the lapse of the
-    notice in force, so work held for the notice resumes when it lapses. One already open sets none, so a chore the
-    overseer passed over cannot make the loop spin.
+    A CI cooldown's end, a configured chore's `due_at`, a PR head's settle time (DESIGN §21), the lapse of the notice in
+    force, and the end of the hold while the agent's runtime fails (§15), so work held for either resumes when it ends.
+    One already open sets none, so a chore the overseer passed over cannot make the loop spin.
 
     Returns:
         The time the earliest gate opens, or None if none is still ahead.
@@ -207,9 +207,11 @@ def gate(ctx: Context, now: datetime) -> datetime | None:
     dues = [d for s in chore_view.states(ctx.conn, ctx.config, ctx.workspace) if (d := s.due_at(now)) is not None]
     lapse = notice.lapses(ctx.conn, now)
     settles = settle.next_settle(ctx.conn, ctx.config, now)
+    outage = policy.outage(ctx.conn, ctx.config, now)
+    held = None if outage is None else outage.until
     # An open exploration's next round, only while rounds may start at all (DESIGN §47).
     rounds = exploration_rounds.next_due(ctx.conn, now) if ctx.config.capacity.max_explorations > 0 else None
-    later = [t for t in (lapse, settles, rounds) if t is not None]
+    later = [t for t in (lapse, settles, held, rounds) if t is not None]
     return min((t for t in (*cooldowns, *dues, *later) if t > now), default=None)
 
 
