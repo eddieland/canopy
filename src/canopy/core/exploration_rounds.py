@@ -462,17 +462,27 @@ def _flat(conn: sqlite3.Connection, exploration: records.Exploration) -> str | N
     last = query.order_by("n DESC").limit(FLAT_ROUNDS).all(conn)
     if len(last) < FLAT_ROUNDS or any(brought_new(conn, r) for r in last):
         return None
-    if all(r.outcome in _NOTHING for r in last):
-        newest = last[0]
-        # Canopy's words, never a round's: a refusal's reason, the harness's note, or that the round said it failed.
-        if newest.outcome is RoundOutcome.REFUSED:
-            why = newest.refused_reason
-        else:
-            run = records.select(records.ChoreRun).where("id = ?", newest.run_id).one(conn)
-            harness = json.loads(run.result_json or "{}").get("harness") if run is not None else None
-            why = harness or "the round reported that it failed"
+    failed = [r for r in last if r.outcome in _NOTHING]
+    if not failed:
+        return f"{FLAT_ROUNDS} rounds in a row found nothing new"
+    why = _why_nothing(conn, failed[0])
+    if len(failed) == FLAT_ROUNDS:
         return f"{FLAT_ROUNDS} rounds in a row failed or were refused: {why}"
-    return f"{FLAT_ROUNDS} rounds in a row found nothing new"
+    # A broken setup is never heard as quiet, though the rounds before it were.
+    return f"{FLAT_ROUNDS} rounds in a row brought nothing new, {len(failed)} of them failed or refused: {why}"
+
+
+def _why_nothing(conn: sqlite3.Connection, found: records.ExplorationRound) -> str:
+    """Say why `found`, a round that failed or was refused, brought nothing.
+
+    Returns:
+        Canopy's words, never a round's: a refusal's reason, the harness's note, or that the round said it failed.
+    """
+    if found.outcome is RoundOutcome.REFUSED and found.refused_reason:
+        return found.refused_reason
+    run = records.select(records.ChoreRun).where("id = ?", found.run_id).one(conn)
+    harness = json.loads(run.result_json or "{}").get("harness") if run is not None else None
+    return harness or "the round reported that it failed"
 
 
 def _flip_flop(conn: sqlite3.Connection, exploration_id: int) -> str | None:
