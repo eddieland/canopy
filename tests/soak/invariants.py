@@ -13,6 +13,7 @@ that shows the finding (`play`'s `findings`), until the fix makes it one of the 
 
 from __future__ import annotations
 
+import itertools
 import json
 import sqlite3
 from collections.abc import Callable, Collection, Iterable, Iterator
@@ -433,21 +434,29 @@ def attempt_limits_hold(world: World) -> Iterator[str]:
 def no_run_starts_while_the_runtime_fails(world: World) -> Iterator[str]:
     # Read apart from canopy's own `policy.outage`: for each run, what the journal said when it started.
     policy = config.load(world.env.root).policy
+    if not policy.outage_runs:
+        return
     runs = rows(world, "SELECT * FROM runs ORDER BY started_at, id")
-    ended = sorted((r for r in runs if r["ended_at"]), key=itemgetter("ended_at", "id"))
+    ended = sorted((r for r in runs if r["ended_at"]), key=itemgetter("ended_at", "id"), reverse=True)
     for run in runs:
-        newest = [r for r in ended if r["ended_at"] < run["started_at"]][-policy.outage_runs :]
-        if not policy.outage_runs or len(newest) < policy.outage_runs or not all(_never_worked(r) for r in newest):
+        started = db.parse_time(run["started_at"])
+        # Which runs had ended by a time that a clock set back showed twice, the journal cannot say.
+        if any(since <= started <= until for since, until in world.clock.twice):
             continue
-        if len({r["ticket_key"] for r in newest}) < 2:
+        before = (r for r in ended if r["ended_at"] < run["started_at"])
+        failed = list(itertools.takewhile(_never_worked, before))
+        if len(failed) < policy.outage_runs or len({r["ticket_key"] for r in failed}) < 2:
             continue
-        last = newest[-1]
+        # A run at work since then showed that the runtime answers, whenever it did: the journal keeps no time of it.
+        last = failed[0]
+        since = [r for r in runs if last["ended_at"] <= r["started_at"] and r["id"] < run["id"]]
+        if any(r["tool_calls"] or r["cost_usd"] for r in since):
+            continue
         until = db.parse_time(last["ended_at"]) + timedelta(minutes=policy.outage_hold_minutes)
-        if db.parse_time(run["started_at"]) < until:
+        if started < until:
             yield f"run {run['id']} started at {run['started_at']}, and run {last['id']}'s failure held all to {until}"
-        for other in runs:
-            tried = last["ended_at"] <= other["started_at"] and other["id"] < run["id"]
-            if tried and (other["ended_at"] is None or other["ended_at"] > run["started_at"]):
+        for other in since:
+            if other["ended_at"] is None or other["ended_at"] > run["started_at"]:
                 yield f"run {run['id']} started while run {other['id']} tried a runtime that was failing"
 
 

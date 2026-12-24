@@ -371,7 +371,7 @@ SABOTAGED: Final = [
         [
             Step((FILES, FILES, FILES, FILES)),
             Step((Event("worker", ("limited",)),), 40),
-            Step((Event("worker", ("slow",)),)),
+            Step((Event("worker", ("limited",)),)),
         ],
         "no_run_starts_while_the_runtime_fails",
         id="one run at a time to try a failing runtime",

@@ -183,6 +183,7 @@ from tests.canopy.helpers import (
     planner_does,
     present,
     reported_tools,
+    scripted,
     seen,
     state_block,
     tick_starts,
@@ -1193,9 +1194,10 @@ def fails(summary: str = "could not build") -> Script:
     return worker_does(result=json.dumps({"status": "failed", "summary": summary}))
 
 
-def limited() -> Script:
-    """The worker's runtime fails it before its first tool call, spending nothing, and reports a rate limit."""
-    return worker_does(result="", exit_code=1, step_cost="0", errors=json.dumps([_RATE_LIMIT]))
+def limited(role: str = "WORKER") -> Script:
+    """The runtime fails the agent in `role` before its first tool call, spending nothing, and reports a rate limit."""
+    failed: Behavior = {"exit_code": 1, "step_cost": "0", "errors": json.dumps([_RATE_LIMIT])}
+    return scripted(role, {"COMMANDS": "[]", "RESULT": ""}, failed)
 
 
 def reads_messages(worker: Script) -> Script:

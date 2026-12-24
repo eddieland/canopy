@@ -1260,7 +1260,8 @@ def _record_harness_items(
 def _record_runtime_items(ctx: Context, tick_id: int) -> None:
     """Record the items about the workspace's agent runtime: an outage, and a model trial that has ended."""
     # About the workspace, not a ticket: the dispatches it refuses raise none of their own (DESIGN §15).
-    outage = policy.outage(ctx.conn, ctx.config, datetime.now(UTC))
+    # It stands between two holds too, until a run gets to work: an item that comes back is notified again (§14).
+    outage = policy.failing(ctx.conn, ctx.config, datetime.now(UTC))
     if outage is not None:
         _harness_item(ctx, tick_id, None, policy.RUNTIME_FAILING, outage.detail)
     # A trial past its last day draws no more tickets, and waits on the operator to read its report (DESIGN §13).

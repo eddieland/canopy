@@ -1189,7 +1189,7 @@ def _plan(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, l
         note = run_result.killed("the planner", result, minutes=timeout_minutes, stall_minutes=stall_minutes)
         return Outcome(RunStatus.TIMEOUT, parsed, note, memory=cited)
     if parsed is None:
-        return Outcome(RunStatus.UNKNOWN, None, f"the planner {run_result.MISSING}")
+        return Outcome(RunStatus.UNKNOWN, None, _no_result(ctx, "the planner", result))
     parsed = parsed.model_copy(update={"drift": tuple(_drift(parsed, epic_text, log, run_id=run.id))})
     if parsed.status != "done":
         return Outcome(RunStatus(parsed.status), parsed, memory=cited)
@@ -1382,7 +1382,7 @@ def _feedback_plan(
         note = run_result.killed("the planner", result, minutes=timeout_minutes, stall_minutes=stall_minutes)
         return Outcome(RunStatus.TIMEOUT, parsed, note, memory=cited)
     if parsed is None:
-        return Outcome(RunStatus.UNKNOWN, None, f"the planner {run_result.MISSING}")
+        return Outcome(RunStatus.UNKNOWN, None, _no_result(ctx, "the planner", result))
     if parsed.status != "done":
         return Outcome(RunStatus(parsed.status), parsed, memory=cited)
     written = _written_plan(ctx, run, parsed, replaced, desk_files.get(plans.WRITTEN))
@@ -1515,7 +1515,7 @@ def _work(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, l
             ),
         )
     elif parsed is None:
-        status, note = RunStatus.UNKNOWN, _no_result(ctx, result)
+        status, note = RunStatus.UNKNOWN, _no_result(ctx, "the worker", result)
     else:
         status, note = RunStatus(parsed.status), ""
 
@@ -1587,8 +1587,8 @@ def _work(ctx: Context, run: db.ShownRun, slots: Sequence[_Slot], out: TextIO, l
     )
 
 
-def _no_result(ctx: Context, result: procs.Result) -> str:
-    """What the note of a worker that reported no result says: that, and what the runtime reported, if anything.
+def _no_result(ctx: Context, who: str, result: procs.Result) -> str:
+    """What the note of a run whose agent, `who`, reported no result says: that, and the runtime's word, if any.
 
     The runtime's errors, such as a rate limit or its provider down, are often why, and let `canopy health` group such
     runs by their cause (DESIGN §15).
@@ -1597,7 +1597,7 @@ def _no_result(ctx: Context, result: procs.Result) -> str:
         The note.
     """
     errors = stdout.read(result.stdout, version=ctx.config.runtime.version).errors
-    note = f"the worker {run_result.MISSING}"
+    note = f"{who} {run_result.MISSING}"
     return f"{note}; {run_result.runtime_reported(errors)}" if errors else note
 
 

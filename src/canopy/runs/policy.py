@@ -19,12 +19,13 @@ plans (`feedback_plan_attempts`).
 
 An outage of the agent's runtime is derived from `runs` too, with no state of its own: while the newest runs all ended
 with an error from the runtime before their agent got to work, on more than one ticket, and the newest ended within the
-hold or the run let through after it is still at work, `dispatch.py` refuses every dispatch (`outage`), so one rate
-limit or a provider down spends no more tickets' attempts (DESIGN §15).
+hold or the run let through after it has not got to work yet, `dispatch.py` refuses every dispatch (`outage`), so one
+rate limit or a provider down spends one attempt a hold, not every ticket's (DESIGN §15).
 """
 
 from __future__ import annotations
 
+import itertools
 import sqlite3
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
@@ -404,16 +405,23 @@ def blocked(
 RUNTIME_FAILING: Final = "runtime_failing"
 
 
+#: The most of the newest runs an outage is read from, past any `policy.outage_runs` (its ceiling is 20): a longer row
+#: of failures says no more.
+_OUTAGE_READ: Final = 50
+
+
 @dataclass(frozen=True)
 class Outage:
     """The runs whose failures say the agent's runtime is failing, and when the next dispatch is let through."""
 
-    #: The newest `policy.outage_runs` runs to end, the newest first.
+    #: The newest runs to end, back to the last that did not fail so: at least `policy.outage_runs`, the newest first.
     runs: Sequence[records.Run]
     #: When the hold ends: the newest run's end and `policy.outage_hold_minutes` after it.
     until: datetime
     #: The run let through after the hold to try the runtime, while it is still running; None before it starts.
     probe: int | None = None
+    #: Whether every dispatch is refused now; False once `until` passed, until the run that tries the runtime starts.
+    holds: bool = True
 
     @property
     def tickets(self) -> list[str]:
@@ -429,11 +437,13 @@ class Outage:
         Returns:
             One line.
         """
-        held = (
-            f"no run is dispatched until {db.format_time(self.until)}, and the run after that is let through to try it"
-            if self.probe is None
-            else f"no other run is dispatched while run {self.probe} tries it"
-        )
+        if self.probe is not None:
+            held = f"no other run is dispatched while run {self.probe} tries it"
+        elif self.holds:
+            until = db.format_time(self.until)
+            held = f"no run is dispatched until {until}, and the run after that is let through to try it"
+        else:
+            held = "the next run dispatched is let through alone to try it"
         return (
             f"the last {len(self.runs)} runs ended with an error from the runtime before their agent made a tool call "
             f"or spent anything, on {', '.join(self.tickets)}, so the agent's runtime may be failing; {held} (run "
@@ -442,17 +452,31 @@ class Outage:
 
 
 def outage(conn: sqlite3.Connection, config: Config, now: datetime) -> Outage | None:
-    """Whether the agent's runtime looks to be failing at `now`, read from the newest runs to end (DESIGN §15).
+    """What holds every dispatch at `now` because the agent's runtime looks to be failing (DESIGN §15).
 
-    It does when the newest `policy.outage_runs` runs to end each ended `unknown` with an error the runtime reported
-    in its note, no tool call, and no cost, on at least two tickets, and the newest ended less than
-    `policy.outage_hold_minutes` before `now`. A run that crashed or timed out, or whose runtime reported nothing, may
-    be a restart or the ticket's own trouble, so it is no outage's. Once the hold lapses one dispatch goes through as a
-    probe, and the hold stands while it runs: should it fail the same way, the hold starts again from its end.
-    `policy.outage_runs` 0 turns it off.
+    The hold stands for `policy.outage_hold_minutes` after the newest of the `failing` runs ended. Once it lapses one
+    dispatch goes through as a probe, and the hold stands again until that run gets to work or ends: should it fail the
+    same way, the hold starts again from its end.
 
     Returns:
-        The outage, or None when there is none.
+        The outage, or None when a run may be dispatched.
+    """
+    found = failing(conn, config, now)
+    return found if found is not None and found.holds else None
+
+
+def failing(conn: sqlite3.Connection, config: Config, now: datetime) -> Outage | None:
+    """Whether the agent's runtime looks to be failing at `now`, read from the newest runs to end (DESIGN §15).
+
+    It does when at least `policy.outage_runs` runs in a row, back from the newest to end, each ended `unknown` with an
+    error the runtime reported in its note, no tool call, and no cost, on at least two tickets, and no run started since
+    has got to work. A run that crashed or timed out, or whose runtime reported nothing, may be a restart or the
+    ticket's own trouble, so it is no outage's. The runs are counted back past `policy.outage_runs`, so tries on one
+    ticket again and again do not make an outage that ticket's own trouble. `policy.outage_runs` 0 turns it off.
+
+    Returns:
+        The outage, whether it `holds` dispatches now or its hold has lapsed and no run has tried the runtime yet; None
+        when there is none.
     """
     count = config.policy.outage_runs
     if not count:
@@ -461,28 +485,29 @@ def outage(conn: sqlite3.Connection, config: Config, now: datetime) -> Outage | 
         records.select(records.Run)
         .where("ended_at IS NOT NULL")
         .order_by("ended_at DESC, id DESC")
-        .limit(count)
+        .limit(_OUTAGE_READ)
         .all(conn)
     )
-    if len(newest) < count or len({r.ticket_key for r in newest}) < 2:  # noqa: PLR2004 - two tickets, not one's own
+    failed = list(itertools.takewhile(_failed_to_start, newest))
+    if len(failed) < count or len({r.ticket_key for r in failed}) < 2:  # noqa: PLR2004 - two tickets, not one's own
         return None
-    if not all(_failed_to_start(r) for r in newest):
-        return None
-    ended = newest[0].ended_at
+    ended = failed[0].ended_at
     if ended is None:  # never: the query reads only ended runs
         return None
-    until = db.parse_time(ended) + timedelta(minutes=config.policy.outage_hold_minutes)
-    if until > now:
-        return Outage(newest, until)
-    # Any run started since the newest ended is the probe; the outage stands while it runs.
-    probe = (
+    since = (
         records.select(records.Run)
         .where("status = ? AND started_at >= ?", RunStatus.RUNNING, ended)
         .order_by("started_at, id")
-        .limit(1)
         .all(conn)
     )
-    return Outage(newest, until, probe[0].id) if probe else None
+    # Its agent called a tool or spent something, so the runtime answers: nothing waits for the run to end.
+    if any(r.tool_calls or r.cost_usd for r in since):
+        return None
+    until = db.parse_time(ended) + timedelta(minutes=config.policy.outage_hold_minutes)
+    if until > now:
+        return Outage(failed, until)
+    # Any run started since the newest ended is the probe; the outage holds until it gets to work.
+    return Outage(failed, until, since[0].id if since else None, holds=bool(since))
 
 
 def _failed_to_start(run: records.Run) -> bool:
