@@ -141,8 +141,12 @@ def _settled(ctx: Context, recorded: records.RecordedRun) -> bool:
     match recorded.kind:
         case RecordedKind.DISPATCH:
             run = db.get_run(ctx.conn, recorded.run_id)
-            # A `stop --now` since the tick died has closed the run and removed its lifelock's file.
-            if run is None or not (_spawned(run) or run.stop_asked_at is not None):
+            if run is None:
+                return False
+            # A `stop --now` since the tick died has closed the run and removed its lifelock's file, but not its log,
+            # which `procs.spawn` makes too.
+            stopped = run.stop_asked_at is not None and Path(run.log_path).exists()
+            if not (_spawned(run) or stopped):
                 return False
             tools.settle_dispatch(ctx, recorded, run)
         case RecordedKind.REVIEW | RecordedKind.REVISION:

@@ -672,6 +672,7 @@ def _stop_logging() -> None:
     for handler in list(logger.handlers):
         logger.removeHandler(handler)
         handler.close()
+    logger.propagate = True
 
 
 @contextlib.contextmanager

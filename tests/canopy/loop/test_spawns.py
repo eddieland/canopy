@@ -322,6 +322,30 @@ def test_a_run_a_dead_tick_never_spawned_leaves_what_it_was_for_new(scenario: Sc
     assert present(db.get_ticket(scenario.conn, KEY)).last_message_id is None
 
 
+@pytest.mark.usefixtures("git_pool")
+@pytest.mark.parametrize("spawned", [True, False], ids=["spawned", "never spawned"])
+def test_a_dead_ticks_run_the_operator_stopped_handled_its_reply_only_if_it_was_spawned(
+    scenario: Scenario,
+    *,
+    spawned: bool,
+) -> None:
+    answer = answered(scenario)
+    scenario.operator("start", KEY)
+    with in_tick(scenario.conn) as dead:
+        dispatch_reply(answer)
+        dies_starting(dead, "both" if spawned else "before_spawn")
+    scenario.operator("stop", KEY, "--now")
+    assert present(db.get_run(scenario.conn, 2)).status is RunStatus.STOPPED
+    scenario.tick()
+    [recorded] = recorded_of(scenario.conn, dead)
+    actions = [d.action for d in db.decisions_for_tick(scenario.conn, dead)]
+    moved = present(db.get_ticket(scenario.conn, KEY)).last_message_id
+    if spawned:
+        assert (recorded.status, actions, moved) == (RecordedStatus.STARTED, ["dispatch:resume"], answer)
+    else:
+        assert (recorded.status, actions, moved) == (RecordedStatus.UNSTARTED, [], None)
+
+
 def test_a_review_and_a_chore_a_dead_tick_started_have_their_decisions_recorded_by_the_next(
     reviewing: CanopyEnv,
     scenario: Scenario,
