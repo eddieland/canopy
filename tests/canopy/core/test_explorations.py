@@ -549,7 +549,7 @@ def test_marking_a_brief_read_records_its_newest_version(conn: sqlite3.Connectio
 
 
 def test_the_operator_s_moves_end_the_loop_s_wait(scenario: Scenario) -> None:
-    """Opening one, advising it, a budget that opens it again, and stopping it each count; a read of it does not."""
+    """Opening one, advising it, and a budget that opens it again each ask for a round; a read or a stop does not."""
     conn = scenario.conn
     assert not explorations.moved_after(conn, a_moment_ago())
     opened(conn, max_rounds=1)
@@ -557,15 +557,16 @@ def test_the_operator_s_moves_end_the_loop_s_wait(scenario: Scenario) -> None:
     a_round(conn, 1)
     explorations.set_status(conn, 1, ExplorationStatus.SPENT, "it has run 1 of the 1 rounds its budget allows")
     for move in (
-        lambda: advised(conn, 1, "Look at the cache first."),
         lambda: explorations.set_budget(conn, 1, max_rounds=2),
-        lambda: explorations.stop(conn, 1),
+        lambda: advised(conn, 1, "Look at the cache first."),
     ):
         scenario.time_passes(minutes=1)
         explorations.mark_read(conn, 1)
         assert not explorations.moved_after(conn, a_moment_ago())
         move()
         assert explorations.moved_after(conn, a_moment_ago())
+    explorations.stop(conn, 1)
+    assert not explorations.moved_after(conn, a_moment_ago())
 
 
 def a_moment_ago() -> str:
