@@ -629,15 +629,14 @@ def _steps(
         chore_reconcile.run(ctx, log)
         memory_reconcile.run(ctx, log)
     # The operator's tasks, and epics' plans below, start in code, before the overseer, which never sees one: it plans
-    # around the slots their runs hold (DESIGN §36, §43). A dry tick starts none (D036).
+    # around the slots their runs hold (DESIGN §36, §43).
     reconciled = _start_tasks(ctx, tick_id, reconciled, log, dry_run=dry_run)
-    # A round of an exploration is settled and started in code too (DESIGN §47); a dry tick starts none.
+    # A round of an exploration is settled and started in code too (DESIGN §47).
     _explore(ctx, tick_id, log, dry_run=dry_run)
     archive_unpushed = archive.run(ctx, log, dry_run=dry_run)
     _observe(ctx, tick_id, log, dry_run=dry_run)
-    if not dry_run:
-        # After the sources, which read the tracker epic a plan run is given (DESIGN §43).
-        reconciled = _start_epic_plans(ctx, tick_id, reconciled, log)
+    # After the sources, which read the tracker epic a plan run is given (DESIGN §43).
+    reconciled = _start_epic_plans(ctx, tick_id, reconciled, log, dry_run=dry_run)
     _decide_in_code(ctx, tick_id, archive_unpushed, reconciled.kept, log, dry_run=dry_run)
 
     now = datetime.now(UTC)
@@ -824,10 +823,12 @@ def _start_tasks(
 ) -> reconcile.Reconciled:
     """Start the operator's queued tasks, each taking a slot from the capacity the overseer is shown; none when dry.
 
+    A dry tick starts none (D036), nor does one with too little free disk, which `_halt` closes `disk_low` if still so.
+
     Returns:
         What reconcile left, less the capacity the tasks started now hold.
     """
-    if dry_run:
+    if dry_run or _check_disk(ctx, log) is not None:
         return reconciled
     with _step(Step.TASKS) as traced:
         started = task_starts.start_queued(ctx, tick_id, log)
@@ -859,12 +860,18 @@ def _start_epic_plans(
     tick_id: int,
     reconciled: reconcile.Reconciled,
     log: logs.TickAdapter,
+    *,
+    dry_run: bool,
 ) -> reconcile.Reconciled:
     """Start the plan runs epics are due, each taking a slot from the capacity the overseer is shown (§43).
+
+    A dry tick starts none (D036), nor does one with too little free disk, which `_halt` closes `disk_low` if still so.
 
     Returns:
         What reconcile left, less the capacity the plan runs started now hold.
     """
+    if dry_run or _check_disk(ctx, log) is not None:
+        return reconciled
     with _step(Step.EPICS) as traced:
         started = epic_starts.start_due(ctx, tick_id, log)
         traced.set(started=len(started))
@@ -1407,7 +1414,7 @@ def _halt(ctx: Context, tick_id: int, log: logs.TickAdapter, *, overseer: bool) 
 
 
 def _check_disk(ctx: Context, log: logs.TickAdapter) -> str | None:
-    """Check the free space where the overseer and its runs write: the state directory, and the workspace (DESIGN §6).
+    """Check the free space where the overseer and every run write: the state directory, and the workspace (DESIGN §6).
 
     The pools are in the workspace (§18), so a run's build fills its disk. Each filesystem is checked once.
 
@@ -1426,7 +1433,7 @@ def _check_disk(ctx: Context, log: logs.TickAdapter) -> str | None:
         free = shutil.disk_usage(path).free // MIB
         if free < least:
             failure = f"{free} MiB free on {path}, under loop.min_free_disk_mib ({least})"
-            log.error("overseer not started", extra={"reason": failure})
+            log.error("too little free disk to start a run", extra={"reason": failure})
             return failure
     return None
 

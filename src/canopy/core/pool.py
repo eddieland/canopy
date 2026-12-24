@@ -59,6 +59,8 @@ ENV: Final = {**hostgit.ENV, "GIT_OPTIONAL_LOCKS": "0"}
 _GIT_TIMEOUT_SECONDS: Final = 300
 _FETCH_TIMEOUT_SECONDS: Final = 900
 _WORKTREES: Final = "worktrees"
+#: The locks of a slot's own git directory that git takes to reset it. A git that is killed leaves its locks behind.
+_RESET_LOCKS: Final = ("index.lock", "HEAD.lock")
 
 
 @dataclass(frozen=True)
@@ -720,12 +722,31 @@ def _new_lease(path: Path, want: _Want) -> Lease:
 def _reset(git: _Git, path: Path, commit: str, seeded: Iterable[str]) -> None:
     """Reset the slot at `path` to `commit`, detached: remove what seeding wrote, restore tracked files, drop untracked.
 
-    Ignored files stay (`clean` without `-x`).
+    Ignored files stay (`clean` without `-x`). The caller holds the pool's lock and found no process in the slot, so a
+    lock there is one a killed git left, and it is removed: git would refuse the slot until someone did. A `git gc` run
+    elsewhere takes each worktree's `HEAD.lock` for a moment too, and losing that costs a reflog entry at most.
+
+    Raises:
+        PoolError: git could not reset the slot, or a lock in it could not be removed.
     """
+    _drop_dead_locks(path)
     _remove_seeded(path, seeded)
     git.run(path, "read-tree", "--reset", "-u", commit)
     git.run(path, "update-ref", "--no-deref", "HEAD", commit)
     git.run(path, "clean", "-fd")
+
+
+def _drop_dead_locks(path: Path) -> None:
+    link = hostgit.read_link(path)
+    own = hostgit.own_git_dir(path, link) if link is not None else None
+    if link is None or own is None or hostgit.named_by_git_dir(path, link) != path:
+        # Another slot's git directory, whose locks may be a live git's there.
+        return
+    for name in _RESET_LOCKS:
+        try:
+            (own / name).unlink(missing_ok=True)
+        except OSError as e:
+            raise PoolError(f"could not remove {own / name}, which a git that was killed left: {e}") from e
 
 
 def _default_branch(git: _Git, clone: Path, repo: str) -> str:

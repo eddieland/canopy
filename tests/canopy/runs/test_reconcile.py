@@ -398,12 +398,10 @@ def test_a_closed_run_whose_slot_cannot_be_returned_keeps_no_dead_run_open(
     live_task(canopy_env)
     [dead] = db.running_runs(conn, "task_runs")
     os.close(lock.take(procs.lifelock(Path(dead.log_path))))
-    with (
-        mock.patch.object(treehouse, "return_slot", autospec=True, side_effect=fails_for_it),
-        pytest.raises(pools.PoolError),
-    ):
-        reconcile.run(ctx, logs.for_tick(None))
+    with mock.patch.object(treehouse, "return_slot", autospec=True, side_effect=fails_for_it):
+        reconciled = reconcile.run(ctx, logs.for_tick(None))
     assert db.running_runs(conn, "task_runs") == []
+    assert {slot.lease_id for slots in reconciled.kept.values() for slot in slots} == stuck
 
 
 def test_stale_canopy_lease_is_returned_and_others_are_not(
