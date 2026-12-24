@@ -3,13 +3,13 @@
 The operator's submission, or their reply to it, authorized each run, and the overseer never sees one. Guards in code
 hold them, whatever any agent asks: one run per task, at most `capacity.max_tasks` task runs at once, and every run
 that holds a slot, a worker's, a review's, or a task's, within `capacity.max_workers`. A task the guards hold waits for
-a later tick rather than being refused, and a dry tick starts none (D036). So do the tasks while the runtime does not
-list the private worker's chosen model, or its list cannot be read (DESIGN §13): the tick raises the attention item of
-that name, about the workspace, since the model is config's, and no task spends a run on it. Each start leases a slot in
-the task's repository's pool as `canopy:task:<id>`, records the run, renders its prompt, and spawns the detached
-`canopy _task` (`task_run.py`). The prompt tells a run in a repository with a checklist that its push may be held for
-the list, and the field it answers it in (DESIGN §42); a list canopy cannot use closes the run `crashed`, never runs it
-without the list.
+a later tick rather than being refused; a dry tick starts none (D036), nor does one with too little free disk (DESIGN
+§15). So do the tasks while the runtime does not list the private worker's chosen model, or its list cannot be read
+(DESIGN §13): the tick raises the attention item of that name, about the workspace, since the model is config's, and no
+task spends a run on it. Each start leases a slot in the task's repository's pool as `canopy:task:<id>`, records the
+run, renders its prompt, and spawns the detached `canopy _task` (`task_run.py`). The prompt tells a run in a repository
+with a checklist that its push may be held for the list, and the field it answers it in (DESIGN §42); a list canopy
+cannot use closes the run `crashed`, never runs it without the list.
 """
 
 from __future__ import annotations

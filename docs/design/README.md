@@ -242,8 +242,9 @@ operator-skill/  SKILL.md and references/: the canopy skill, for the operator's 
 migrations/      NNNN_name.sql
 packages/        uv workspace members: separate programs canopy ships, run only as commands, such as the Slack sink
                  (§20) and the sandbox wrapper (§24); canopy-http, the HTTP client those programs share (D130);
-                 canopy-mcp, the MCP protocol canopy's servers share (D124); and the review bench, a dev tool canopy
-                 neither ships nor runs
+                 canopy-mcp, the MCP protocol canopy's servers share (D124); canopy-sql, the queries and typed rows the
+                 journal is read and written through (D125); and the review bench, a dev tool canopy neither ships nor
+                 runs
 codemods/        canopy's own codemods, which the dev tool brash runs with its own; never shipped
 ui/              the web UI (D079): a Vite and React app, its own rules in ui/AGENTS.md and ui/DESIGN.md
 ```
