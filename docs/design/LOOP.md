@@ -30,9 +30,10 @@ in order:
    all the tick would ask, ended within `connect.reuse_poll_seconds`, is not run: the tick takes that poll's read, once,
    and records which; the claims check still holds each dispatch to the read's age (§35). Drafts are checked against
    what the `vcs` run read (§29). Capacity is `max_workers` less the running runs, review runs, and task runs. If the
-   pool cannot be read or a return fails, the tick fails and the overseer does not run. The tick records the newest
-   journal message it could read, which marks what was acknowledged (§22) and what idle pacing compares against, and
-   records the harness's own attention items (§14).
+   pool cannot be read, or the slot of a ticket's run being closed cannot be returned, the tick fails and the overseer
+   does not run. A slot whose run ended before is kept instead (§8 step 6), so one slot never stops every tick. The tick
+   records the newest journal message it could read, which marks what was acknowledged (§22) and what idle pacing
+   compares against, and records the harness's own attention items (§14).
 
 4. **Render the state block**, the overseer's whole message: one JSON object holding what the overseer needs to decide
    every ticket left to it (§37), ordered from what changes rarely to what changes every tick so the provider can

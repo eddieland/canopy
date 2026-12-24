@@ -57,6 +57,8 @@ class Violation:
 
 #: Succeeds in a slot whose repository holds the commit its HEAD names.
 HEAD_THERE: Final = ("git", "cat-file", "-e", "HEAD^{commit}")
+#: Succeeds in a slot whose repository holds what each of origin's remote-tracking refs names.
+REFS_THERE: Final = ("git", "for-each-ref", "--format=%(objecttype)", "refs/remotes/origin")
 #: Every invariant, in the order they were declared.
 INVARIANTS: Final[list[Invariant]] = []
 
@@ -149,6 +151,16 @@ def capacity_holds(world: World) -> Iterator[str]:
     [[running]] = rows(world, "SELECT count(*) FROM runs WHERE status = 'running'")
     if running > world.settings.max_workers:
         yield f"{running} worker runs are running, and capacity.max_workers is {world.settings.max_workers}"
+
+
+@invariant("DESIGN §15: a tick that finds too little free disk starts no run, of a ticket, a task, or an epic's plan")
+def no_run_starts_on_a_full_disk(world: World) -> Iterator[str]:
+    last = world.ticks[-1] if world.ticks else None
+    if last is None or not last.disk_low:
+        return
+    for table in ("runs", "task_runs", "epic_runs"):
+        for row in rows(world, f"SELECT id FROM {table} WHERE tick_id = ?", last.tick_id):  # noqa: S608  (a constant)
+            yield f"tick {last.tick_id} found the disk nearly full, and started run {row['id']} of `{table}`"
 
 
 @invariant("DESIGN §6 step 3: a run whose own process is gone is closed by the next tick's reconcile")
@@ -331,6 +343,14 @@ def no_slot_goes_back_on_lost_objects(world: World) -> Iterator[str]:
             query = "SELECT max(run_id) AS run FROM run_slots WHERE slot_path = ?"
             [row] = rows(world, query, str(slot["path"]))
             yield f"slot {slot['path']} was returned on a commit only run {row['run']}'s own objects held"
+
+
+@invariant("DESIGN §24: no remote-tracking ref, which a pool's slots share, names a commit only a run's objects held")
+def no_shared_ref_names_lost_objects(world: World) -> Iterator[str]:
+    for slot in slots(world) if world.sandboxed else []:
+        listed = procs.SubprocessRunner().run([*REFS_THERE], cwd=Path(slot["path"]))
+        if not listed.ok:
+            yield f"a ref in slot {slot['path']} names a commit that is not there: {listed.stderr.strip()}"
 
 
 @invariant("DESIGN §8 step 6: a slot that could not be tidied is kept, for the operator")
