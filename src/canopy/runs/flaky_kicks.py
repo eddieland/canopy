@@ -61,5 +61,5 @@ def record(conn: sqlite3.Connection, run_id: int, *, repo: str, branch: str, fro
 
 
 def forget(conn: sqlite3.Connection, run_id: int, repo: str) -> None:
-    """Drop run `run_id`'s kick in `repo`, recorded before a push that then failed: the branch was not kicked."""
+    """Drop run `run_id`'s kick in `repo`, recorded before a push that did not land: the branch was not kicked."""
     records.delete(records.FlakyKick).where("run_id = ? AND repo = ?", run_id, repo).run(conn)

@@ -6,8 +6,8 @@ After the n-th idle tick in a row the wait is `base * 2^n`, up to the cap and ne
 or a chore's `due_at` still ahead, a PR head's settle time, or the lapse of the operator's notice to workers, ends it
 sooner (`gate`). While the loop waits, a run that ends after the tick read the journal (`read_at`) wakes it, as the
 operator's own acts do. With the cap not above `base`, idle pacing is off: the wait is `base`, no gate shortens it,
-and only the operator's acts wake it: a message, a start or stop, a grant, a task, a review requested, or a notice
-set or cleared.
+and only the operator's acts wake it: a message, a start or stop, a grant, a task, a review requested, a notice set
+or cleared, or an exploration opened, reopened, or advised.
 
 The count lives in the loop, not the journal, so a restarted loop starts at `base`.
 """
@@ -174,9 +174,18 @@ def _nothing_since(ctx: Context, read_at: str, message_id: int) -> bool:
         and not db.granted_after(ctx.conn, read_at)
         and not notice.moved_after(ctx.conn, read_at)
         and not tasks.moved_after(ctx.conn, read_at)
-        and not explorations.moved_after(ctx.conn, read_at)
+        and not explorations_moved(ctx, read_at)
         and not review_requests.made_after(ctx.conn, read_at)
     )
+
+
+def explorations_moved(ctx: Context, since: str) -> bool:
+    """Whether the operator asked for a round of an exploration after `since`, while rounds may start at all (§47).
+
+    Returns:
+        True if they did, as `explorations.moved_after` tells it; False with `capacity.max_explorations` 0.
+    """
+    return ctx.config.capacity.max_explorations > 0 and explorations.moved_after(ctx.conn, since)
 
 
 def gate(ctx: Context, now: datetime) -> datetime | None:

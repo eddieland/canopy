@@ -51,6 +51,11 @@ def get(conn: sqlite3.Connection, round_id: int) -> records.ExplorationRound | N
     return records.select(records.ExplorationRound).where("id = ?", round_id).one(conn)
 
 
+def of_run(conn: sqlite3.Connection, run_id: int) -> records.ExplorationRound | None:
+    """Return the round chore run `run_id` is, or None when it is a chore's own run."""
+    return records.select(records.ExplorationRound).where("run_id = ?", run_id).one(conn)
+
+
 def current(conn: sqlite3.Connection, exploration_id: int) -> tuple[int, Brief]:
     """Return the newest version of exploration `exploration_id`'s brief, with its number.
 

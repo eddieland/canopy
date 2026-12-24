@@ -351,7 +351,10 @@ def test_a_block_that_cannot_be_digested_fails_no_tick(scenario: Scenario) -> No
     assert kept(scenario) == {}
 
 
-@pytest.mark.parametrize("woken_by", ["message", "starts", "grant", "task", "request", "notice", "run", "poll"])
+@pytest.mark.parametrize(
+    "woken_by",
+    ["message", "starts", "grant", "task", "request", "notice", "exploration", "run", "poll"],
+)
 def test_a_tick_a_change_woke_lists_the_overseer_no_ticket_that_did_not_change(
     scenario: Scenario,
     woken_by: tick.WokenBy,

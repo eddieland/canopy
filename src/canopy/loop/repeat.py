@@ -107,6 +107,7 @@ _ACTS_SINCE: Final[dict[Woken, str]] = {
     "task": "a task submitted, replied to, or stopped ended the wait",
     "request": "a review requested ended the wait",
     "notice": "a notice to workers set or cleared ended the wait",
+    "exploration": "an exploration opened, reopened, or advised ended the wait",
 }
 
 
@@ -702,8 +703,9 @@ def _operator_acted(settings: _Settings, seen: int, since: str) -> Woken | None:
     """What the operator did that ends a wait, if anything: every channel records it the same way (DESIGN §22).
 
     A message to a ticket newer than `seen`; a ticket started or stopped, attempts or reviews granted, a task submitted,
-    replied to, or stopped (DESIGN §36), a review requested (DESIGN §21), or a notice to workers set or cleared, after
-    `since`. A note to a chore waits for the chore's next run, and a config reload waits for the next tick.
+    replied to, or stopped (DESIGN §36), a review requested (DESIGN §21), a notice to workers set or cleared, or, while
+    rounds may start at all, an exploration opened, reopened, or advised (DESIGN §47), after `since`. A note to a chore
+    waits for the chore's next run, and a config reload waits for the next tick.
 
     Returns:
         The first of those that happened, or None.
@@ -711,15 +713,17 @@ def _operator_acted(settings: _Settings, seen: int, since: str) -> Woken | None:
     conn = settings.ctx.conn
     if db.latest_message_id(conn, source="operator", subject_kind=db.SUBJECT_TICKET) > seen:
         return "message"
-    if db.starts_moved_after(conn, since):
-        return "starts"
-    if db.granted_after(conn, since):
-        return "grant"
-    if tasks.moved_after(conn, since):
-        return "task"
-    if review_requests.made_after(conn, since):
-        return "request"
-    return "notice" if notice.moved_after(conn, since) else None
+    acts: Sequence[tuple[Woken, Callable[[sqlite3.Connection, str], bool]]] = (
+        ("starts", db.starts_moved_after),
+        ("grant", db.granted_after),
+        ("task", tasks.moved_after),
+        ("request", review_requests.made_after),
+        ("notice", notice.moved_after),
+    )
+    acted = next((woken for woken, moved in acts if moved(conn, since)), None)
+    if acted is None and pacing.explorations_moved(settings.ctx, since):
+        return "exploration"
+    return acted
 
 
 def _defer(

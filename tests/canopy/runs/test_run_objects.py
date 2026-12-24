@@ -9,8 +9,10 @@ import json
 import os
 import shutil
 import sqlite3
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Final
+from typing import Any, Final, Literal, override
 from unittest import mock
 
 import pytest
@@ -21,7 +23,7 @@ from canopy.core.vocab import RunStatus, TickStatus
 from canopy.infra import lock, logs, procs
 from canopy.infra.procs import SubprocessRunner
 from canopy.loop import attention
-from canopy.runs import reconcile, tidy
+from canopy.runs import checkpoint, reconcile, tidy
 from tests.canopy.conftest import Ws
 from tests.canopy.helpers import (
     BRANCH,
@@ -173,6 +175,84 @@ def test_reconcile_tidies_the_slots_of_a_killed_run(
     assert not cards.answers_dir(scenario.env.state_dir, str(run_id)).exists()
     assert_healthy(slot, primary)
     assert all(s["status"] == "available" for s in pool(treehouse_state))
+
+
+@dataclass
+class CutShort(InlineRunner):
+    """canopy's own push lands, and that is all: git is ended at its timeout, or the process that ran it is killed."""
+
+    how: Literal["timed out", "killed"] = "timed out"
+
+    @override
+    def run(self, args: Sequence[str], **kwargs: Any) -> procs.Result:
+        ran = super().run(args, **kwargs)
+        if "push" not in args:
+            return ran
+        assert ran.ok, ran.stderr
+        if self.how == "killed":
+            raise SystemExit(self.how)
+        return replace(ran, returncode=-9, timed_out=True)
+
+
+def assert_no_ref_on_lost_objects(git_pool: GitPool, slot: Path, primary: Path) -> None:
+    """The pool holds nothing of what was pushed from a run's own objects, now gone, until a fetch brings it."""
+    pushed = present(git_pool.remote_head(BRANCH))
+    assert not SubprocessRunner().run(["git", "cat-file", "-e", pushed], cwd=primary).ok
+    assert_healthy(slot, primary)
+    git("fetch", "--quiet", "origin", cwd=primary)
+    assert git("rev-parse", f"refs/remotes/origin/{BRANCH}", cwd=slot) == pushed
+
+
+def test_a_push_from_the_run_s_objects_that_times_out_leaves_no_ref_on_them(
+    scenario: Scenario,
+    git_pool: GitPool,
+    worktree_pool: tuple[Path, list[Path]],
+) -> None:
+    primary, _ = worktree_pool
+    run = scenario.run(dispatches(slug="work"), worker=worker_does(["sh", "-c", WORKER]), runner=CutShort())
+    assert not objects_of(scenario.env, run.id).exists()
+    assert_no_ref_on_lost_objects(git_pool, Path(slot_of(scenario.conn, run.id).slot_path), primary)
+
+
+def test_a_run_killed_as_canopy_pushes_for_it_leaves_no_ref_on_its_objects(
+    scenario: Scenario,
+    git_pool: GitPool,
+    worktree_pool: tuple[Path, list[Path]],
+) -> None:
+    primary, _ = worktree_pool
+    run_id = dispatch(scenario.conn, InlineRunner())
+    slot = Path(slot_of(scenario.conn, run_id).slot_path)
+    sandboxed_worker_then_kill(scenario.env, scenario.conn, run_id, slot)
+    dies = CutShort(how="killed")
+    env = tidy.reading(dies, slot, objects_of(scenario.env, run_id))
+    with pytest.raises(SystemExit):
+        checkpoint.push_kick(checkpoint.Git(dies, slot, env=env), BRANCH, "")
+
+    scenario.tick(*waits("PROJ-1"))
+    assert not objects_of(scenario.env, run_id).exists()
+    assert_no_ref_on_lost_objects(git_pool, slot, primary)
+
+
+def test_a_push_from_the_run_s_objects_goes_where_origin_s_own_settings_say(
+    scenario: Scenario,
+    git_pool: GitPool,
+    worktree_pool: tuple[Path, list[Path]],
+    tmp_path: Path,
+) -> None:
+    """With a `pushurl`, and entries of the operator's own in git's variables, which stay."""
+    primary, _ = worktree_pool
+    fork = tmp_path / "fork.git"
+    git("clone", "--quiet", "--bare", str(git_pool.origin), str(fork), cwd=tmp_path)
+    git("config", "remote.origin.pushurl", "fork:", cwd=primary)
+    operators = {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": f"url.{fork}.insteadOf",
+        "GIT_CONFIG_VALUE_0": "fork:",
+    }
+    with mock.patch.dict(os.environ, operators):
+        scenario.run(dispatches(slug="work"), worker=worker_does(["sh", "-c", WORKER]))
+    assert git("log", "-1", "--format=%s", BRANCH, cwd=fork) == "PROJ-1: work"
+    assert git_pool.remote_head(BRANCH) is None
 
 
 def kept_items(scenario: Scenario) -> list[Item]:
@@ -351,6 +431,24 @@ def test_a_joint_run_s_objects_stay_while_one_of_its_slots_is_kept(
     assert not objects_of(ws_scenario.env, run.id).exists()
 
 
+def test_a_joint_run_s_objects_stay_while_one_of_its_slots_is_another_s(
+    ws: Ws,
+    ws_scenario: Scenario,
+    treehouse_state: Path,
+) -> None:
+    """The last slot still the run's own goes back tidied, but the other may need the objects."""
+    locks_web = 'touch "$CANOPY_GIT_OBJECTS/left" "$(git -C web rev-parse --absolute-git-dir)/index.lock"'
+    run = ws_scenario.run(dispatches(repo=("api", "web")), worker=worker_does(["sh", "-c", locks_web]))
+    api, web = db.run_slots(ws_scenario.conn, run.id)
+    theirs = inline_context(ws_scenario.env).pool("api").lease_as("operator:PROJ-2")
+    assert str(theirs.path) == api.slot_path
+
+    (Path(web.slot_path) / ".git" / "index.lock").unlink()
+    ws_scenario.tick(*waits("PROJ-1"))
+    assert [leases(treehouse_state, ws, name) for name in ("api", "web")] == [[theirs.lease_id], []]
+    assert (objects_of(ws_scenario.env, run.id) / "left").exists()
+
+
 def reconciles(canopy_env: CanopyEnv) -> None:
     """Reconcile as a tick does, in this process, so a patch can end it part way."""
     ctx = inline_context(canopy_env)
@@ -454,7 +552,10 @@ def test_a_slot_leased_again_since_a_close_was_cut_short_is_left_alone(
     worktree_pool: tuple[Path, list[Path]],
     conn: sqlite3.Connection,
 ) -> None:
-    """The dead close returned the slot, and another run works in it: only what lies beside the log is removed."""
+    """The dead close returned the slot, and another run works in it.
+
+    Nothing says it was tidied first, so the objects stay with it.
+    """
     assert worktree_pool
     run_id = dispatch(conn, InlineRunner())
     row = slot_of(conn, run_id)
@@ -471,7 +572,7 @@ def test_a_slot_leased_again_since_a_close_was_cut_short_is_left_alone(
     with mock.patch.object(tidy, "tidy", autospec=True) as tidied:
         reconciles(canopy_env)
     tidied.assert_not_called()
-    assert not objects_of(canopy_env, run_id).exists()
+    assert tidy.used(objects_of(canopy_env, run_id))
     assert not lifelock.exists()
 
 

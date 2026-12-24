@@ -18,6 +18,7 @@ from canopy.core import config, db, dead_runs, hostgit, plans, pool, pools, work
 from canopy.core.context import Context
 from canopy.core.vocab import PoolKind, RunStatus, TickStatus
 from canopy.infra import lock, logs, procs, resources
+from canopy.loop import attention
 from canopy.runs import reconcile, tidy
 from tests.canopy.conftest import Ws, seed_pools
 from tests.canopy.helpers import (
@@ -31,10 +32,11 @@ from tests.canopy.helpers import (
     running_run,
     tick_starts,
     tracker_holds,
+    waits,
     worker_does,
 )
 from tests.canopy.helpers import context as loop_context
-from tests.canopy.scenario_helpers import dispatches
+from tests.canopy.scenario_helpers import Scenario, dispatches, pushes
 from tests.canopy.web_helpers import signed_in_client
 from tests.conftest import CanopyEnv, git, user_toml
 
@@ -176,6 +178,47 @@ def test_under_canopy_reconcile_returns_a_stale_canopy_lease_and_runs_no_shadow(
     messages = [c.args[0] for c in log.warning.call_args_list]
     assert "canopy lease with no running worker; returned" in messages
     assert "pool_shadow_mismatch" not in messages
+
+
+def dies_leaving_git(scenario: Scenario) -> Path:
+    """A run in api's slot of canopy's pool dies at work, and the git in the slot with it.
+
+    Returns:
+        git's own directory for the slot, where a killed git leaves its locks.
+    """
+    scenario.configures(pools={"backend": "canopy"})
+    dies = scenario.starts(dispatches(repo="api"), worker=pushes())
+    [slot] = db.run_slots(scenario.conn, dies.id)
+    dies.dies()
+    path = Path(slot.slot_path)
+    return present(hostgit.own_git_dir(path, present(hostgit.read_link(path))))
+
+
+@pytest.mark.parametrize("left", ["index.lock", "HEAD.lock"])
+def test_a_lock_a_killed_git_left_in_a_slot_stops_no_tick(ws_scenario: Scenario, left: str) -> None:
+    (dies_leaving_git(ws_scenario) / left).touch()
+    ws_scenario.tick(*waits("PROJ-1"))
+    [(_, freed, holder)] = canopy_rows(ws_scenario.conn)
+    assert holder is None
+    # The slot is as good as any: the next run in the repository has it.
+    after = ws_scenario.run(dispatches("PROJ-2", repo="api"), worker=pushes())
+    assert after.status == RunStatus.DONE
+    assert [s.slot_path for s in db.run_slots(ws_scenario.conn, after.id)] == [freed]
+
+
+def test_a_slot_git_cannot_reset_is_kept_and_raised_and_the_ticks_go_on(ws_scenario: Scenario) -> None:
+    lock_ = dies_leaving_git(ws_scenario) / "index.lock"
+    lock_.mkdir()  # nothing canopy may remove, so git refuses the slot until someone does
+    assert ws_scenario.tick(code=1).tick.status == TickStatus.RECONCILE_FAILED  # the one that closes the run
+    for _ in range(2):
+        ws_scenario.tick(*waits("PROJ-1"))
+        assert (None, attention.SLOT_KEPT) in ws_scenario.attention()
+        assert [holder for _, _, holder in canopy_rows(ws_scenario.conn)] == ["canopy:PROJ-1"]
+
+    lock_.rmdir()
+    ws_scenario.tick(*waits("PROJ-1"))
+    assert (None, attention.SLOT_KEPT) not in ws_scenario.attention()
+    assert [holder for _, _, holder in canopy_rows(ws_scenario.conn)] == [None]
 
 
 # Switching, with `canopy workspace sync`
