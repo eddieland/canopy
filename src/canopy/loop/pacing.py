@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import chore_view, db, exploration_rounds, explorations, notice
+from canopy.core import chore_view, db, exploration_rounds, notice
 from canopy.core.items import subject
 from canopy.core.vocab import TickStatus
 from canopy.loop import attention
@@ -180,12 +180,17 @@ def _nothing_since(ctx: Context, read_at: str, message_id: int) -> bool:
 
 
 def explorations_moved(ctx: Context, since: str) -> bool:
-    """Whether the operator asked for a round of an exploration after `since`, while rounds may start at all (§47).
+    """Whether the operator asked for a round of an exploration, while rounds may start at all (§47).
+
+    `since` is when a tick read the journal. That tick started its rounds before it, so what they asked is counted from
+    the tick's start: a round it began since took the ask with it, and one it did not is due.
 
     Returns:
-        True if they did, as `explorations.moved_after` tells it; False with `capacity.max_explorations` 0.
+        True if they did, as `exploration_rounds.asked_after` tells it; False with `capacity.max_explorations` 0.
     """
-    return ctx.config.capacity.max_explorations > 0 and explorations.moved_after(ctx.conn, since)
+    if ctx.config.capacity.max_explorations <= 0:
+        return False
+    return exploration_rounds.asked_after(ctx.conn, db.tick_started_before(ctx.conn, since) or since)
 
 
 def gate(ctx: Context, now: datetime) -> datetime | None:

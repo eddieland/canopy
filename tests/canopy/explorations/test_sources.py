@@ -70,6 +70,20 @@ def test_a_source_that_is_now_a_link_is_a_problem(conn: sqlite3.Connection, tmp_
     assert snapshot.sources[0].problem == "it is a link, which canopy does not follow"
 
 
+def test_a_source_behind_a_directory_that_is_now_a_link_is_a_problem(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    """As a pull leaves a clone whose merged commit turned a directory into a link."""
+    private = tmp_path / "private"
+    private.mkdir()
+    sourced(private, {"secret.md": MARKER}, "notes")
+    (tmp_path / "docs").symlink_to(private)
+    desk = tmp_path / "desk"
+    behind = tmp_path / "docs" / "notes"
+    for name, path in (("dir", behind), ("file", behind / "secret.md")):
+        snapshot = copied(conn, desk, explorations.Source(name, str(path)))
+        assert snapshot.sources[0].problem == "a directory on the way to it is a link, which canopy does not follow"
+        assert MARKER not in "".join(desk_files(desk).values())
+
+
 def test_what_is_not_plain_text_or_is_the_runtimes_to_read_is_left_out(
     conn: sqlite3.Connection,
     tmp_path: Path,

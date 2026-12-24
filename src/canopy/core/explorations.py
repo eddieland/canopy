@@ -371,28 +371,6 @@ def mark_read(conn: sqlite3.Connection, exploration_id: int) -> int:
     return version
 
 
-def moved_after(conn: sqlite3.Connection, since: str) -> bool:
-    """Whether the operator opened, reopened, or advised an open exploration after `since`, a time the journal wrote.
-
-    Each makes a round due at once (§47). Where a round or canopy leaves one, stuck, spent, or done, asks for none, nor
-    does the operator's stop; only the operator opens one again, so `status_at` of an open one is their act.
-
-    Returns:
-        True if one was: it ends the loop's wait (§6), so the round it asks for starts at the next tick, not the one
-        after the wait.
-    """
-    moved = records.select(records.Exploration).where(
-        "status = ? AND (opened_at > ? OR status_at > ? OR EXISTS (SELECT 1 FROM messages m "
-        "WHERE m.subject_kind = ? AND m.subject_id = explorations.id AND m.source = 'operator' AND m.at > ?))",
-        ExplorationStatus.OPEN,
-        since,
-        since,
-        conversation.EXPLORATION,
-        since,
-    )
-    return moved.exists(conn)
-
-
 def _text(value: str, limit: int, guard: str, what: str) -> str:
     """Return the operator's text `value`, trimmed, held to what canopy keeps and shows a model each round.
 

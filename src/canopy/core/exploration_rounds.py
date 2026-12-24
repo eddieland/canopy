@@ -51,11 +51,6 @@ def get(conn: sqlite3.Connection, round_id: int) -> records.ExplorationRound | N
     return records.select(records.ExplorationRound).where("id = ?", round_id).one(conn)
 
 
-def of_run(conn: sqlite3.Connection, run_id: int) -> records.ExplorationRound | None:
-    """Return the round chore run `run_id` is, or None when it is a chore's own run."""
-    return records.select(records.ExplorationRound).where("run_id = ?", run_id).one(conn)
-
-
 def current(conn: sqlite3.Connection, exploration_id: int) -> tuple[int, Brief]:
     """Return the newest version of exploration `exploration_id`'s brief, with its number.
 
@@ -108,6 +103,28 @@ def next_due(conn: sqlite3.Connection, now: datetime) -> datetime | None:
     """Return when the next round of an open exploration falls due after `now`, or None when none is ahead."""
     ahead = [at for e in _waiting(conn) if (at := _due_at(conn, e)) is not None and at > now]
     return min(ahead, default=None)
+
+
+def asked_after(conn: sqlite3.Connection, since: str) -> bool:
+    """Whether the operator's act after `since`, a time the journal wrote, made a round due that has not begun (§47).
+
+    Opening an exploration does, and advising one. A budget that opens one again does when advice waited for it, and
+    else not: its next round is due when the time between rounds has passed. Only the operator opens one again, so
+    `status_at` of an open one is their act. A round that began since took what they asked for with it.
+
+    Returns:
+        True if one did: it ends the loop's wait (§6), so the round starts at the next tick, not the one after it.
+    """
+    for waiting in _waiting(conn):
+        if _due_at(conn, waiting) is None:
+            asked = [
+                waiting.opened_at,
+                waiting.status_at,
+                *(m.at for m in explorations.pending_advice(conn, waiting.id)),
+            ]
+            if any(at > since for at in asked):
+                return True
+    return False
 
 
 def running(conn: sqlite3.Connection) -> int:
