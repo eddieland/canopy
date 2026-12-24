@@ -83,6 +83,7 @@ dependencies = [
     "eddieland-canopy-mcp=={{ version }}",
     "eddieland-canopy-notify-slack=={{ version }}",
     "eddieland-canopy-sandbox=={{ version }}",
+    "eddieland-canopy-sql=={{ version }}",
     "fastapi>=0.165.0",
     "opentelemetry-api>=1.45.2",
     "opentelemetry-sdk>=1.45.1",
@@ -144,6 +145,7 @@ eddieland-canopy-jira = { workspace = true }
 eddieland-canopy-mcp = { workspace = true }
 eddieland-canopy-notify-slack = { workspace = true }
 eddieland-canopy-sandbox = { workspace = true }
+eddieland-canopy-sql = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -340,6 +342,7 @@ source_pkgs = [
     "canopy_notify_slack",
     "canopy_review_bench",
     "canopy_sandbox",
+    "canopy_sql",
     "codemods",
 ]
 
@@ -375,6 +378,7 @@ search-path = [
     "packages/canopy-notify-slack/src",
     "packages/canopy-review-bench/src",
     "packages/canopy-sandbox/src",
+    "packages/canopy-sql/src",
     ".",
 ]
 

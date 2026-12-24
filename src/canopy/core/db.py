@@ -177,7 +177,7 @@ def connect(path: Path) -> sqlite3.Connection:
         canopy's own code never reads: its reads go through `records`, and only tests query a journal by hand.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, autocommit=True, timeout=BUSY_SECONDS)
+    conn = sqlite3.connect(path, autocommit=True, timeout=BUSY_SECONDS, factory=sql.Connection)
     conn.row_factory = sqlite3.Row
     # WAL must be set outside a transaction; migration 0001 repeats it inside one, where it is then a no-op.
     sql.execute(conn, sql.frag("PRAGMA journal_mode = WAL"))

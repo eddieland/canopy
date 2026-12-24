@@ -2,7 +2,8 @@
 
 Part of the canopy design, normative like all of it: a question the operator opens for canopy to research over days
 or weeks, round by round, in a brief it keeps and revises. Sections are numbered across the whole design; the
-[README](README.md) has the map. Previous: [The comment on a done ticket](DONE_COMMENTS.md).
+[README](README.md) has the map. Previous: [The comment on a done ticket](DONE_COMMENTS.md). Next:
+[Whether a change helped](EVALS.md).
 
 ## 47. Explorations
 

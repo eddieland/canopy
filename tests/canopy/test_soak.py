@@ -177,6 +177,10 @@ def _no_capacity_check() -> AbstractContextManager[Any]:
     return mock.patch.object(dispatch, "_check_capacity", autospec=True, return_value=None)
 
 
+def _no_disk_check() -> AbstractContextManager[Any]:
+    return mock.patch.object(tick, "_check_disk", autospec=True, return_value=None)
+
+
 def _no_attempts_counted() -> AbstractContextManager[Any]:
     return mock.patch.object(policy, "attempts", autospec=True, return_value={})
 
@@ -282,6 +286,15 @@ def _unpushed_work_passed() -> AbstractContextManager[Any]:
     return mock.patch.object(checkpoint, "ensure_pushed", autospec=True, return_value=checkpoint.Pushed(""))
 
 
+def _shared_refs_moved() -> AbstractContextManager[Any]:
+    # A push as git makes it, which moves origin's remote-tracking ref.
+    def push(git: checkpoint.Git, branch: str, lease: str | None) -> procs.Result:
+        del lease
+        return git.result("push", "--quiet", "origin", f"HEAD:refs/heads/{branch}")
+
+    return mock.patch.object(checkpoint, "_push", autospec=True, side_effect=push)
+
+
 def _slots_not_returned() -> AbstractContextManager[Any]:
     return mock.patch.object(worker, "_return_slot", autospec=True, return_value=None)
 
@@ -330,6 +343,12 @@ SABOTAGED: Final = [
         [Step((FILES, FILES, FILES)), Step((Event("worker", ("slow",)),)), Step()],
         "capacity_holds",
         id="capacity",
+    ),
+    pytest.param(
+        _no_disk_check,
+        [Step((FILES,)), Step((Event("disk_low"),)), Step()],
+        "no_run_starts_on_a_full_disk",
+        id="the free disk",
     ),
     pytest.param(
         _no_attempts_counted,
@@ -412,6 +431,12 @@ SABOTAGED: Final = [
         [Step((FILES,)), Step((Event("tick_dies", ("leased",)),)), Step()],
         "no_slot_is_leaked",
         id="a lease no run holds",
+    ),
+    pytest.param(
+        _shared_refs_moved,
+        [Step((FILES,)), Step((Event("sandboxed"), Event("worker", ("forgets",))))],
+        "no_shared_ref_names_lost_objects",
+        id="a shared ref on a run's own objects",
     ),
     pytest.param(
         _slots_not_tidied,

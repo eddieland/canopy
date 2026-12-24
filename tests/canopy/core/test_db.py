@@ -11,6 +11,7 @@ from typing import Final
 from unittest import mock
 
 import pytest
+from canopy_sql import sql as builder
 
 from canopy.core import chore_runs, db, recorded_runs, records, sql
 from canopy.core.vocab import ChoreRunStatus, Phase, TickStatus
@@ -526,7 +527,11 @@ def test_the_loops_reads_at_each_wait_step_and_tick_are_found_by_index(tmp_path:
 
     for name, read in reads.items():
         statements: list[tuple[str, Sequence[sql.Bound]]] = []
-        with mock.patch.object(sql, "execute", autospec=True, side_effect=explained):
+        # A record's read runs by the builder's own name, any other statement by the one in `core.sql`.
+        with (
+            mock.patch.object(sql, "execute", autospec=True, side_effect=explained),
+            mock.patch.object(builder, "execute", autospec=True, side_effect=explained),
+        ):
             read()
         assert statements, f"{name} ran no statement"
         for statement, params in statements:
