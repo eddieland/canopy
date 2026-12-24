@@ -767,9 +767,9 @@ test('the ticks page lists the latest ticks, and a ticket page why the loop did 
     await page.goto('workspace/ticks')
     await settled(page)
     await expect(page.getByTestId('ticks').locator(':scope > li')).toHaveCount(2)
-    // Its five, and the `done` of each ticket the months before the mock's day landed or closed (history.py,
+    // Its six, and the `done` of each ticket the months before the mock's day landed or closed (history.py,
     // insights.py).
-    await expect(page.getByTestId('tick-1').getByTestId('tick-decisions')).toHaveText('43 decisions')
+    await expect(page.getByTestId('tick-1').getByTestId('tick-decisions')).toHaveText('44 decisions')
     // Its overseer's tokens beside its cost, and the most one model call was sent.
     await expect(page.getByTestId('tick-1').getByTestId('tick-tokens')).toHaveText('12.9k tokens')
     await expect(page.getByTestId('tick-1').getByTestId('tick-peak')).toHaveText('16.8k peak')

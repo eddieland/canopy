@@ -30,7 +30,8 @@ Work through these in order and stop at the first that explains it.
      repository of the ticket. `bad_prompt`: the worker prompt did not render, often an override lacking `{{LABELS}}`
      (or, for a run over several repositories, `{{REPOSITORIES}}` and `{{PRS}}`); while an override of the retired
      fix-ci prompt exists, every `resume` is refused, with a `fix_ci_override` attention item. `spawn_failed`: the agent
-     runtime did not start; fix the install or the `runtime` config.
+     runtime did not start; fix the install or the `runtime` config. `runtime_failing`: with `policy.outage_runs` set,
+     the newest runs all failed in the runtime, so none starts until the time the rationale gives.
    - A run that ends `failed` with a summary starting `not authorized:` found the ticket closed or unlabeled: it
      changed nothing, but spent one of the kind's attempts.
 

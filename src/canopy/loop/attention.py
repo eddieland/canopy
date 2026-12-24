@@ -68,7 +68,7 @@ from canopy.loop import archive, relabel
 from canopy.notify import deliver
 from canopy.reviews import impact as review_impact
 from canopy.reviews import waiting as review_waiting
-from canopy.runs import artifact_authority, drafted, epic_runs, follow_ups, remaining_work, task_tickets, tasks
+from canopy.runs import artifact_authority, drafted, epic_runs, follow_ups, policy, remaining_work, task_tickets, tasks
 
 if TYPE_CHECKING:
     from canopy.core.context import Context
@@ -197,6 +197,7 @@ ALWAYS_HARNESS: Final[frozenset[str]] = frozenset(
         epic_runs.FAILED_REASON,
         artifact_authority.REASON,
         cards.REASON,
+        policy.RUNTIME_FAILING,
     },
 )
 #: What the harness records itself, so the overseer does not, and the state block does not list to it.

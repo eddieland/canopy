@@ -95,6 +95,10 @@ You can do nothing else. If you want to, record a `skip` for the ticket with a `
      dispatch nothing and record `wait`: the harness raises `attempt_limit` for it.
    - CI cooldown. While a unit's `ci_cooldown_until` is `now` or later, a `resume` whose only reason would be `ci`
      waits: record `wait`. A `resume` with another reason is not held, and takes the failed check along.
+   - The runtime failing. While the state block has `dispatches_held`, canopy refuses every dispatch
+     (`runtime_failing`): its newest runs, on more than one ticket, failed before their agents did anything, and more
+     would only spend attempts. Record `wait` for each ticket you would dispatch, its rationale naming the hold, which
+     lasts until `until`, or while run `probe_run` tries the runtime. Reviews and chores are not held.
    - A failed run. When the ticket's `last_run` ended `crashed`, `unpushed`, `unknown`, `timeout`, or `failed` (and is
      not an old `needs-plan` run), the harness has it on the attention list: record `wait`, unless an authorized
      replier (not a worker) has commented since its `ended_at`, or an `operator` message or artifact comment is dated
