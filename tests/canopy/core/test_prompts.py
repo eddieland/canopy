@@ -11,8 +11,8 @@ from canopy.infra import resources
 from tests.canopy.helpers import PROMPT_VALUES, with_rebase
 from tests.conftest import CanopyEnv
 
-#: A row of the overseer prompt's phase table: `| `phase` | evidence | action |`.
-_PHASE_ROW: Final = re.compile(r"^\| `([a-z_]+)` \|", re.MULTILINE)
+#: A name in backticks: a phase, in the first column of the rows left to the overseer.
+_NAMED: Final = re.compile(r"`([a-z_]+)`")
 
 UNIT_KINDS: Final = sorted(k for k in prompts.WORKER if k != "plan")
 #: What a plan's prompt needs beside the worker's values (DESIGN §25).
@@ -602,17 +602,15 @@ def test_shipped_resume_prompts_gate_untrusted_reviewers(canopy_env: CanopyEnv) 
     assert "Trusted reviewers: `octocat`." in private
 
 
-def test_ticket_set_accepts_every_phase_in_the_overseer_prompts_table() -> None:
-    """The overseer records the phases its table names, so `ticket set --phase` must take each one."""
+def test_the_rows_the_overseer_judges_are_phases_ticket_set_accepts() -> None:
+    """The overseer is shown rows by their phases, and records them, so each its prompt names must be one."""
     text = (resources.prompts_dir() / prompts.OVERSEER).read_text()
-    table = text.split("## Phase table", 1)[1].split("\n## ", 1)[0]
-    phases = _PHASE_ROW.findall(table)
-    assert phases
+    section = text.split("## What is left to you", 1)[1].split("\n### ", 1)[0]
+    firsts = [line.split("|")[1] for line in section.splitlines() if line.startswith("| `")]
+    named = {name for cell in firsts for name in _NAMED.findall(cell)}
+    assert named >= {vocab.Phase.READY, vocab.Phase.CI_RED, vocab.Phase.MERGED}
     # `split` is retired (M46): old tickets may hold it, and nothing records it.
-    assert sorted(phases) == sorted(p for p in vocab.Phase if p is not vocab.Phase.SPLIT)
-    # The table says the phases from `pushed_no_pr` to `merged` are a unit's; the CLI then requires --repo for them.
-    unit = phases[phases.index("pushed_no_pr") : phases.index("merged") + 1]
-    assert set(unit) == vocab.UNIT_PHASES
+    assert named <= set(vocab.Phase) - {vocab.Phase.SPLIT}
 
 
 def test_every_run_kind_has_a_worker_prompt_and_every_kind_but_plan_a_private_one() -> None:
