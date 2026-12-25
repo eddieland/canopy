@@ -9,13 +9,15 @@ alone, so the cases here write the derivation's observations fresh at `NOW` and 
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Final
 
 import pytest
 
-from canopy.core import db
+from canopy.core import db, records
 from canopy.core.vocab import Decider, Phase, RunStatus, TickStatus
 from canopy.loop import attention, harness, outlook, phases
+from canopy.runs import remaining_work
 from tests.canopy.helpers import (
     KEY,
     LABEL,
@@ -56,6 +58,7 @@ from tests.canopy.scenario_helpers import (
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Iterable
     from pathlib import Path
 
     from tests.canopy.scenario_helpers import Scenario
@@ -85,6 +88,14 @@ GREEN: Final = harness.Decision(
     Phase.GREEN_UNREVIEWED,
     "wait",
     "green_unreviewed: its PR passes its checks and waits for a person to approve it",
+    ("repo",),
+)
+#: What the harness records for a ticket whose one PR merged, and which no other repository is left to change for.
+MERGED: Final = harness.Decision(
+    KEY,
+    Phase.MERGED,
+    "done",
+    "merged: every PR of it merged, and no repository is left to change",
     ("repo",),
 )
 #: What the harness records for a ticket the tracker says is closed.
@@ -210,7 +221,7 @@ def test_a_ticket_the_tracker_source_left_stale_is_the_harnesss_wait_naming_what
     assert decision.rationale.endswith("; it waits for the tracker source to read it again")
     # No row was derived, so its phase stays as it was.
     with in_tick(observed, ends_ok=True) as tick_id:
-        harness.record(observed, tick_id, str(canopy_env.root), [decision])
+        harness.record(context(canopy_env), tick_id, [decision])
     assert observed.execute("SELECT phase FROM tickets WHERE key = ?", (KEY,)).fetchone()[0] == Phase.CI_RED
     assert [d.ticket_key for d in harness.recorded(observed, tick_id)] == [KEY]
 
@@ -343,7 +354,7 @@ def test_a_ticket_whose_prs_checks_are_running_is_the_harnesss_wait(
     assert held_rows(canopy_env) == {(KEY, None): (), (KEY, "repo"): (Phase.CI_RUNNING,)}
     assert decided(canopy_env) == [CI_RUNNING]
     with in_tick(observed) as tick_id:
-        harness.record(observed, tick_id, str(canopy_env.root), [CI_RUNNING])
+        harness.record(context(canopy_env), tick_id, [CI_RUNNING])
     ticket = db.get_ticket(observed, KEY)
     assert ticket is not None
     assert ticket.phase is None
@@ -448,6 +459,100 @@ def test_a_ticket_whose_pr_holds_another_row_beside_it_is_left_to_the_overseer(
     check(observed, "lint", "completed", "failure", run_id=12)
     observed.commit()
     assert held_rows(canopy_env)[KEY, "repo"] == (Phase.CI_RUNNING, Phase.CI_RED)
+    assert decided(canopy_env) == []
+
+
+def test_a_ticket_whose_pr_merged_in_the_only_repository_is_the_harnesss_done(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    pr_merged(canopy_env, observed)
+    assert held_rows(canopy_env)[KEY, "repo"] == (Phase.MERGED,)
+    assert decided(canopy_env) == [MERGED]
+
+
+@pytest.mark.parametrize(
+    ("planned", "merged", "taken"),
+    [
+        pytest.param(None, ("repo",), False, id="unplanned-another-repository-may-be-next"),
+        pytest.param(None, ("repo", "web"), True, id="unplanned-merged-in-every-repository"),
+        pytest.param(("repo",), ("repo",), True, id="planned-here-alone"),
+        pytest.param(("repo", "web"), ("repo",), False, id="planned-first-of-a-sequence"),
+        pytest.param(("repo", "web"), ("repo", "web"), True, id="planned-last-of-a-sequence"),
+        pytest.param(("web",), ("repo",), False, id="planned-elsewhere"),
+    ],
+)
+def test_a_merged_change_of_several_repositories_is_done_only_once_each_its_plan_covers_merged(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+    planned: Iterable[str] | None,
+    merged: tuple[str, ...],
+    *,
+    taken: bool,
+) -> None:
+    # The derivation reads the first change of a sequence as `merged` too, and a `done` would drop the rest (§18).
+    canopy_env.configure(canopy_env.shared_file, {"repos": {"web": {"url": "https://example.test/acme/web.git"}}})
+    if planned is not None:
+        planned_over(canopy_env, observed, *planned)
+    subjects = [phases.Derived(KEY, None, candidate=True, closed=False)]
+    subjects += [phases.Derived(KEY, repo, (Phase.MERGED,)) for repo in merged]
+    found = [(d.action, d.repos) for d in harness.decide(context(canopy_env), subjects)]
+    assert found == ([("done", merged)] if taken else [])
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_a_merged_ticket_whose_plan_waits_or_was_split_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+    *,
+    split: bool,
+) -> None:
+    pr_merged(canopy_env, observed)
+    planned_over(canopy_env, observed, "repo", approve=False)
+    if split:
+        observed.execute(
+            "UPDATE plans SET status = 'approved', approved_sha256 = sha256, approved_at = ?, "
+            "approved_channel = 'cli', approved_split = 1",
+            (OLD,),
+        )
+        observed.commit()
+    assert held_rows(canopy_env)[KEY, "repo"] == (Phase.MERGED,)
+    assert decided(canopy_env) == []
+
+
+@pytest.mark.parametrize("answered", [False, True])
+def test_a_merged_ticket_a_run_of_which_said_work_remains_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+    *,
+    answered: bool,
+) -> None:
+    # The operator's answer lets the ticket be marked done (§8), but whether it means so is judgment.
+    pr_merged(canopy_env, observed)
+    ctx = context(canopy_env)
+    run_id = running_run(ctx, KEY, private=False)
+    result = json.dumps({"status": "done", "remaining": ["the web client"]})
+    observed.execute(
+        "UPDATE runs SET status = ?, ended_at = ?, result_json = ? WHERE id = ?",
+        (RunStatus.DONE, OLD, result, run_id),
+    )
+    observed.commit()
+    if answered:
+        assert operator("reply", KEY, "That is all of it.") == 0
+    assert bool(remaining_work.outstanding(observed, [KEY])) is not answered
+    assert decided(canopy_env) == []
+
+
+@pytest.mark.parametrize("base", ["agent/PROJ-9-base", None])
+def test_a_ticket_whose_pr_merged_into_another_tickets_branch_or_may_have_is_left_to_the_overseer(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+    base: str | None,
+) -> None:
+    pr_merged(canopy_env, observed)
+    observed.execute("UPDATE observed_prs SET base_ref = ?", (base,))
+    observed.commit()
+    assert held_rows(canopy_env)[KEY, "repo"] == (Phase.MERGED,)
     assert decided(canopy_env) == []
 
 
@@ -657,7 +762,7 @@ def test_its_done_marks_the_ticket_done_only_in_a_live_tick(
 ) -> None:
     # As the overseer's `ticket set` in a dry run: the first live tick would otherwise never see the ticket (D036).
     with in_tick(conn, dry_run=dry_run) as tick_id:
-        harness.record(conn, tick_id, str(canopy_env.root), [CLOSED])
+        harness.record(context(canopy_env), tick_id, [CLOSED])
     [decision] = harness.recorded(conn, tick_id)
     assert (decision.action, decision.rationale, decision.decider) == ("done", CLOSED.rationale, Decider.HARNESS)
     ticket = db.get_ticket(conn, KEY)
@@ -675,13 +780,13 @@ def test_a_ticket_with_an_item_the_overseer_holds_is_the_harnesss_and_the_item_s
         db.record_decision(observed, tick_id, KEY, "attention:needs_author", "its blocker's PR closed")
     assert decided(canopy_env) == [RUNNING]
     with in_tick(observed, ends_ok=True) as tick_id:
-        harness.record(observed, tick_id, str(canopy_env.root), [RUNNING])
+        harness.record(context(canopy_env), tick_id, [RUNNING])
     assert [(i.ticket_key, i.reason) for i in attention.current(observed)] == [(KEY, "needs_author")]
 
 
 def test_its_decision_is_recorded_as_its_own_with_the_phase(canopy_env: CanopyEnv, conn: sqlite3.Connection) -> None:
     with in_tick(conn, dry_run=True) as tick_id:
-        harness.record(conn, tick_id, str(canopy_env.root), [RUNNING])
+        harness.record(context(canopy_env), tick_id, [RUNNING])
     [decision] = db.decisions_for_tick(conn, tick_id)
     assert (decision.ticket_key, decision.action, decision.decider) == (KEY, "wait", Decider.HARNESS)
     assert harness.recorded(conn, tick_id) == [decision]
@@ -712,7 +817,7 @@ def test_what_the_overseer_records_about_a_ticket_the_harness_decided_is_refused
     verb: str,
 ) -> None:
     with in_tick(conn) as tick_id:
-        harness.record(conn, tick_id, str(canopy_env.root), [RUNNING])
+        harness.record(context(canopy_env), tick_id, [RUNNING])
         said = overseer_calls(VERBS[verb])
         assert said.error
         assert "refused (decided)" in said.text
@@ -729,7 +834,7 @@ def test_what_the_overseer_records_about_another_ticket_is_not_refused(
 ) -> None:
     db.touch_ticket(conn, "PROJ-2", str(canopy_env.root))
     with in_tick(conn) as tick_id:
-        harness.record(conn, tick_id, str(canopy_env.root), [RUNNING])
+        harness.record(context(canopy_env), tick_id, [RUNNING])
         assert not overseer_calls(decides("PROJ-2", "wait", "r")).error
         assert not overseer_calls(ticket_sets("PROJ-2", title="Retry uploads")).error
     assert [a for a, _ in decisions(conn, tick_id)] == ["wait", "wait"]
@@ -746,7 +851,7 @@ def test_decisions_in_one_call_are_refused_together_when_the_harness_decided_one
     ]
     db.touch_ticket(conn, "PROJ-2", str(canopy_env.root))
     with in_tick(conn) as tick_id:
-        harness.record(conn, tick_id, str(canopy_env.root), [RUNNING])
+        harness.record(context(canopy_env), tick_id, [RUNNING])
         said = overseer_calls(calls("canopy_decide", decisions=arguments))
         assert said.error
         assert said.text.endswith("the refusal was recorded, and nothing else in the call: decide the rest again")
@@ -762,7 +867,7 @@ def test_a_ticket_set_of_several_is_refused_whole_when_the_harness_decided_one(
 ) -> None:
     db.touch_ticket(conn, "PROJ-2", str(canopy_env.root))
     with in_tick(conn) as tick_id:
-        harness.record(conn, tick_id, str(canopy_env.root), [RUNNING])
+        harness.record(context(canopy_env), tick_id, [RUNNING])
         said = overseer_calls(ticket_sets("PROJ-2", KEY, phase="ready"))
         assert said.error
         assert said.text.startswith(f"{KEY}: ticket-set refused (decided)")
@@ -880,7 +985,7 @@ def test_a_ticket_the_harness_decided_is_not_compared_with_the_overseer(
             tick_id,
             [phases.Derived(KEY, None, (Phase.RUNNING,), candidate=True, closed=False)],
         )
-        harness.record(conn, tick_id, str(canopy_env.root), [RUNNING])
+        harness.record(context(canopy_env), tick_id, [RUNNING])
     assert phases.compare(conn, tick_id) == []
 
 
@@ -897,6 +1002,32 @@ def pr_open(env: CanopyEnv, conn: sqlite3.Connection) -> None:
     """Give KEY a unit in `repo` whose PR is observed open, on the repository's base branch."""
     db.set_unit(conn, KEY, str(env.root), "repo", pr_url=PR)
     observe_pr(conn)
+
+
+def pr_merged(env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """Give KEY a unit in `repo` whose PR is observed merged into the repository's base branch."""
+    pr_open(env, conn)
+    conn.execute("UPDATE observed_prs SET state = 'merged'")
+    conn.commit()
+
+
+def planned_over(env: CanopyEnv, conn: sqlite3.Connection, *repos: str, approve: bool = True) -> None:
+    """Record a plan for KEY whose run held a slot in each of `repos`, approved by the operator unless not."""
+    run_id = proposed(conn, env.state_dir)
+    for repo in repos:
+        records.insert(
+            records.RunSlot,
+            run_id=run_id,
+            repo=repo,
+            slot_path=f"/slots/{repo}",
+            lease_id=f"lease-{repo}",
+            lease_holder=KEY,
+        ).run(conn)
+    # The run a plan belongs to here is one in name alone: the ticket's next step waits on no run.
+    conn.execute("UPDATE runs SET status = ?, ended_at = ? WHERE id = ?", (RunStatus.DONE, OLD, run_id))
+    conn.commit()
+    if approve:
+        assert operator("plan", KEY, "--approve") == 0
 
 
 def decided(env: CanopyEnv) -> list[harness.Decision]:

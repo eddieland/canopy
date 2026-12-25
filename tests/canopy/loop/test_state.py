@@ -248,7 +248,7 @@ def busy(canopy_env: CanopyEnv) -> tuple[Context, int, list[pools.Slot]]:
         # The harness decided PROJ-2 before the overseer: the block names it, and lists it no more (DESIGN §37). Its
         # derivation found PROJ-7's unit conflicted, a row enabled here as a measurement would: the harness resumes it
         # after the overseer.
-        tick_id = tick_deciding(conn, root, "PROJ-2")
+        tick_id = tick_deciding(ctx, "PROJ-2")
         derive_conflicted(conn, tick_id, "PROJ-7")
 
     leased = [
@@ -361,11 +361,11 @@ def clock(hhmm: str) -> Iterator[None]:
         yield
 
 
-def tick_deciding(conn: sqlite3.Connection, root: str, key: str) -> int:
+def tick_deciding(ctx: Context, key: str) -> int:
     """Start a dry-run tick in which the harness decided `key`, a worker of which is running, and return its id."""
-    tick_id = db.start_tick(conn, dry_run=True)
+    tick_id = db.start_tick(ctx.conn, dry_run=True)
     why = f"{Phase.RUNNING}: {harness.ROWS[Phase.RUNNING].why}"
-    harness.record(conn, tick_id, root, [harness.Decision(key, Phase.RUNNING, "wait", why)])
+    harness.record(ctx, tick_id, [harness.Decision(key, Phase.RUNNING, "wait", why)])
     return tick_id
 
 

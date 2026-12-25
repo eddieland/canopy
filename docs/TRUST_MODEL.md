@@ -113,12 +113,13 @@ Controls:
   public ticket it marks done, as the operator (T5): the one text canopy posts that the operator did not send word for
   word. It is fixed words in code, naming the ticket's PRs, with the workers' marks, so no reader, canopy's or another
   loop's, takes it for an authorized reply (D069); no model writes it, and it holds nothing the tracker acts on. The
-  done mark is the overseer's word, so the comment is noted only where the harness's own journal agrees: the `tracker`
-  source last saw the ticket open, and the `vcs` source saw each of its units' PRs merged. It goes through the
+  done mark can be the overseer's word, so the comment is noted only where the harness's own journal agrees: the
+  `tracker` source last saw the ticket open, and the `vcs` source saw each of its units' PRs merged. It goes through the
   `tracker` source's `post_cmd` (T2), never an agent, at most once a ticket: a post whose outcome is unknown is not run
   again. Residual: a unit's PR is a worker's word until a source reads it, so a steered worker that names someone
-  else's merged PR as its own, with an overseer that then marks the ticket done, gets the comment posted on a ticket
-  whose work did not merge; it says only that the PR merged, names it, and closes nothing.
+  else's merged PR as its own, with an overseer or the harness's `merged` row (below) that then marks the ticket done,
+  gets the comment posted on a ticket whose work did not merge; it says only that the PR merged, names it, and closes
+  nothing.
 - Authorized repliers are matched on the tracker's stable account id, never a display name, whatever the tracker.
 - The overseer's state block carries what canopy's connectors observed (DESIGN §30): each ticket marked a candidate or
   not in code from its observed labels and state, a non-candidate by key and why with none of its text, and a
@@ -163,14 +164,19 @@ Controls:
 - The harness records the decisions that need no judgment itself, before the overseer runs (DESIGN §37): today `wait`,
   for a ticket whose worker is running and for a private ticket's question the operator has not answered, each read from
   the journal, and `done` for a ticket the `tracker` source read closed and `skip` for one it read open with no queue
-  label that the query returned, each with no worker of it running and none of its units holding a row; and only when
-  every row the derivation finds for the ticket and its units is one of these, none stale. Such a ticket's text reaches
-  no overseer that tick, and whatever the overseer records about it, a decision, dispatch, attention item, or
-  `ticket-set`, is refused `decided`, so a steered overseer cannot overrule the harness; an item the overseer raised on
-  it stands until the overseer is given the ticket again, or it is done or stopped. Residual: the harness reads the
+  label that the query returned, each with no worker of it running and none of its units holding a row; `done` for a
+  ticket whose units' PRs the `vcs` source read merged, none into another ticket's branch, once one merged in every
+  repository its approved plan was made over, or with no plan in every repository of the workspace, unless a run of it
+  named work that remains; and only when every row the derivation finds for the ticket and its units is one of these,
+  none stale. Such a ticket's text reaches no overseer that tick, and whatever the overseer records about it, a
+  decision, dispatch, attention item, or `ticket-set`, is refused `decided`, so a steered overseer cannot overrule the
+  harness; an item the overseer raised on it stands until the overseer is given the ticket again, or it is done or
+  stopped. Residual: the harness reads the
   absence of every other row from the derivation, so a row it misses waits until the overseer is given the ticket again;
   and a tracker that reports a ticket closed ends canopy's work on it, as the overseer reading the same observation
-  would, until the operator forgets the ticket. Its dispatches carry no model-written context: today it starts only a
+  would, until the operator forgets the ticket; and a steered worker that names someone else's merged PR as its own can
+  end canopy's work on its own ticket so, with no overseer to notice, which starts nothing, closes nothing in the
+  tracker, and is undone the same way. Its dispatches carry no model-written context: today it starts only a
   due chore with no `when`, whose `chore-run` and `chore-wait` the overseer is refused `decided`, and the review the
   operator requested of a PR that is no ticket's, at the head the `vcs` source read, under every guard of a review
   (§21), whose `review-run`, `review-wait`, and `review-end` the overseer is refused `decided`; and no ticket's run,

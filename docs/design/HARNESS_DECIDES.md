@@ -15,7 +15,8 @@ ticket and `skip` for an open one with no queue label that the query returned, e
 holding a row, `wait` for `blocked` with no blocker to stack on, `wait` for a ticket whose units' PRs all hold
 `ci_running`, all `approved`, or all `green_unreviewed`, and no other row, none of them stacked, since no row says a
 blocker merged (§10), and which blocks no open ticket, since the overseer stacks one only on a blocker listed to it, and
-no PR of which the operator asked to have reviewed; and the operator's review request on a PR that is no ticket's: its
+no PR of which the operator asked to have reviewed, and on the same terms `done` for a finished ticket whose units' PRs
+all `merged` (below); and the operator's review request on a PR that is no ticket's: its
 review at an unreviewed head, with no context, its wait, and its end. No ticket's dispatch is enabled: each rests on an
 observation. Of the attention list held in code, built:
 the items the harness raises from their causes, in §14, which the overseer is refused (`raised`); the three the overseer
@@ -38,7 +39,9 @@ row at a time.
 Each is recorded as the harness's decision, so `canopy decisions`, the corpus, and a tick's page say who made it. Its
 dispatches carry fixed contexts, never model-written text, and pass §8's guards as the overseer's do.
 
-- `done` for a closed ticket, and for `merged` unless a `multi_repo` item is open on it (below); `skip` for a ticket the
+- `done` for a closed ticket, and for `merged` unless a `multi_repo` item is open on it (below) or it may be one change
+  of a sequence (§18): it is finished only once a PR merged in every repository its approved plan was made over, or,
+  with no plan, in every repository of the workspace, and no run of it named work that remains; `skip` for a ticket the
   query returned that is not a candidate (§17).
 - `wait` for `running`, `ci_running`, `needs_human`, a `resume` for CI alone in its cooldown (§8), a failed latest run
   no human has answered since (§14), and `blocked` with no blocker to stack on (§10): none with a PR, more than one
