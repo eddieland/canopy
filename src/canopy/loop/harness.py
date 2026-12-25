@@ -9,8 +9,8 @@ observation the `tracker` source left stale: the overseer reads no tracker where
 records its `wait`, naming what is old. Where the `vcs` source runs beside it, the overseer reads no GitHub either, so a
 candidate with a PR, branches, or an open blocker's PR that source left stale is the harness's `wait` too, and so is one
 with a unit's PR no source reads at all, its URL naming no PR, until the operator forgets its work. So does one with a
-`merged` row while a `multi_repo` item is open on it: a repository's part may remain. An item the overseer holds
-open on a ticket the harness takes stands while the overseer is not given the ticket (`attention.current`).
+`merged` row while an item the overseer keeps (`kept_items.KEPT`) is open on it: a part may remain. An item it holds
+open on any other ticket the harness takes stands while the overseer is not given the ticket (`attention.current`).
 
 The rows it decides are `ROWS`: those it reads from its own journal alone, which need no measurement (§37, The
 evidence gate); `CLOSED`, a ticket the tracker says is closed, which it marks done; `UNLABELED`, an open ticket with
@@ -306,11 +306,11 @@ def _finished(ctx: Context, key: str, merged: Collection[str]) -> bool:
 
     The journal tells a finished ticket from the first change of a sequence by the repositories the work covers. With no
     plan, only every repository of the workspace is sure to hold them. A ticket with a plan covers those the overseer
-    dispatched any of its plans over, which it is to name whole; where one plan could not have named them all
-    (`_plans_reach`), only every repository will do. What the plan's text says of a repository it was not dispatched
-    over is not read. A run that named work it left (`remaining`), answered since or not, says there is more, and so may
-    a plan that is not the one the work followed, whole, for the ticket as it reads now (`_followed`): what became of it
-    is judgment.
+    dispatched any of its plans over, which it is to name whole; where one plan could not name them all as the workspace
+    is now (`_plans_reach`), only every repository will do. What the plan's text says of a repository it was not
+    dispatched over is not read, nor what the workspace was when it was made. A run that named work it left
+    (`remaining`), answered since or not, says there is more, and so may a plan that is not the one the work followed,
+    whole, for the ticket as it reads now (`_followed`): what became of it is judgment.
 
     Returns:
         True when each repository the work covers is in `merged`, and nothing says work remains.
@@ -322,13 +322,13 @@ def _finished(ctx: Context, key: str, merged: Collection[str]) -> bool:
     ticket = db.get_ticket(conn, key)
     since = (ticket.forgotten_run_id or 0) if ticket is not None else 0
     made = [p for p in plans.history(conn, key) if p.run_id > since]
-    if any(p.approved_split for p in made):
-        return False
     current = plans.current(conn, key)
+    if any(p.approved_split for p in made) or _approved_late(conn, key, made):
+        return False
     if current is not None and not _followed(ctx, current):
         return False
     if current is None or not _plans_reach(ctx):
-        return everywhere <= set(merged)
+        return bool(everywhere) and everywhere <= set(merged)
     covered = {s.repo for slots in db.all_run_slots(conn, [p.run_id for p in made]).values() for s in slots}
     return bool(covered) and covered <= set(merged)
 
@@ -337,23 +337,30 @@ def _followed(ctx: Context, plan: records.Plan) -> bool:
     """Whether the ticket's current `plan` is the one its work followed, and is still of the ticket as it reads now.
 
     Returns:
-        False for a plan that waits, one whose file or whose ticket's text changed since its approval, and one approved
-        only after the ticket's last `implement` started: approved again whole after its split was, say.
+        False for a plan that waits, and one whose file or whose ticket's text changed since its approval.
     """
-    if plans.approved_text(ctx.state_dir, plan) is None or plans.ticket_changed(ctx.conn, plan):
-        return False
+    return plans.approved_text(ctx.state_dir, plan) is not None and not plans.ticket_changed(ctx.conn, plan)
+
+
+def _approved_late(conn: sqlite3.Connection, key: str, made: Iterable[records.Plan]) -> bool:
+    """Whether one of ticket `key`'s plans `made`, replaced since or not, was approved with no `implement` after it.
+
+    Returns:
+        True for one approved again whole after its first part was done, say, which the journal keeps no other sign of.
+    """
+    approved = [p.approved_at for p in made if p.approved_at is not None]
     [work] = (
         records.select(records.Run)
-        .where("ticket_key = ? AND kind = ?", plan.ticket_key, RunKind.IMPLEMENT)
+        .where("ticket_key = ? AND kind = ?", key, RunKind.IMPLEMENT)
         .order_by("id DESC")
         .limit(1)
-        .all(ctx.conn)
+        .all(conn)
     ) or [None]
-    return work is not None and str(plan.approved_at) <= work.started_at
+    return any(work is None or at > work.started_at for at in approved)
 
 
 def _plans_reach(ctx: Context) -> bool:
-    """Whether one plan could be dispatched over every repository of the workspace (`dispatch`, §18, §24).
+    """Whether one plan could now be dispatched over every repository of the workspace (`dispatch`, §18, §24).
 
     Returns:
         False when one has no clone, or some are sandboxed and some not: a plan then leaves out what it could not name.

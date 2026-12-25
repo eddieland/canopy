@@ -9,6 +9,7 @@ alone, so the cases here write the derivation's observations fresh at `NOW` and 
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import TYPE_CHECKING, Final
 
@@ -561,6 +562,23 @@ def splits_then_skips_the_plan(env: CanopyEnv, conn: sqlite3.Connection) -> None
     assert plans.current(conn, KEY) is None
 
 
+def splits_then_approves_it_whole_then_skips_it(env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """Approving it whole took the split's mark off it, and skipping it leaves no current plan."""
+    splits_then_approves_it_whole(env, conn)
+    assert operator("plan", KEY, "--skip") == 0
+    assert plans.current(conn, KEY) is None
+
+
+def test_a_merged_ticket_is_the_overseers_while_the_map_names_no_repository(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    ctx = context(canopy_env)
+    assert harness._finished(ctx, KEY, {"repo"})  # noqa: SLF001 - no journal state makes a map empty
+    nowhere = dataclasses.replace(ctx, ws=dataclasses.replace(ctx.workspace, repos=()))
+    assert not harness._finished(nowhere, KEY, {"repo"})  # noqa: SLF001
+
+
 @pytest.mark.parametrize(
     "unsure",
     [
@@ -572,6 +590,7 @@ def splits_then_skips_the_plan(env: CanopyEnv, conn: sqlite3.Connection) -> None
         splits,
         splits_then_approves_it_whole,
         splits_then_skips_the_plan,
+        splits_then_approves_it_whole_then_skips_it,
     ],
 )
 def test_a_merged_ticket_whose_plan_may_not_say_all_its_work_is_left_to_the_overseer(
