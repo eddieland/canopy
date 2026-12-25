@@ -77,7 +77,7 @@ measurement with PR labels and every context observed shows the derivation right
 labels that hold a PR (`policy.hold_labels`), since such a label only holds and authorizes nothing; until then only its
 cooldown's `wait` is the harness's. The row allows a `wait` and a `resume` alike, so each tick derives in shadow which
 of the two the harness would do, and why, and `canopy agreement` counts each as a row of its own against what the
-overseer did. A check that may have run during a notice, as far as the times canopy observed say, is left out of both.
+overseer did. A failure a notice may explain, in force or lately ended, is left out of both.
 
 ### Order and capacity
 

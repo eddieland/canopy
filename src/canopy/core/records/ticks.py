@@ -254,6 +254,8 @@ class BuildDerivation(Row):
     reason: str
     #: What holds it, for a wait alone.
     held_by: BuildHold | None
+    #: The workers free when it was derived.
+    free: int
 
 
 @dataclass(frozen=True)

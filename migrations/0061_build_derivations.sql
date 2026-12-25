@@ -10,7 +10,11 @@ CREATE TABLE build_derivations (
     -- The checks a resume names, or why it waits or is left to the overseer.
     reason      TEXT NOT NULL,
     -- What holds it, for a wait alone.
-    held_by     TEXT CHECK (held_by IN ('hold_label', 'blocker_red', 'attempt_limit', 'cooldown')),
+    held_by     TEXT CHECK (held_by IN (
+        'hold_label', 'failed_run', 'runtime_failing', 'blocker_red', 'attempt_limit', 'cooldown'
+    )),
+    -- The workers free then: with none left for it, a `resume` says nothing about the overseer's `wait`.
+    free        INTEGER NOT NULL,
     CHECK ((action = 'wait') = (held_by IS NOT NULL))
 );
 

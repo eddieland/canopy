@@ -2,14 +2,26 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
+from unittest import mock
 
 import pytest
 
 from canopy.core import db, records
-from canopy.core.vocab import BuildAction, BuildHold, Decider, NumberedItem, Phase, RunKind, RunStatus, TickStatus
+from canopy.core.vocab import (
+    BuildAction,
+    BuildHold,
+    Decider,
+    NumberedItem,
+    Phase,
+    PlanStatus,
+    RunKind,
+    RunStatus,
+    TickStatus,
+)
 from canopy.loop import agreement, harness, harness_dispatches, phases, red_builds
 from tests.canopy.helpers import KEY, READ_PR, check_fails, context, in_tick, last_tick, waits
 from tests.canopy.observation_helpers import (
@@ -26,6 +38,7 @@ from tests.canopy.observation_helpers import (
     observe_ticket,
     review,
 )
+from tests.canopy.scenario_helpers import RATE_LIMITED
 
 if TYPE_CHECKING:
     import sqlite3
@@ -39,7 +52,7 @@ if TYPE_CHECKING:
 BLOCKER: Final = "PROJ-9"
 BLOCKER_PR: Final = "https://github.com/acme/repo/pull/8"
 BASE: Final = "agent/PROJ-9-base"
-RESUME: Final = red_builds.Move(KEY, "repo", BuildAction.RESUME, "build")
+RESUME: Final = red_builds.Move(KEY, "repo", BuildAction.RESUME, "build", free=3)
 WAIT: Final = red_builds.Move(KEY, "repo", BuildAction.WAIT, "its PR carries the label On Hold", BuildHold.HOLD_LABEL)
 
 
@@ -93,6 +106,40 @@ def noticed(conn: sqlite3.Connection, set_at: str, ended_at: str) -> None:
     conn.commit()
 
 
+def ran(
+    conn: sqlite3.Connection,
+    root: Path,
+    kind: RunKind = RunKind.RESUME,
+    status: RunStatus = RunStatus.DONE,
+    *,
+    key: str = KEY,
+    ended: str = "2026-10-20T11:00:00.000Z",
+    result: str | None = None,
+) -> int:
+    """A run of `kind` on `key`, a `resume` for its red build, that ended `status` at `ended`; its id."""
+    with in_tick(conn, ends_ok=True) as tick_id:
+        run_id = db.insert_run(
+            conn,
+            tick_id=tick_id,
+            key=key,
+            kind=kind,
+            branch=f"agent/{key}-work",
+            slots=[db.RunSlot("repo", root, f"lease-{key}", "canopy", "main")],
+            runs_dir=root,
+            reasons=["ci"] if kind is RunKind.RESUME else (),
+        )
+        assert db.finish_run(conn, "runs", run_id, status, result)
+    conn.execute("UPDATE runs SET ended_at = ? WHERE id = ?", (ended, run_id))
+    conn.commit()
+    return run_id
+
+
+def holds_an_item(conn: sqlite3.Connection) -> None:
+    """The overseer asked the author a question about KEY, which nobody has answered."""
+    with in_tick(conn, ends_ok=True) as tick_id:
+        db.record_decision(conn, tick_id, KEY, "attention:needs_author", "Which shard?", decider=Decider.OVERSEER)
+
+
 def stacked(env: CanopyEnv, conn: sqlite3.Connection, *, state: str = "open", at: str = FRESH) -> None:
     """KEY's PR targets BLOCKER's branch, whose own PR is `state`, read `at`."""
     held(env, conn, BLOCKER)
@@ -118,7 +165,7 @@ def test_a_red_build_nothing_holds_is_resumed_naming_its_failed_checks(
     canopy_env: CanopyEnv,
     red: sqlite3.Connection,
 ) -> None:
-    assert moves(canopy_env) == [RESUME]
+    assert moves(canopy_env) == [dataclasses.replace(RESUME, free=context(canopy_env).config.capacity.max_workers)]
 
 
 def test_the_row_stays_the_overseers(canopy_env: CanopyEnv, red: sqlite3.Connection) -> None:
@@ -139,23 +186,27 @@ def test_a_pr_with_a_label_the_workspace_says_holds_one_waits_whatever_its_case(
     labeled(red, "enhancement", "On Hold")
     assert only(canopy_env)[0] is BuildAction.RESUME, "no label holds a PR until one is named"
     canopy_env.configure(canopy_env.shared_file, {"policy": {"hold_labels": ["do-not-merge", "on hold"]}})
-    assert moves(canopy_env) == [WAIT]
-    labeled(red, "enhancement")
+    [move] = moves(canopy_env)
+    assert dataclasses.replace(move, free=WAIT.free) == WAIT
+    canopy_env.configure(canopy_env.private_file, {"policy": {"hold_labels": [" enhancement "]}})
+    assert moves(canopy_env)[0].reason == "its PR carries the label enhancement", "the operator's list replaces it"
+    labeled(red, "On Hold")
     assert only(canopy_env)[0] is BuildAction.RESUME
 
 
 @pytest.mark.parametrize(
     ("set_at", "ended_at", "action"),
     [
-        # In force when the head was pushed, and long over by now.
         ("2026-10-20T11:00:00.000Z", "2026-10-20T11:58:30.000Z", BuildAction.LEAVE),
-        # Over before the head can have been pushed, at the oldest a read may be.
-        ("2026-10-20T07:00:00.000Z", "2026-10-20T08:00:00.000Z", BuildAction.RESUME),
-        # Set only once the check had failed.
-        ("2026-10-20T11:59:30.000Z", "2026-10-20T11:59:40.000Z", BuildAction.RESUME),
+        # Over well before canopy first read the head, which it may not have been able to do at the push.
+        ("2026-10-20T07:00:00.000Z", "2026-10-20T08:00:00.000Z", BuildAction.LEAVE),
+        # Set only once the check had failed, as an outage's notice often is.
+        ("2026-10-20T11:59:30.000Z", "2026-10-20T11:59:40.000Z", BuildAction.LEAVE),
+        # No longer shown to the overseer, and over before the head was read.
+        ("2026-10-10T07:00:00.000Z", "2026-10-10T08:00:00.000Z", BuildAction.RESUME),
     ],
 )
-def test_a_check_that_may_have_run_during_a_notice_is_the_overseers_even_once_it_ended(
+def test_a_failure_a_notice_may_explain_is_the_overseers_even_once_it_ended(
     canopy_env: CanopyEnv,
     red: sqlite3.Connection,
     set_at: str,
@@ -166,8 +217,23 @@ def test_a_check_that_may_have_run_during_a_notice_is_the_overseers_even_once_it
     assert only(canopy_env)[0] is action
 
 
-def test_a_check_whose_time_is_not_known_is_the_overseers(canopy_env: CanopyEnv, red: sqlite3.Connection) -> None:
-    red.execute("UPDATE observed_checks SET state_observed_at = NULL")
+def test_a_failure_long_seen_is_the_overseers_where_an_old_notice_was_in_force_at_its_head(
+    canopy_env: CanopyEnv,
+    red: sqlite3.Connection,
+) -> None:
+    noticed(red, "2026-10-10T07:00:00.000Z", "2026-10-10T08:00:00.000Z")
+    red.execute("UPDATE observed_prs SET head_observed_at = '2026-10-10T08:20:00.000Z'")
+    red.commit()
+    assert only(canopy_env)[0] is BuildAction.LEAVE
+
+
+@pytest.mark.parametrize("column", ["head_observed_at", "base_ref"])
+def test_a_pr_whose_push_or_base_is_not_known_is_the_overseers(
+    canopy_env: CanopyEnv,
+    red: sqlite3.Connection,
+    column: str,
+) -> None:
+    records.update(records.ObservedPr).set(**{column: None}).where("url = ?", PR).run(red)
     red.commit()
     assert only(canopy_env)[0] is BuildAction.LEAVE
 
@@ -185,15 +251,79 @@ def test_a_failure_a_worker_had_that_went_red_again_is_the_overseers(
     assert (move.action, move.reason) == (BuildAction.LEAVE, "the claims refuse its resume handled")
 
 
-def test_a_ticket_with_an_item_the_overseer_holds_is_its_own(canopy_env: CanopyEnv, red: sqlite3.Connection) -> None:
-    with in_tick(red, ends_ok=True) as tick_id:
-        db.record_decision(red, tick_id, KEY, "attention:needs_author", "Which shard?", decider=Decider.OVERSEER)
+def test_only_the_failures_no_worker_had_are_named(canopy_env: CanopyEnv, red: sqlite3.Connection) -> None:
+    red.execute("UPDATE ticket_units SET ci_cursor = ?", (number_of(red, NumberedItem.CHECK_RUN, 11),))
+    check(red, "lint", "completed", "failure", run_id=12)
+    red.commit()
+    [move] = moves(canopy_env)
+    assert (move.action, move.reason) == (BuildAction.RESUME, "lint")
+
+
+@pytest.mark.parametrize(
+    "status",
+    [RunStatus.CRASHED, RunStatus.TIMEOUT, RunStatus.FAILED, RunStatus.UNPUSHED, RunStatus.UNKNOWN],
+)
+def test_a_ticket_whose_latest_run_failed_waits_for_a_person(
+    canopy_env: CanopyEnv,
+    red: sqlite3.Connection,
+    status: RunStatus,
+) -> None:
+    ran(red, canopy_env.root, RunKind.IMPLEMENT, status)
+    assert only(canopy_env) == (BuildAction.WAIT, BuildHold.FAILED_RUN)
+    ran(red, canopy_env.root, RunKind.RESUME)
+    assert only(canopy_env)[0] is BuildAction.RESUME
+
+
+def test_a_red_build_waits_out_an_outage(canopy_env: CanopyEnv, red: sqlite3.Connection) -> None:
+    canopy_env.configure(canopy_env.private_file, {"policy": {"outage_runs": 2}})
+    note = json.dumps({"harness": f"the worker reported no result; the runtime reported {RATE_LIMITED}"})
+    for key in ("PROJ-7", "PROJ-8"):
+        held(canopy_env, red, key)
+        ran(red, canopy_env.root, RunKind.IMPLEMENT, RunStatus.UNKNOWN, key=key, ended=FRESH, result=note)
+    assert only(canopy_env) == (BuildAction.WAIT, BuildHold.RUNTIME_FAILING)
+
+
+def test_a_ticket_with_an_item_the_overseer_holds_is_its_own_unless_something_else_holds_the_build(
+    canopy_env: CanopyEnv,
+    red: sqlite3.Connection,
+) -> None:
+    """As every wait's rule has it: the harness takes such a ticket for a `wait`, and for no run (DESIGN §37)."""
+    holds_an_item(red)
     assert only(canopy_env)[0] is BuildAction.LEAVE
+    ran(red, canopy_env.root)
+    canopy_env.configure(canopy_env.private_file, {"policy": {"max_resume_attempts": 1}})
+    assert only(canopy_env) == (BuildAction.WAIT, BuildHold.ATTEMPT_LIMIT)
+    labeled(red, "On Hold")
+    canopy_env.configure(canopy_env.shared_file, {"policy": {"hold_labels": ["on hold"]}})
+    assert only(canopy_env) == (BuildAction.WAIT, BuildHold.HOLD_LABEL)
+
+
+def test_a_ticket_with_two_red_units_is_the_overseers(canopy_env: CanopyEnv, red: sqlite3.Connection) -> None:
+    db.set_unit(red, KEY, str(canopy_env.root), "web", pr_url=BLOCKER_PR)
+    observe_pr(red, url=BLOCKER_PR)
+    blocker_check(red, "failure")
+    [move] = moves(canopy_env)
+    assert (move.action, move.reason) == (BuildAction.LEAVE, "more than one of its units is red: repo, web")
 
 
 def test_a_resume_a_feedback_plan_gates_is_the_overseers(canopy_env: CanopyEnv, red: sqlite3.Connection) -> None:
     canopy_env.configure(canopy_env.private_file, {"policy": {"feedback_plan": "approve"}})
     assert only(canopy_env)[0] is BuildAction.LEAVE
+
+
+def test_a_ticket_with_a_feedback_plan_is_the_overseers(canopy_env: CanopyEnv, red: sqlite3.Connection) -> None:
+    records.insert(
+        records.FeedbackPlan,
+        ticket_key=KEY,
+        run_id=ran(red, canopy_env.root, RunKind.FEEDBACK_PLAN),
+        created_at=FRESH,
+        status=PlanStatus.PROPOSED,
+        sha256="0" * 64,
+        size=1,
+    ).run(red)
+    red.commit()
+    [move] = moves(canopy_env)
+    assert (move.action, move.reason) == (BuildAction.LEAVE, "a feedback plan gates its resume")
 
 
 @pytest.mark.parametrize(
@@ -239,21 +369,33 @@ def test_a_unit_in_its_ci_cooldown_or_at_its_limit_waits(
     hold: BuildHold | None,
 ) -> None:
     canopy_env.configure(canopy_env.private_file, {"policy": policy})
-    with in_tick(red, ends_ok=True) as tick_id:
-        run_id = db.insert_run(
-            red,
-            tick_id=tick_id,
-            key=KEY,
-            kind=RunKind.RESUME,
-            branch="agent/PROJ-1-work",
-            slots=[db.RunSlot("repo", canopy_env.root, "lease-1", "canopy", "main")],
-            runs_dir=canopy_env.root,
-            reasons=["ci"],
-        )
-        assert db.finish_run(red, "runs", run_id, RunStatus.DONE, None)
-    red.execute("UPDATE runs SET ended_at = ?", (ended,))
-    red.commit()
+    ran(red, canopy_env.root, ended=ended)
     assert only(canopy_env) == (BuildAction.RESUME if hold is None else BuildAction.WAIT, hold)
+
+
+def test_a_run_the_operator_granted_is_past_the_limit(canopy_env: CanopyEnv, red: sqlite3.Connection) -> None:
+    canopy_env.configure(canopy_env.private_file, {"policy": {"max_resume_attempts": 1}})
+    ran(red, canopy_env.root)
+    records.insert(
+        records.AttemptGrant,
+        ticket_key=KEY,
+        repo="repo",
+        kind=RunKind.RESUME,
+        runs=1,
+        granted_at=FRESH,
+    ).run(red)
+    red.commit()
+    assert only(canopy_env)[0] is BuildAction.RESUME
+
+
+def test_a_red_blocker_is_what_holds_a_unit_in_its_cooldown_too(
+    canopy_env: CanopyEnv,
+    red: sqlite3.Connection,
+) -> None:
+    stacked(canopy_env, red)
+    blocker_check(red, "failure")
+    ran(red, canopy_env.root, ended=FRESH)
+    assert only(canopy_env) == (BuildAction.WAIT, BuildHold.BLOCKER_RED)
 
 
 def test_a_ticket_another_row_holds_for_or_with_a_stale_subject_has_no_move(
@@ -275,11 +417,17 @@ def test_a_ticket_another_row_holds_for_or_with_a_stale_subject_has_no_move(
     [
         (RESUME, ["dispatch:resume"], None, True),
         (RESUME, [], "capacity", True),
+        (RESUME, [], "reserved", True),
+        (RESUME, [], "no_slot", True),
+        (RESUME, [], "runtime_failing", True),
+        (RESUME, [], "notice_changed", True),
+        (RESUME, ["dispatch:implement"], "capacity", False),
         (RESUME, ["wait"], None, False),
         (RESUME, [], "cooldown", False),
         (RESUME, [], None, False),
         (WAIT, ["wait"], None, True),
         (WAIT, ["dispatch:resume"], None, False),
+        (WAIT, ["wait", "dispatch:resume"], None, False),
         (WAIT, [], "cooldown", False),
         (red_builds.Move(KEY, "repo", BuildAction.WAIT, "cooling", BuildHold.COOLDOWN), [], "cooldown", True),
         (red_builds.Move(KEY, "repo", BuildAction.LEAVE, "a notice"), ["wait"], None, None),
@@ -301,6 +449,47 @@ def test_a_move_is_held_to_what_the_overseer_did(
             db.record_decision(conn, tick_id, KEY, f"refused:{refused}", "why", kind=RunKind.RESUME)
         found = red_builds.compare(conn, tick_id)
     assert [c.why is None for c in found] == ([] if agrees is None else [agrees])
+
+
+@pytest.mark.parametrize(("free", "compared"), [(0, 0), (1, 0), (2, 1)])
+def test_a_wait_once_every_worker_free_was_taken_is_no_judgment_of_the_build(
+    canopy_env: CanopyEnv,
+    conn: sqlite3.Connection,
+    free: int,
+    compared: int,
+) -> None:
+    """One run starts in the tick, so two workers free leave one for the build."""
+    held(canopy_env, conn, "PROJ-7")
+    with in_tick(conn) as tick_id:
+        red_builds.record(conn, tick_id, [dataclasses.replace(RESUME, free=free)])
+        db.record_decision(conn, tick_id, KEY, "wait", "no worker is free", decider=Decider.OVERSEER)
+        db.insert_run(
+            conn,
+            tick_id=tick_id,
+            key="PROJ-7",
+            kind=RunKind.IMPLEMENT,
+            branch="agent/PROJ-7-work",
+            slots=[db.RunSlot("repo", canopy_env.root, "lease-1", "canopy", "main")],
+            runs_dir=canopy_env.root,
+        )
+        found = red_builds.compare(conn, tick_id)
+    assert len(found) == compared
+
+
+def test_a_move_counts_the_workers_free(canopy_env: CanopyEnv, red: sqlite3.Connection) -> None:
+    canopy_env.configure(canopy_env.private_file, {"capacity": {"max_workers": 3}})
+    held(canopy_env, red, "PROJ-7")
+    run_id = ran(red, canopy_env.root, RunKind.IMPLEMENT, key="PROJ-7")
+    red.execute("UPDATE runs SET status = 'running', ended_at = NULL WHERE id = ?", (run_id,))
+    red.commit()
+    assert [m.free for m in moves(canopy_env)] == [2]
+
+
+def test_a_ticket_the_harness_decided_is_not_compared(conn: sqlite3.Connection) -> None:
+    with in_tick(conn) as tick_id:
+        red_builds.record(conn, tick_id, [RESUME])
+        db.record_decision(conn, tick_id, KEY, "wait", "a worker runs", decider=Decider.HARNESS)
+        assert red_builds.compare(conn, tick_id) == []
 
 
 def test_the_agreement_counts_the_move_as_a_row_of_its_own_and_the_ticket_once(
@@ -343,3 +532,14 @@ def test_a_tick_records_the_move_and_leaves_the_ticket_to_the_overseer(scenario:
     assert row.reason == "unit-tests"
     deciders = [(d.action, d.decider) for d in db.decisions_for_tick(conn, tick.id) if d.ticket_key == KEY]
     assert deciders == [("wait", Decider.OVERSEER)]
+
+
+def test_a_derivation_that_raises_leaves_the_tick_as_it_was(scenario: Scenario, github_state: Path) -> None:
+    conn = scenario.conn
+    scenario.seen()
+    db.set_unit(conn, KEY, str(scenario.env.root), "repo", pr_url=READ_PR)
+    check_fails(github_state)
+    with mock.patch.object(red_builds, "derive", autospec=True, side_effect=RuntimeError("boom")):
+        scenario.tick(*waits(KEY))
+    assert last_tick(conn).status is TickStatus.OK
+    assert records.select(records.BuildDerivation).all(conn) == []

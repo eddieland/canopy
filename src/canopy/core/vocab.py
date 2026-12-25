@@ -874,6 +874,10 @@ class BuildHold(StrEnum):
 
     #: The PR carries a label `policy.hold_labels` names.
     HOLD_LABEL = "hold_label"
+    #: The ticket's latest run failed, and waits for a person (§14).
+    FAILED_RUN = "failed_run"
+    #: The agent's runtime looks to be failing, so nothing is dispatched (§15).
+    RUNTIME_FAILING = "runtime_failing"
     #: The PR is stacked on a blocker's whose own checks failed.
     BLOCKER_RED = "blocker_red"
     #: The unit has had its `resume` runs.

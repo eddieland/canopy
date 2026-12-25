@@ -6,13 +6,16 @@ this derives the one move §37 names, from the observations and the journal alon
 
 - `resume`, naming the checks that failed past the unit's `ci` cursor;
 - `wait`, held by one of `BuildHold`: a label of the PR's that `policy.hold_labels` names, which people shelved it with;
-  a blocker the PR is stacked on whose own checks failed; the unit's `resume` limit; or the cooldown after a run on CI;
-- `leave`, for the overseer: a check that may have run while a notice was in force, since whether the notice explains it
-  is judgment; failures a worker already had; an item the overseer holds on the ticket; a `resume` a feedback plan
-  gates; more than one red unit; and anything it rests on that no source read.
+  a latest run that failed, which waits for a person (§14); an outage of the agent's runtime; a blocker the PR is
+  stacked on whose own checks failed; the unit's `resume` limit; or the cooldown after a run on CI;
+- `leave`, for the overseer: a failure a notice may explain, which is judgment; failures a worker already had; an item
+  the overseer holds on the ticket, where nothing else holds the build; a `resume` a feedback plan gates; more than one
+  red unit; and anything it rests on that no source read.
 
-No source says when a check started, so one may have run during a notice when any was in force between `max_age_minutes`
-before its head was first observed and its failure was: that leaves more to the overseer, never less.
+No source says when a check started, or when its head was pushed. So a notice may explain a failure when it is in force,
+ended in the last `notice.RECENT_DAYS`, as long as the overseer is shown it, or was in force any time from
+`max_age_minutes` before the head was first observed. One that ended earlier is missed only where canopy could not read
+the PR for longer than that after the push.
 
 Nothing acts on these rows, and the state block does not show them. The PR's labels are not kept past the next read, so
 the move is recorded in `build_derivations` as the tick reads it, and `canopy agreement` compares it with what the
@@ -22,26 +25,30 @@ overseer did (`compare`), a row for each action. Enabling either is a PR of its 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 
 from canopy.core import db, notice, observe, records
 from canopy.core.vocab import BuildAction, BuildHold, CheckStatus, Phase, PrState, ResumeReason, RunKind
-from canopy.loop import claims, harness_dispatches, phases
+from canopy.loop import attention, claims, harness_dispatches, phases
 from canopy.runs import feedback_plans, policy
 from canopy.runs.dispatch import Refusal
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Set as AbstractSet
     from datetime import datetime
 
     from canopy.core.context import Context
 
 _RESUME: Final = "dispatch:resume"
-#: The guards that refuse a `resume` for want of room, not for anything about the build: the overseer asked for it.
-_ROOM: Final = frozenset(f"{RunKind.RESUME}:{g}" for g in ("capacity", "reserved", "no_slot", policy.RUNTIME_FAILING))
+#: The guards that refuse a `resume` for what the tick met, not for anything about the build, and would refuse the
+#: harness's the same: the overseer asked for it.
+_MET: Final = frozenset(
+    f"{RunKind.RESUME}:{g}" for g in ("capacity", "reserved", "no_slot", "notice_changed", policy.RUNTIME_FAILING)
+)
 
 
 @dataclass(frozen=True)
@@ -55,6 +62,8 @@ class Move:
     reason: str
     #: What holds it, for a wait alone.
     held_by: BuildHold | None = None
+    #: The workers free when it was derived: with none left for it, a `resume` says nothing about a `wait`.
+    free: int = 1
 
 
 def derive(ctx: Context, tick_id: int, derived: Iterable[phases.Derived], now: datetime) -> list[Move]:
@@ -71,14 +80,38 @@ def derive(ctx: Context, tick_id: int, derived: Iterable[phases.Derived], now: d
     red = {key: found for key, found in by_ticket.items() if _alone(found)}
     if not red:
         return []
-    kept = harness_dispatches.held(ctx.conn)
-    return [_move(ctx, tick_id, key, red[key], now, kept=key in kept) for key in sorted(red)]
+    waits = _waits(ctx, now)
+    free = max(0, ctx.config.capacity.max_workers - db.busy_workers(ctx.conn))
+    moves = [_move(ctx, tick_id, key, red[key], now=now, waits=waits) for key in sorted(red)]
+    return [replace(m, free=free) for m in moves]
+
+
+@dataclass(frozen=True)
+class _Waits:
+    """What a move reads of the whole journal, once a tick."""
+
+    #: The tickets the overseer holds an item on.
+    kept: AbstractSet[str]
+    #: How a ticket's latest run failed, by ticket.
+    failed_runs: Mapping[str, str]
+    #: An outage of the agent's runtime.
+    outage: str | None
+
+
+def _waits(ctx: Context, now: datetime) -> _Waits:
+    failed = attention.from_runs(ctx.conn, labels=frozenset(ctx.config.tracker.labels))
+    outage = policy.outage(ctx.conn, ctx.config, now)
+    return _Waits(
+        harness_dispatches.held(ctx.conn),
+        {item.ticket_key: f"its latest run ended {item.reason}" for item in failed},
+        "the agent's runtime looks to be failing" if outage is not None else None,
+    )
 
 
 def record(conn: sqlite3.Connection, tick_id: int, moves: Iterable[Move]) -> None:
     """Record what tick `tick_id` derived, in one transaction."""
-    columns = ("tick_id", "ticket_key", "repo", "action", "reason", "held_by")
-    rows = [(tick_id, m.ticket_key, m.repo, m.action, m.reason, m.held_by) for m in moves]
+    columns = ("tick_id", "ticket_key", "repo", "action", "reason", "held_by", "free")
+    rows = [(tick_id, m.ticket_key, m.repo, m.action, m.reason, m.held_by, m.free) for m in moves]
     with db.transaction(conn):
         records.insert_rows(records.BuildDerivation, columns).many(conn, rows)
 
@@ -104,11 +137,14 @@ class Compared:
 def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
     """Compare tick `tick_id`'s moves with the overseer's decisions about their tickets.
 
-    A `resume` agrees when the overseer dispatched one, or asked for one a guard refused for want of room. A `wait`
-    agrees when it recorded `wait` and dispatched nothing, or asked for a `resume` the guard that is its hold refused.
+    A `resume` agrees when the overseer dispatched one, or asked for one a guard refused for what the tick met. A
+    `wait` agrees when it recorded `wait` and dispatched nothing, or asked for a `resume` the guard that is its hold
+    refused.
 
     Returns:
-        One comparison per ticket with a move the harness did not decide, by key; none for a move left to the overseer.
+        One comparison per ticket with a move the harness did not decide, by key; none for a move left to the overseer,
+        nor for a `resume` the overseer recorded `wait` on in a tick whose runs took every worker free: it had none to
+        give, so its `wait` is no judgment of the build.
     """
     rows = (
         records.select(records.BuildDerivation)
@@ -119,17 +155,25 @@ def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
     if not rows:
         return []
     said = phases.Decisions.read(conn, tick_id)
+    started = sum(
+        len(records.select(records.of_table(table)).where("tick_id = ?", tick_id).all(conn)) for table in db.SLOT_TABLES
+    )
     return [
-        _compared(row, said.chosen(row.ticket_key), sorted(said.refused.get(row.ticket_key, ())))
+        _compared(row, chosen, sorted(said.refused.get(row.ticket_key, ())))
         for row in rows
         if row.ticket_key not in said.by_harness
+        and not (
+            list(chosen := said.chosen(row.ticket_key)) == ["wait"]
+            and row.action is BuildAction.RESUME
+            and row.free <= started
+        )
     ]
 
 
 def _compared(row: records.BuildDerivation, chosen: Sequence[str], refused: Sequence[str]) -> Compared:
     dispatched = any(a.startswith("dispatch:") for a in chosen)
     if row.action is BuildAction.RESUME:
-        agrees = _RESUME in chosen or (not dispatched and not _ROOM.isdisjoint(refused))
+        agrees = _RESUME in chosen or (not dispatched and not _MET.isdisjoint(refused))
         allowed = _RESUME
     else:
         agrees = not dispatched and ("wait" in chosen or f"{RunKind.RESUME}:{row.held_by}" in refused)
@@ -164,11 +208,11 @@ def _move(
     tick_id: int,
     key: str,
     subjects: Sequence[phases.Derived],
-    now: datetime,
     *,
-    kept: bool,
+    now: datetime,
+    waits: _Waits,
 ) -> Move:
-    """The move for ticket `key`, `kept` when the overseer holds an item on it.
+    """The move for ticket `key`.
 
     Returns:
         The move.
@@ -187,7 +231,7 @@ def _move(
         for c in failed_checks(ctx, repo, pr.url, pr.head_sha)
         if cursor is None or (c.number is not None and c.number > cursor)
     ]
-    return _Build(ctx, tick_id, now, key, repo, pr, failed).move(kept=kept)
+    return _Build(ctx, tick_id, now, key, repo, pr, failed).move(waits)
 
 
 @dataclass(frozen=True)
@@ -203,14 +247,32 @@ class _Build:
     #: The failures past the unit's `ci` cursor.
     failed: Sequence[records.ObservedCheck]
 
-    def move(self, *, kept: bool) -> Move:
-        """Return the move: what people shelved waits whatever else is so, then what is judgment, then what holds it."""
+    def move(self, waits: _Waits) -> Move:
+        """Return the move: first what waits whatever the build is, then what is judgment, then what holds the build."""
+        if held := self._whatever(waits):
+            return held
+        if why := self._judgment():
+            return self._leave(why)
+        if held := self._stacked() or self._limited():
+            return held
+        if self.key in waits.kept:
+            return self._leave("the overseer holds an item on it")
+        checks = ", ".join(sorted({c.name for c in self.failed}))
+        return Move(self.key, self.repo, BuildAction.RESUME, checks)
+
+    def _whatever(self, waits: _Waits) -> Move | None:
+        """What holds the ticket whatever its build is.
+
+        Returns:
+            The wait, or None.
+        """
         if label := self._hold_label():
             return self._wait(BuildHold.HOLD_LABEL, f"its PR carries the label {label}")
-        if why := "the overseer holds an item on it" if kept else self._judgment():
-            return self._leave(why)
-        checks = ", ".join(sorted({c.name for c in self.failed}))
-        return self._stacked() or self._limited() or Move(self.key, self.repo, BuildAction.RESUME, checks)
+        if why := waits.failed_runs.get(self.key):
+            return self._wait(BuildHold.FAILED_RUN, why)
+        if waits.outage is not None:
+            return self._wait(BuildHold.RUNTIME_FAILING, waits.outage)
+        return None
 
     def _wait(self, held_by: BuildHold, why: str) -> Move:
         return Move(self.key, self.repo, BuildAction.WAIT, why, held_by)
@@ -224,7 +286,7 @@ class _Build:
         Returns:
             It as the PR carries it, or None.
         """
-        held = {label.casefold() for label in self.ctx.config.policy.hold_labels}
+        held = {label.strip().casefold() for label in self.ctx.config.policy.hold_labels}
         names: list[object] = json.loads(self.pr.labels)
         return next((n for n in names if isinstance(n, str) and n.casefold() in held), None)
 
@@ -232,8 +294,8 @@ class _Build:
         """Why the failed checks are the overseer's to weigh.
 
         Returns:
-            Why, or None when a `resume` for them needs no judgment: no feedback plan gates it, none may have run during
-            a notice, and the claims would take it (`claims.check`), so a worker has not had them all.
+            Why, or None when a `resume` for them needs no judgment: no feedback plan gates it, no notice may explain
+            them, and the claims would take it (`claims.check`), so a worker has not had them all.
         """
         ctx = self.ctx
         if (
@@ -241,12 +303,11 @@ class _Build:
             or feedback_plans.current(ctx.conn, self.key) is not None
         ):
             return "a feedback plan gates its resume"
-        ended = [db.parse_time(c.state_observed_at) for c in self.failed if c.state_observed_at is not None]
-        if self.pr.head_observed_at is None or not ended or len(ended) < len(self.failed):
-            return "when its checks ran is not known"
+        if self.pr.head_observed_at is None:
+            return "when its head was pushed is not known"
         pushed = db.parse_time(self.pr.head_observed_at) - self._max_age
-        if any(db.parse_time(n.set_at) <= max(ended) for n in notice.since(ctx.conn, pushed)):
-            return "a check may have run while a notice was in force"
+        if notice.since(ctx.conn, min(pushed, self.now - timedelta(days=notice.RECENT_DAYS))):
+            return "a notice may explain a failure"
         try:
             claims.check(
                 ctx,

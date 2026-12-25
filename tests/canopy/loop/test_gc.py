@@ -307,6 +307,7 @@ def test_a_ticks_derivations_go_outside_the_window_after_journal_days(
             repo="repo",
             action=BuildAction.RESUME,
             reason="build",
+            free=1,
         ).run(conn)
     conn.commit()
     kinds = dry_run(capsys)

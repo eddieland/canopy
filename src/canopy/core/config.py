@@ -763,7 +763,7 @@ class Policy(Section):
     #: The labels that say people shelved a PR, such as `do-not-merge`: they only hold, and authorize nothing (DESIGN
     #: §37). Matched without case. Read today only by what the harness derives in shadow for a red build
     #: (`loop.red_builds`), to be measured; no dispatch is held by one yet. Shared: the labels are the team's, and any
-    #: list is stricter than none.
+    #: list is stricter than none; the operator's own list replaces the team's whole.
     hold_labels: Annotated[tuple[NonBlank, ...], Scope.SHARED, Tighten.HIGHER] = ()
     # Whether the overseer may stack a ticket on its blocker's open PR (DESIGN §10). Prompt policy, not a guard.
     stacking: Annotated[Literal["auto", "never"], Scope.SHARED, Tighten.LATER] = "auto"
