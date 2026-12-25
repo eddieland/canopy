@@ -15,6 +15,12 @@ A bare § is a section of the design (`design/`). Status words:
 - **Gap**: nothing designed yet; a ROADMAP sketch names where it goes.
 - **Conflict**: the requirement and a normative doc disagreed; see [Conflicts](#conflicts) for how each was settled.
 
+## What matters most
+
+The operator's word, written down 2026-12-24, and settled until they change it: canopy comes first among their projects.
+It is made for how they work. Its reports are what they value most, and explorations (R31) are to become long research
+they drop in on. What good looks like is in [PRODUCT.md](../PRODUCT.md), "Product Purpose".
+
 ## Hard constraints
 
 ### H1. Runs entirely on the operator's machine; no hosted relay, no mobile app, nothing exposed off-box
