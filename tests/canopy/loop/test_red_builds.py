@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import json
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
@@ -52,7 +51,7 @@ if TYPE_CHECKING:
 BLOCKER: Final = "PROJ-9"
 BLOCKER_PR: Final = "https://github.com/acme/repo/pull/8"
 BASE: Final = "agent/PROJ-9-base"
-RESUME: Final = red_builds.Move(KEY, "repo", BuildAction.RESUME, "build", free=3)
+RESUME: Final = red_builds.Move(KEY, "repo", BuildAction.RESUME, "build")
 WAIT: Final = red_builds.Move(KEY, "repo", BuildAction.WAIT, "its PR carries the label On Hold", BuildHold.HOLD_LABEL)
 
 
@@ -165,7 +164,7 @@ def test_a_red_build_nothing_holds_is_resumed_naming_its_failed_checks(
     canopy_env: CanopyEnv,
     red: sqlite3.Connection,
 ) -> None:
-    assert moves(canopy_env) == [dataclasses.replace(RESUME, free=context(canopy_env).config.capacity.max_workers)]
+    assert moves(canopy_env) == [RESUME]
 
 
 def test_the_row_stays_the_overseers(canopy_env: CanopyEnv, red: sqlite3.Connection) -> None:
@@ -186,8 +185,7 @@ def test_a_pr_with_a_label_the_workspace_says_holds_one_waits_whatever_its_case(
     labeled(red, "enhancement", "On Hold")
     assert only(canopy_env)[0] is BuildAction.RESUME, "no label holds a PR until one is named"
     canopy_env.configure(canopy_env.shared_file, {"policy": {"hold_labels": ["do-not-merge", "on hold"]}})
-    [move] = moves(canopy_env)
-    assert dataclasses.replace(move, free=WAIT.free) == WAIT
+    assert moves(canopy_env) == [WAIT]
     canopy_env.configure(canopy_env.private_file, {"policy": {"hold_labels": [" enhancement "]}})
     assert moves(canopy_env)[0].reason == "its PR carries the label enhancement", "the operator's list replaces it"
     labeled(red, "On Hold")
@@ -271,6 +269,20 @@ def test_a_ticket_whose_latest_run_failed_waits_for_a_person(
     ran(red, canopy_env.root, RunKind.IMPLEMENT, status)
     assert only(canopy_env) == (BuildAction.WAIT, BuildHold.FAILED_RUN)
     ran(red, canopy_env.root, RunKind.RESUME)
+    assert only(canopy_env)[0] is BuildAction.RESUME
+
+
+def test_a_failed_run_a_queue_label_added_since_lifts_holds_no_build(
+    canopy_env: CanopyEnv,
+    red: sqlite3.Connection,
+) -> None:
+    refused = json.dumps({"summary": "not authorized: the ticket carries no queue label"})
+    ran(red, canopy_env.root, RunKind.IMPLEMENT, RunStatus.FAILED, result=refused)
+    assert only(canopy_env) == (BuildAction.WAIT, BuildHold.FAILED_RUN)
+    [label, *_] = context(canopy_env).config.tracker.labels
+    added = json.dumps([{"name": label, "added_at": "2026-10-20T11:30:00.000Z"}])
+    records.update(records.ObservedTicket).set(labels=added).where("key = ?", KEY).run(red)
+    red.commit()
     assert only(canopy_env)[0] is BuildAction.RESUME
 
 
@@ -451,38 +463,20 @@ def test_a_move_is_held_to_what_the_overseer_did(
     assert [c.why is None for c in found] == ([] if agrees is None else [agrees])
 
 
-@pytest.mark.parametrize(("free", "compared"), [(0, 0), (1, 0), (2, 1)])
-def test_a_wait_once_every_worker_free_was_taken_is_no_judgment_of_the_build(
+def test_a_red_build_with_no_worker_free_is_left_out_unless_something_else_holds_it(
     canopy_env: CanopyEnv,
-    conn: sqlite3.Connection,
-    free: int,
-    compared: int,
+    red: sqlite3.Connection,
 ) -> None:
-    """One run starts in the tick, so two workers free leave one for the build."""
-    held(canopy_env, conn, "PROJ-7")
-    with in_tick(conn) as tick_id:
-        red_builds.record(conn, tick_id, [dataclasses.replace(RESUME, free=free)])
-        db.record_decision(conn, tick_id, KEY, "wait", "no worker is free", decider=Decider.OVERSEER)
-        db.insert_run(
-            conn,
-            tick_id=tick_id,
-            key="PROJ-7",
-            kind=RunKind.IMPLEMENT,
-            branch="agent/PROJ-7-work",
-            slots=[db.RunSlot("repo", canopy_env.root, "lease-1", "canopy", "main")],
-            runs_dir=canopy_env.root,
-        )
-        found = red_builds.compare(conn, tick_id)
-    assert len(found) == compared
-
-
-def test_a_move_counts_the_workers_free(canopy_env: CanopyEnv, red: sqlite3.Connection) -> None:
-    canopy_env.configure(canopy_env.private_file, {"capacity": {"max_workers": 3}})
+    """The overseer's `wait` then says nothing of the build."""
+    canopy_env.configure(canopy_env.private_file, {"capacity": {"max_workers": 1}})
     held(canopy_env, red, "PROJ-7")
     run_id = ran(red, canopy_env.root, RunKind.IMPLEMENT, key="PROJ-7")
     red.execute("UPDATE runs SET status = 'running', ended_at = NULL WHERE id = ?", (run_id,))
     red.commit()
-    assert [m.free for m in moves(canopy_env)] == [2]
+    [move] = moves(canopy_env)
+    assert (move.action, move.reason) == (BuildAction.LEAVE, "no worker is free")
+    ran(red, canopy_env.root, ended=FRESH)
+    assert only(canopy_env) == (BuildAction.WAIT, BuildHold.COOLDOWN)
 
 
 def test_a_ticket_the_harness_decided_is_not_compared(conn: sqlite3.Connection) -> None:

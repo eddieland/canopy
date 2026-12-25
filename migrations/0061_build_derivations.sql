@@ -13,8 +13,6 @@ CREATE TABLE build_derivations (
     held_by     TEXT CHECK (held_by IN (
         'hold_label', 'failed_run', 'runtime_failing', 'blocker_red', 'attempt_limit', 'cooldown'
     )),
-    -- The workers free then: with none left for it, a `resume` says nothing about the overseer's `wait`.
-    free        INTEGER NOT NULL,
     CHECK ((action = 'wait') = (held_by IS NOT NULL))
 );
 

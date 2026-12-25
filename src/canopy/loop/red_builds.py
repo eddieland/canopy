@@ -9,8 +9,8 @@ this derives the one move §37 names, from the observations and the journal alon
   a latest run that failed, which waits for a person (§14); an outage of the agent's runtime; a blocker the PR is
   stacked on whose own checks failed; the unit's `resume` limit; or the cooldown after a run on CI;
 - `leave`, for the overseer: a failure a notice may explain, which is judgment; failures a worker already had; an item
-  the overseer holds on the ticket, where nothing else holds the build; a `resume` a feedback plan gates; more than one
-  red unit; and anything it rests on that no source read.
+  the overseer holds on the ticket, or no free worker, where nothing else holds the build, since a `wait` then says
+  nothing of it; a `resume` a feedback plan gates; more than one red unit; and anything it rests on that no source read.
 
 No source says when a check started, or when its head was pushed. So a notice may explain a failure when it is in force,
 ended in the last `notice.RECENT_DAYS`, as long as the overseer is shown it, or was in force any time from
@@ -25,7 +25,7 @@ overseer did (`compare`), a row for each action. Enabling either is a PR of its 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 
@@ -62,8 +62,6 @@ class Move:
     reason: str
     #: What holds it, for a wait alone.
     held_by: BuildHold | None = None
-    #: The workers free when it was derived: with none left for it, a `resume` says nothing about a `wait`.
-    free: int = 1
 
 
 def derive(ctx: Context, tick_id: int, derived: Iterable[phases.Derived], now: datetime) -> list[Move]:
@@ -81,9 +79,7 @@ def derive(ctx: Context, tick_id: int, derived: Iterable[phases.Derived], now: d
     if not red:
         return []
     waits = _waits(ctx, now)
-    free = max(0, ctx.config.capacity.max_workers - db.busy_workers(ctx.conn))
-    moves = [_move(ctx, tick_id, key, red[key], now=now, waits=waits) for key in sorted(red)]
-    return [replace(m, free=free) for m in moves]
+    return [_move(ctx, tick_id, key, red[key], now=now, waits=waits) for key in sorted(red)]
 
 
 @dataclass(frozen=True)
@@ -96,6 +92,8 @@ class _Waits:
     failed_runs: Mapping[str, str]
     #: An outage of the agent's runtime.
     outage: str | None
+    #: Whether every worker is busy.
+    full: bool
 
 
 def _waits(ctx: Context, now: datetime) -> _Waits:
@@ -105,13 +103,14 @@ def _waits(ctx: Context, now: datetime) -> _Waits:
         harness_dispatches.held(ctx.conn),
         {item.ticket_key: f"its latest run ended {item.reason}" for item in failed},
         "the agent's runtime looks to be failing" if outage is not None else None,
+        db.busy_workers(ctx.conn) >= ctx.config.capacity.max_workers,
     )
 
 
 def record(conn: sqlite3.Connection, tick_id: int, moves: Iterable[Move]) -> None:
     """Record what tick `tick_id` derived, in one transaction."""
-    columns = ("tick_id", "ticket_key", "repo", "action", "reason", "held_by", "free")
-    rows = [(tick_id, m.ticket_key, m.repo, m.action, m.reason, m.held_by, m.free) for m in moves]
+    columns = ("tick_id", "ticket_key", "repo", "action", "reason", "held_by")
+    rows = [(tick_id, m.ticket_key, m.repo, m.action, m.reason, m.held_by) for m in moves]
     with db.transaction(conn):
         records.insert_rows(records.BuildDerivation, columns).many(conn, rows)
 
@@ -142,9 +141,7 @@ def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
     refused.
 
     Returns:
-        One comparison per ticket with a move the harness did not decide, by key; none for a move left to the overseer,
-        nor for a `resume` the overseer recorded `wait` on in a tick whose runs took every worker free: it had none to
-        give, so its `wait` is no judgment of the build.
+        One comparison per ticket with a move the harness did not decide, by key; none for a move left to the overseer.
     """
     rows = (
         records.select(records.BuildDerivation)
@@ -155,18 +152,10 @@ def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
     if not rows:
         return []
     said = phases.Decisions.read(conn, tick_id)
-    started = sum(
-        len(records.select(records.of_table(table)).where("tick_id = ?", tick_id).all(conn)) for table in db.SLOT_TABLES
-    )
     return [
-        _compared(row, chosen, sorted(said.refused.get(row.ticket_key, ())))
+        _compared(row, said.chosen(row.ticket_key), sorted(said.refused.get(row.ticket_key, ())))
         for row in rows
         if row.ticket_key not in said.by_harness
-        and not (
-            list(chosen := said.chosen(row.ticket_key)) == ["wait"]
-            and row.action is BuildAction.RESUME
-            and row.free <= started
-        )
     ]
 
 
@@ -257,6 +246,8 @@ class _Build:
             return held
         if self.key in waits.kept:
             return self._leave("the overseer holds an item on it")
+        if waits.full:
+            return self._leave("no worker is free")
         checks = ", ".join(sorted({c.name for c in self.failed}))
         return Move(self.key, self.repo, BuildAction.RESUME, checks)
 

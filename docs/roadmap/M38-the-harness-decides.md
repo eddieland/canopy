@@ -275,7 +275,7 @@ until a workspace names its own; and, each tick, what the harness would do about
 held for, derived in shadow and recorded (`loop/red_builds.py`, `build_derivations`). It would resume, naming the
 checks; or wait on a hold label, a failed latest run, an outage, a red blocker, the attempt limit, or the cooldown; or
 leave it to the overseer: a failure a notice in force or lately ended may explain, failures a worker already had, an
-item the overseer holds, a gating feedback plan, or several red units. `canopy agreement` counts the first two against
-the overseer as `ci_red_resume` and `ci_red_wait`, which SCENARIOS S98 reads. The row stays the overseer's and nothing
-acts on a move. The block does not show the overseer a PR's labels, so where one holds a PR it resumed, the operator
-rules on the pattern, which names the hold.
+item the overseer holds, a gating feedback plan, several red units, or no free worker. `canopy agreement` counts the
+first two against the overseer as `ci_red_resume` and `ci_red_wait`, which SCENARIOS S98 reads. The row stays the
+overseer's and nothing acts on a move. The block does not show the overseer a PR's labels, so where one holds a PR it
+resumed, the operator rules on the pattern, which names the hold.
