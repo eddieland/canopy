@@ -459,6 +459,14 @@ Each records its numbers in `MEASUREMENTS.md`, as a dated section.
   disagreement in a pattern with the overseer's rationale, and a stale request counted apart from the stale tickets.
   Record the row and each disagreement, read and attributed, in `MEASUREMENTS.md`. If no disagreement is the derivation's
   fault, a PR enables the row, citing that `MEASUREMENTS.md` section.
+- **S98. The red builds against the overseer** (M38). Set `policy.hold_labels` in the workspace file to the labels your
+  team shelves a PR with, then run `canopy loop` with both connectors until at least three PRs of different tickets have
+  gone red. Then `canopy agreement --days N`: expect `ci_red_resume` and `ci_red_wait` to count each such ticket in each
+  tick whose overseer decided it, and each disagreement in a pattern with the overseer's rationale, one on a wait naming
+  what held the build. The report does not count those left to the overseer; this does, by reason: `SELECT action,
+  reason, count(*), count(DISTINCT ticket_key) FROM build_derivations WHERE action = 'leave' GROUP BY reason`. Record
+  the rows, and each pattern, ruled on, in `MEASUREMENTS.md`. Three situations on a move, with every pattern ruled the
+  overseer's mistake or fixed in the derivation, let a PR enable that move.
 - **S86. The session index on the real record** (M72). With `sessions.search = "text"` and the first build caught up
   (the Sessions page's progress line), read the index's size from `canopy gc --dry-run` beside the runtime's database,
   and time a search of `canopy sessions WORDS` for a few queries, common words and rare, on the real record. Expect the

@@ -76,6 +76,7 @@ from canopy.loop import (
     mcp,
     observations,
     phases,
+    red_builds,
     relabel,
     requested_reviews,
     spawns,
@@ -922,6 +923,7 @@ def _decide_in_code(
         _harness_cursors(ctx, tick_id, log, dry_run=dry_run)
         derived = _derive(ctx, tick_id, log)
         _derive_requests(ctx, tick_id, log)
+        _derive_builds(ctx, tick_id, derived, log)
         # Before anything reads a message or a run: the harness items and the state block see at least every message,
         # and every run that started or ended, up to here. Idle pacing reads the time (DESIGN §6).
         db.set_tick_read(ctx.conn, tick_id)
@@ -1126,6 +1128,26 @@ def _derive_requests(ctx: Context, tick_id: int, log: logs.TickAdapter) -> None:
         return
     if derived:
         log.info("review requests derived", extra={"requests": [f"{d.pr_url}: {d.action}" for d in derived]})
+
+
+def _derive_builds(
+    ctx: Context,
+    tick_id: int,
+    derived: Iterable[phases.Derived] | None,
+    log: logs.TickAdapter,
+) -> None:
+    """Derive in shadow what the harness would do about each red build, and record it (`loop.red_builds`, DESIGN §37).
+
+    Nothing acts on it. What it raises is logged, never the tick's outcome.
+    """
+    try:
+        moves = red_builds.derive(ctx, tick_id, derived or (), datetime.now(UTC))
+        red_builds.record(ctx.conn, tick_id, moves)
+    except Exception as e:
+        log.exception("deriving the red builds raised", extra={"error": str(e)})
+        return
+    if moves:
+        log.info("red builds derived", extra={"moves": [f"{m.ticket_key}: {m.action}" for m in moves]})
 
 
 def _harness_decides(ctx: Context, tick_id: int, derived: Iterable[phases.Derived], log: logs.TickAdapter) -> None:

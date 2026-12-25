@@ -1223,6 +1223,15 @@
             'not': dict({
             }),
           }),
+          'hold_labels': dict({
+            'default': list([
+            ]),
+            'items': dict({
+              'type': 'string',
+            }),
+            'title': 'Hold Labels',
+            'type': 'array',
+          }),
           'max_attachment_kib': dict({
             'default': 512,
             'maximum': 1024,

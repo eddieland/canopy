@@ -57,7 +57,9 @@ def cmd_agreement(click_ctx: click.Context, *, days: int, as_json: bool) -> int:
     alone held for, at least three situations and no disagreement left to rule on. This reads the live ticks of the
     window that closed ok and ran their overseer: per row, the tickets compared, how many agreed and disagreed, and the
     distinct tickets (situations), a floor, since one PR decided each tick is one. The operator's review requests are
-    one more row, review_request, each counted by its PR. A ticket under several rows counts against each, so a second
+    one more row, review_request, each counted by its PR. What the harness would do about a red build is two more,
+    ci_red_resume and ci_red_wait, over the tickets only ci_red held for: that row allows a resume and a wait alike, so
+    its own count cannot say which was right. A ticket under several rows counts against each, so a second
     table counts each row over the tickets it alone held for, the only ones the harness would take. "phase only" counts
     the disagreements where the overseer's decision was one the rows allow and only the phase it left differs, which
     never counts against a row. Each row's disagreements are grouped into patterns, for the operator to rule on once

@@ -274,10 +274,19 @@ counts against a row, and they rule once per pattern of disagreements, each ruli
 measurement shows them only new patterns. This enables no row. By these rules two rows not enabled have no disagreement
 left against them in the two weeks to 2026-12-16, on the tickets only that row held for (#388), and each waited on
 something else: `merged` (31 situations) on telling a finished ticket from a change in sequence, built since, and
-`ci_red` (18) on its list of labels and a measurement that reads them. Built (2026-12-24): `canopy agreement` reads the
-rulings, kept in `loop/rulings.py`, each citing its MEASUREMENTS section. It lists only the patterns left to rule on,
-and counts per row the decisions still against it (`to rule`). A pattern now names what a guard refused where the
-overseer decided nothing, so that a ruling on one refusal hides neither another nor a ticket left out. Only the
-overseer's mistakes are kept: a pattern fixed in the derivation is asked about again if it comes back. The one on
-`green_unreviewed` is there; the one on `approved` is not, since the journal does not say what a refused `resume` was
-for, and that row is the harness's already.
+`ci_red` (18) on its list of labels and a measurement that reads them, which is built and not yet run. Built
+(2026-12-24): `canopy agreement` reads the rulings, kept in `loop/rulings.py`, each citing its MEASUREMENTS section. It
+lists only the patterns left to rule on, and counts per row the decisions still against it (`to rule`). A pattern now
+names what a guard refused where the overseer decided nothing, so that a ruling on one refusal hides neither another nor
+a ticket left out. Only the overseer's mistakes are kept: a pattern fixed in the derivation is asked about again if it
+comes back. The one on `green_unreviewed` is there; the one on `approved` is not, since the journal does not say what a
+refused `resume` was for, and that row is the harness's already.
+Built (2026-12-25), for `ci_red`'s measurement: `policy.hold_labels`, the shared list of labels that hold a PR, empty
+until a workspace names its own; and, each tick, what the harness would do about the red build of a ticket only `ci_red`
+held for, derived in shadow and recorded (`loop/red_builds.py`, `build_derivations`). It would resume, naming the
+checks; or wait on a hold label, a failed latest run, an outage, a red blocker, the attempt limit, or the cooldown; or
+leave it to the overseer: a failure a notice in force or lately ended may explain, failures a worker already had, an
+item the overseer holds, a gating feedback plan, several red units, or no free worker. `canopy agreement` counts the
+first two against the overseer as `ci_red_resume` and `ci_red_wait`, which SCENARIOS S98 reads. The row stays the
+overseer's and nothing acts on a move. The block does not show the overseer a PR's labels, so where one holds a PR it
+resumed, the operator rules on the pattern, which names the hold.
