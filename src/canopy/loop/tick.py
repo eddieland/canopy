@@ -1158,7 +1158,7 @@ def _harness_decides(ctx: Context, tick_id: int, derived: Iterable[phases.Derive
     """
     try:
         decided = harness.decide(ctx, derived)
-        harness.record(ctx.conn, tick_id, ctx.repo, decided)
+        harness.record(ctx, tick_id, decided)
     except Exception as e:
         log.exception("the harness's decisions raised", extra={"error": str(e)})
         return

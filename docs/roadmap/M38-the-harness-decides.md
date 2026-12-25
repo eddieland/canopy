@@ -245,11 +245,22 @@ Built (2026-12-22): the `ci_running` and `approved` rows, on MEASUREMENTS "2026-
 the harness records `wait` for a ticket whose units' PRs all hold one of them and no other row, and sets the units'
 phase. Chosen conservatively, for the operator to change: a ticket with a stacked PR stays the overseer's, which
 retargets it once its blocker merges, and so does one that blocks another open ticket, which the overseer may stack on
-it, and one whose units hold different rows. `merged` waits, though it agreed each time: the derivation cannot tell a
-finished ticket from a change in sequence whose next repository is still to start (§18).
+it, and one whose units hold different rows. `merged` waited then, though it agreed each time: the derivation cannot
+tell a finished ticket from a change in sequence whose next repository is still to start (§18).
 Built (2026-12-22): the `green_unreviewed` row the same way, on MEASUREMENTS "2026-12-22: M38, the green row's
 disagreements". A PR whose head canopy has yet to review holds `review_pending` as well, so the overseer still starts
 its review.
+Built (2026-12-25): the `merged` row, on MEASUREMENTS "2026-12-22: M38, the rows one alone held", its 31 situations with
+no disagreement, and what it waited on. The harness records `done`, and in a live tick marks the ticket done, ends its
+notes, and notes its comment (§46), when a PR of it merged in every repository its plans were dispatched over, which the
+overseer's prompt has it name whole, or with no plan in every repository of the workspace. Chosen conservatively, for
+the operator to change: one with no plan in a workspace of several repositories stays the overseer's unless all of them
+merged, since nothing in the journal says how many it needs, and so does a planned one where one plan could not now name
+every repository (one has no clone, or some are sandboxed and some not; one cloned, added, or sandboxed since the plan
+is not seen). So does one a run of which ever named work that remains; one whose plan waits, is or was approved as a
+split, had one approved after its last `implement` started, or changed since, itself or the ticket's text; one with an
+item the overseer keeps; one merged into another ticket's branch; and one that blocks an open ticket. How many of the 31
+had a plan is not recorded, so how many tickets the row takes is not known.
 Left: every other row, each on its measurement; the prompt cut to the judgment; and the design folded into the sections
 it names.
 Settled by the operator (2026-11-10), before the numbers were seen: a row clears the bar with at least three distinct
@@ -261,15 +272,15 @@ each is a PR of its own.
 Settled by the operator (2026-12-24), as they proposed it on 2026-12-02: a disagreement about the phase alone never
 counts against a row, and they rule once per pattern of disagreements, each ruling kept on record, so that a later
 measurement shows them only new patterns. This enables no row. By these rules two rows not enabled have no disagreement
-left against them in the two weeks to 2026-12-16, on the tickets only that row held for (#388), and each waits on
-something else: `merged` (31 situations) on telling a finished ticket from a change in sequence, and `ci_red` (18) on
-its list of labels and a measurement that reads them. Built (2026-12-24): `canopy agreement` reads the rulings, kept in
-`loop/rulings.py`, each citing its MEASUREMENTS section. It lists only the patterns left to rule on, and counts per row
-the decisions still against it (`to rule`). A pattern now names what a guard refused where the overseer decided
-nothing, so that a ruling on one refusal hides neither another nor a ticket left out. Only the overseer's mistakes are
-kept: a pattern fixed in the derivation is asked about again if it comes back. The one on `green_unreviewed` is there;
-the one on `approved` is not, since the journal does not say what a refused `resume` was for, and that row is the
-harness's already.
+left against them in the two weeks to 2026-12-16, on the tickets only that row held for (#388), and each waited on
+something else: `merged` (31 situations) on telling a finished ticket from a change in sequence, built since, and
+`ci_red` (18) on its list of labels and a measurement that reads them, which is built and not yet run. Built
+(2026-12-24): `canopy agreement` reads the rulings, kept in `loop/rulings.py`, each citing its MEASUREMENTS section. It
+lists only the patterns left to rule on, and counts per row the decisions still against it (`to rule`). A pattern now
+names what a guard refused where the overseer decided nothing, so that a ruling on one refusal hides neither another nor
+a ticket left out. Only the overseer's mistakes are kept: a pattern fixed in the derivation is asked about again if it
+comes back. The one on `green_unreviewed` is there; the one on `approved` is not, since the journal does not say what a
+refused `resume` was for, and that row is the harness's already.
 Built (2026-12-25), for `ci_red`'s measurement: `policy.hold_labels`, the shared list of labels that hold a PR, empty
 until a workspace names its own; and, each tick, what the harness would do about the red build of a ticket only `ci_red`
 held for, derived in shadow and recorded (`loop/red_builds.py`, `build_derivations`). It would resume, naming the

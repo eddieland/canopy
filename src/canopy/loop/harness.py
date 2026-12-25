@@ -9,13 +9,14 @@ observation the `tracker` source left stale: the overseer reads no tracker where
 records its `wait`, naming what is old. Where the `vcs` source runs beside it, the overseer reads no GitHub either, so a
 candidate with a PR, branches, or an open blocker's PR that source left stale is the harness's `wait` too, and so is one
 with a unit's PR no source reads at all, its URL naming no PR, until the operator forgets its work. So does one with a
-`merged` row while a `multi_repo` item is open on it: a repository's part may remain. An item the overseer holds
-open on a ticket the harness takes stands while the overseer is not given the ticket (`attention.current`).
+`merged` row while an item the overseer keeps (`kept_items.KEPT`) is open on it: a part may remain. An item it holds
+open on any other ticket the harness takes stands while the overseer is not given the ticket (`attention.current`).
 
 The rows it decides are `ROWS`: those it reads from its own journal alone, which need no measurement (§37, The
 evidence gate); `CLOSED`, a ticket the tracker says is closed, which it marks done; `UNLABELED`, an open ticket with
 no queue label the query returned, which it skips; and `BLOCKED`, `SEVERAL_BLOCKERS`, and `NOT_STACKING`, a ticket
-with no blocker to stack on, which waits; and `UNIT_ROWS`, a ticket whose PRs all hold the same one row, which waits.
+with no blocker to stack on, which waits; and `UNIT_ROWS`, a ticket whose PRs all hold the same one row, which waits,
+or is done where that row is `merged` and no repository is left to change (`_finished`).
 A row that rests on what a connector observed joins them only by a PR citing the measurement that shows the derivation
 right on it; no switch in config turns one on.
 
@@ -32,10 +33,11 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, TypedDict
 
-from canopy.core import connector_runs, conversation, db, kept_items, memory, observe, records
-from canopy.core.vocab import Decider, Phase, PrState, TicketState
-from canopy.loop import attention
+from canopy.core import connector_runs, conversation, db, kept_items, memory, observe, plans, records, sandboxing
+from canopy.core.vocab import Decider, Phase, PrState, RunKind, TicketState
+from canopy.loop import attention, done_comments
 from canopy.reviews import review_requests
+from canopy.runs import remaining_work
 
 if TYPE_CHECKING:
     import sqlite3
@@ -104,11 +106,15 @@ NOT_STACKING: Final = Row("wait", "policy.stacking is never, so it waits for its
 #: `ready_to_merge` whoever decides it. `green_unreviewed`: on MEASUREMENTS "2026-12-22: M38, the green row's
 #: disagreements", 26 situations, every one but the phase's a review asked of a head already reviewed, ruled the
 #: overseer's mistake. A head owed canopy's review holds `review_pending` too, so it stays the overseer's; the harness
-#: raises `needs_reviewer` itself.
+#: raises `needs_reviewer` itself. `merged`: on "2026-12-22: M38, the rows one alone held", 31 situations, no
+#: disagreement; that measurement could not show one change of a sequence, whose first PR merged while another
+#: repository's part is to start (§18), so the harness marks done only a ticket its journal says is finished
+#: (`_finished`).
 UNIT_ROWS: Final[Mapping[Phase, Row]] = {
     Phase.CI_RUNNING: Row("wait", "its PR's checks are still running"),
     Phase.APPROVED: Row("wait", "a person approved its PR, which waits to be merged"),
     Phase.GREEN_UNREVIEWED: Row("wait", "its PR passes its checks and waits for a person to approve it"),
+    Phase.MERGED: Row("done", "every PR of it merged, and no repository is left to change"),
 }
 
 
@@ -143,9 +149,8 @@ def decide(ctx: Context, derived: Iterable[Derived]) -> list[Decision]:
     for d in derived:
         by_ticket.setdefault(d.ticket_key, []).append(d)
     merged = any(Phase.MERGED in d.phases for subjects in by_ticket.values() for d in subjects)
-    apart = (
-        {i.ticket_key for i in attention.current(ctx.conn) if i.reason == kept_items.MULTI_REPO} if merged else set()
-    )
+    # What the overseer holds open would end with the ticket: whether it is moot is judgment.
+    apart = {i.ticket_key for i in attention.current(ctx.conn) if i.reason in kept_items.KEPT} if merged else set()
     queried = frozenset(connector_runs.query_result(ctx.conn))
     blocking = _blocking(ctx.conn, by_ticket)
     found: list[Decision] = []
@@ -161,13 +166,14 @@ def decide(ctx: Context, derived: Iterable[Derived]) -> list[Decision]:
     return found
 
 
-def record(conn: sqlite3.Connection, tick_id: int, repo: str, decisions: Iterable[Decision]) -> None:
+def record(ctx: Context, tick_id: int, decisions: Iterable[Decision]) -> None:
     """Record the harness's `decisions` in tick `tick_id`, each marked as its own, with its phase, in one transaction.
 
-    `repo` is the workspace root a ticket the journal touches is recorded under. A dry run records them too: they are
-    decisions, not actions, and its corpus holds who made each (D036). Only a live tick marks a `done` ticket done, as
-    only a live tick's `ticket set` does, or the first live tick would never see the ticket.
+    A dry run records them too: they are decisions, not actions, and its corpus holds who made each (D036). Only a live
+    tick marks a `done` ticket done, and notes the comment it is owed (§46), as only a live tick's `ticket set` does, or
+    the first live tick would never see the ticket.
     """
+    conn, repo = ctx.conn, ctx.repo
     tick = db.get_tick(conn, tick_id)
     live = tick is not None and not tick.dry_run
     with db.transaction(conn):
@@ -181,6 +187,7 @@ def record(conn: sqlite3.Connection, tick_id: int, repo: str, decisions: Iterabl
                 db.change_ticket(conn, d.key, "done", 1)
                 # A done ticket's notes are invalidated: its work merged or was closed (DESIGN §28, Retention).
                 memory.end_ticket_notes(conn, d.key, "ticket done")
+                done_comments.note(ctx, d.key)
             db.record_decision(conn, tick_id, d.key, d.action, d.rationale, decider=Decider.HARNESS)
 
 
@@ -278,7 +285,7 @@ def _of_units(ctx: Context, key: str, units: Sequence[Derived]) -> Decision | No
     Returns:
         The decision of the one row of `UNIT_ROWS` every unit holds, or None when the ticket is left to the overseer:
         its units hold different rows, more than one, or none, one is stale, or one's PR is stacked, or is one the
-        operator asked to have reviewed.
+        operator asked to have reviewed, or all merged and a repository may be left to change.
     """
     held = {tuple(u.phases) for u in units}
     if len(held) != 1 or any(u.stale is not None for u in units):
@@ -289,7 +296,77 @@ def _of_units(ctx: Context, key: str, units: Sequence[Derived]) -> Decision | No
     phase = phases[0]
     row = UNIT_ROWS[phase]
     repos = tuple(u.repo for u in units if u.repo is not None)
+    if phase is Phase.MERGED and not _finished(ctx, key, repos):
+        return None
     return Decision(key, phase, row.action, f"{phase}: {row.why}", repos)
+
+
+def _finished(ctx: Context, key: str, merged: Collection[str]) -> bool:
+    """Whether ticket `key`, whose units are the repositories `merged` and all merged, has no other part to come (§18).
+
+    The journal tells a finished ticket from the first change of a sequence by the repositories the work covers. With no
+    plan, only every repository of the workspace is sure to hold them. A ticket with a plan covers those the overseer
+    dispatched any of its plans over, which it is to name whole; where one plan could not name them all as the workspace
+    is now (`_plans_reach`), only every repository will do. What the plan's text says of a repository it was not
+    dispatched over is not read, nor what the workspace was when it was made. A run that named work it left
+    (`remaining`), answered since or not, says there is more, and so may a plan that is not the one the work followed,
+    whole, for the ticket as it reads now (`_followed`): what became of it is judgment.
+
+    Returns:
+        True when each repository the work covers is in `merged`, and nothing says work remains.
+    """
+    conn = ctx.conn
+    if remaining_work.named(conn, key):
+        return False
+    everywhere = {r.name for r in ctx.workspace.repos}
+    ticket = db.get_ticket(conn, key)
+    since = (ticket.forgotten_run_id or 0) if ticket is not None else 0
+    made = [p for p in plans.history(conn, key) if p.run_id > since]
+    current = plans.current(conn, key)
+    if any(p.approved_split for p in made) or _approved_late(conn, key, made):
+        return False
+    if current is not None and not _followed(ctx, current):
+        return False
+    if current is None or not _plans_reach(ctx):
+        return bool(everywhere) and everywhere <= set(merged)
+    covered = {s.repo for slots in db.all_run_slots(conn, [p.run_id for p in made]).values() for s in slots}
+    return bool(covered) and covered <= set(merged)
+
+
+def _followed(ctx: Context, plan: records.Plan) -> bool:
+    """Whether the ticket's current `plan` is the one its work followed, and is still of the ticket as it reads now.
+
+    Returns:
+        False for a plan that waits, and one whose file or whose ticket's text changed since its approval.
+    """
+    return plans.approved_text(ctx.state_dir, plan) is not None and not plans.ticket_changed(ctx.conn, plan)
+
+
+def _approved_late(conn: sqlite3.Connection, key: str, made: Iterable[records.Plan]) -> bool:
+    """Whether one of ticket `key`'s plans `made`, replaced since or not, was approved with no `implement` after it.
+
+    Returns:
+        True for one approved again whole after its first part was done, say, which the journal keeps no other sign of.
+    """
+    approved = [p.approved_at for p in made if p.approved_at is not None]
+    [work] = (
+        records.select(records.Run)
+        .where("ticket_key = ? AND kind = ?", key, RunKind.IMPLEMENT)
+        .order_by("id DESC")
+        .limit(1)
+        .all(conn)
+    ) or [None]
+    return any(work is None or at > work.started_at for at in approved)
+
+
+def _plans_reach(ctx: Context) -> bool:
+    """Whether one plan could now be dispatched over every repository of the workspace (`dispatch`, §18, §24).
+
+    Returns:
+        False when one has no clone, or some are sandboxed and some not: a plan then leaves out what it could not name.
+    """
+    repos = ctx.workspace.repos
+    return all(r.cloned for r in repos) and sandboxing.mixed(ctx.config.runtime, [r.name for r in repos]) is None
 
 
 def _blocking(conn: sqlite3.Connection, keys: Collection[str]) -> frozenset[str]:

@@ -6,8 +6,8 @@ notes one comment for it (`note`), and the same live tick posts it (`post`) thro
 the program that posts a run's comment on its ticket (§29); the harness opens no connection itself (D003).
 
 What is posted is the harness's own fixed words, naming the PRs, with the workers' marks (D069): no model writes it,
-and a comment carrying the marks is never authority, though it posts as the operator (D010). The done mark is the
-overseer's word, so a comment is noted only where the harness's own journal agrees: a public ticket, which the
+and a comment carrying the marks is never authority, though it posts as the operator (D010). The done mark can be
+the overseer's word, so a comment is noted only where the harness's own journal agrees: a public ticket, which the
 `tracker` source last saw open, every unit of which has a PR the `vcs` source saw merged. A ticket the tracker closed
 needs no comment, and a private ticket's work never reaches the tracker (§22).
 

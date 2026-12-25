@@ -94,19 +94,7 @@ def outstanding(conn: sqlite3.Connection, keys: Collection[str] | None = None) -
     Returns:
         One per ticket, by key.
     """
-    query = (
-        records.view(_SaidRun, "r.id, r.ticket_key, r.ended_at, r.result_json")
-        .from_("runs r")
-        .join("tickets t ON t.key = r.ticket_key")
-        .where("t.done = 0")
-        .where("r.kind IN (?, ?)", RunKind.IMPLEMENT, RunKind.RESUME)
-        .where("r.ended_at IS NOT NULL")
-        .where("r.id > coalesce(t.forgotten_run_id, 0)")
-        .where("json_valid(r.result_json)")
-        .where("json_type(r.result_json, ?) = 'array'", f"$.{FIELD}")
-        .where("json_array_length(r.result_json, ?) > 0", f"$.{FIELD}")
-        .order_by("r.ticket_key, r.id")
-    )
+    query = _said().where("t.done = 0").order_by("r.ticket_key, r.id")
     if keys is not None:
         if not keys:
             return []
@@ -127,6 +115,37 @@ def outstanding(conn: sqlite3.Connection, keys: Collection[str] | None = None) -
         if lines:
             found.append(Remains(key, run.id, lines, _prs(conn, key)))
     return found
+
+
+def named(conn: sqlite3.Connection, key: str) -> bool:
+    """Whether a run of ticket `key` since its last forget named work that remains, whatever the operator answered.
+
+    Returns:
+        True when one did.
+    """
+    return any(
+        lines_of(contract.stored_object(run.result_json).get(FIELD))
+        for run in _said().where("r.ticket_key = ?", key).all(conn)
+    )
+
+
+def _said() -> records.Query[_SaidRun]:
+    """The ended `implement` and `resume` runs, each since its ticket's last forget, whose result has a `remaining`.
+
+    Returns:
+        The query, for its caller to narrow and order.
+    """
+    return (
+        records.view(_SaidRun, "r.id, r.ticket_key, r.ended_at, r.result_json")
+        .from_("runs r")
+        .join("tickets t ON t.key = r.ticket_key")
+        .where("r.kind IN (?, ?)", RunKind.IMPLEMENT, RunKind.RESUME)
+        .where("r.ended_at IS NOT NULL")
+        .where("r.id > coalesce(t.forgotten_run_id, 0)")
+        .where("json_valid(r.result_json)")
+        .where("json_type(r.result_json, ?) = 'array'", f"$.{FIELD}")
+        .where("json_array_length(r.result_json, ?) > 0", f"$.{FIELD}")
+    )
 
 
 @dataclass(frozen=True)

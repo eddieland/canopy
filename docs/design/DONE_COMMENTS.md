@@ -12,7 +12,7 @@ canopy comments on it once, so whoever closes tickets knows.
 
 - **When.** A live tick's done mark notes the comment only where the harness's own journal bears the mark out: the
   ticket is public (§22), the `tracker` source last saw it open, and each of its units has a PR the `vcs` source saw
-  merged (§30). The done mark is the overseer's word, and the comment never rests on it alone. A ticket the tracker
+  merged (§30). Where the done mark is the overseer's word, the comment never rests on it alone. A ticket the tracker
   closed needs none.
 - **What.** The harness's own fixed words, naming the PRs, with the workers' marks (D069): it posts as the operator
   (D010), and the marks keep any reader, canopy included, from taking it for their reply. No model writes it, and

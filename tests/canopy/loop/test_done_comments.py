@@ -11,7 +11,7 @@ import pytest
 
 from canopy.core import config, conversation, db, records, workspace
 from canopy.core.context import Context
-from canopy.core.vocab import DoneCommentStatus, PrState, StartStatus, TicketState, TickStatus
+from canopy.core.vocab import Decider, DoneCommentStatus, PrState, StartStatus, TicketState, TickStatus
 from canopy.infra import logs, procs
 from canopy.loop import done_comments
 from tests.canopy.helpers import (
@@ -89,11 +89,15 @@ def test_a_ticket_marked_done_with_its_pr_merged_gets_one_marked_comment(
 ) -> None:
     conn = scenario.conn
     scenario.configures("private", **ON)
+    # A change of it in another repository may be next, so the harness leaves the ticket to the overseer (§37).
+    scenario.configures("workspace", repos={"web": {"url": "https://example.test/acme/web.git"}})
     scenario.seen()
     db.set_unit(conn, KEY, str(scenario.env.root), "repo", pr_url=READ_PR)
     github(github_state, prs={READ_PR: {"pr": {"state": "merged"}}})
 
     scenario.tick(ticket_sets(KEY, done=True), decides(KEY, "done", f"merged: {READ_PR}"))
+    [decision] = [d for d in db.decisions_for_tick(conn, last_tick(conn).id) if d.ticket_key == KEY]
+    assert (decision.action, decision.decider) == ("done", Decider.OVERSEER)
     assert reads(github_state, "post") == [{"ticket": KEY, "body": SAID}]
     [row] = comments(conn)
     assert (row.status, row.attempts, row.why) == (DoneCommentStatus.SENT, 0, None)
@@ -106,6 +110,28 @@ def test_a_ticket_marked_done_with_its_pr_merged_gets_one_marked_comment(
     scenario.operator("forget", KEY)
     scenario.tick(ticket_sets(KEY, done=True), decides(KEY, "done", f"merged: {READ_PR}"))
     assert len(reads(github_state, "post")) == 1
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_ticket_the_harness_marks_done_gets_its_comment_with_no_word_from_the_overseer(
+    scenario: Scenario,
+    github_state: Path,
+    *,
+    dry_run: bool,
+) -> None:
+    conn = scenario.conn
+    scenario.configures("private", **ON)
+    scenario.seen()
+    db.set_unit(conn, KEY, str(scenario.env.root), "repo", pr_url=READ_PR)
+    github(github_state, prs={READ_PR: {"pr": {"state": "merged"}}})
+
+    scenario.tick(dry_run=dry_run)
+    [decision] = [d for d in db.decisions_for_tick(conn, last_tick(conn).id) if d.ticket_key == KEY]
+    assert (decision.action, decision.decider) == ("done", Decider.HARNESS)
+    ticket = db.get_ticket(conn, KEY)
+    assert ticket is not None
+    assert bool(ticket.done) is not dry_run
+    assert reads(github_state, "post") == ([] if dry_run else [{"ticket": KEY, "body": SAID}])
 
 
 def test_a_post_that_raises_does_not_fail_the_tick(scenario: Scenario, github_state: Path) -> None:
