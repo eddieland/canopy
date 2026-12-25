@@ -89,11 +89,15 @@ def test_a_ticket_marked_done_with_its_pr_merged_gets_one_marked_comment(
 ) -> None:
     conn = scenario.conn
     scenario.configures("private", **ON)
+    # A change of it in another repository may be next, so the harness leaves the ticket to the overseer (§37).
+    scenario.configures("workspace", repos={"web": {"url": "https://example.test/acme/web.git"}})
     scenario.seen()
     db.set_unit(conn, KEY, str(scenario.env.root), "repo", pr_url=READ_PR)
     github(github_state, prs={READ_PR: {"pr": {"state": "merged"}}})
 
     scenario.tick(ticket_sets(KEY, done=True), decides(KEY, "done", f"merged: {READ_PR}"))
+    [decision] = [d for d in db.decisions_for_tick(conn, last_tick(conn).id) if d.ticket_key == KEY]
+    assert (decision.action, decision.decider) == ("done", Decider.OVERSEER)
     assert reads(github_state, "post") == [{"ticket": KEY, "body": SAID}]
     [row] = comments(conn)
     assert (row.status, row.attempts, row.why) == (DoneCommentStatus.SENT, 0, None)

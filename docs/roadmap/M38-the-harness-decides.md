@@ -252,12 +252,15 @@ disagreements". A PR whose head canopy has yet to review holds `review_pending` 
 its review.
 Built (2026-12-25): the `merged` row, on MEASUREMENTS "2026-12-22: M38, the rows one alone held", its 31 situations with
 no disagreement, and what it waited on. The harness records `done`, and in a live tick marks the ticket done, ends its
-notes, and notes its comment (§46), when a PR of it merged in every repository its approved plan was made over, which
-a plan's dispatch names whole (§25), or with no plan in every repository of the workspace. Chosen conservatively, for
+notes, and notes its comment (§46), when a PR of it merged in every repository its plans were dispatched over, which the
+overseer's prompt has it name whole, or with no plan in every repository of the workspace. Chosen conservatively, for
 the operator to change: one with no plan in a workspace of several repositories stays the overseer's unless all of them
-merged, since nothing in the journal says how many it needs; and so does one a run of which ever named work that
-remains, one whose plan waits or was approved as a split, one merged into another ticket's branch, and one that blocks
-an open ticket. How many of the 31 had a plan is not recorded, so how many tickets the row takes is not known.
+merged, since nothing in the journal says how many it needs, and so does a planned one where one plan could not name
+every repository (one has no clone, or some are sandboxed and some not). So does one a run of which ever named work that
+remains; one whose plan waits, was ever approved as a split, was approved after its last `implement` started, or changed
+since, itself or the ticket's text; one the overseer holds an item on; one merged into another ticket's branch; and one
+that blocks an open ticket. How many of the 31 had a plan is not recorded, so how many tickets the row takes is not
+known.
 Left: every other row, each on its measurement; the prompt cut to the judgment; and the design folded into the sections
 it names.
 Settled by the operator (2026-11-10), before the numbers were seen: a row clears the bar with at least three distinct

@@ -39,9 +39,10 @@ row at a time.
 Each is recorded as the harness's decision, so `canopy decisions`, the corpus, and a tick's page say who made it. Its
 dispatches carry fixed contexts, never model-written text, and pass §8's guards as the overseer's do.
 
-- `done` for a closed ticket, and for `merged` unless a `multi_repo` item is open on it (below) or it may be one change
-  of a sequence (§18): it is finished only once a PR merged in every repository its approved plan was made over, or,
-  with no plan, in every repository of the workspace, and no run of it named work that remains; `skip` for a ticket the
+- `done` for a closed ticket, and for `merged` unless the overseer holds an item on it (below) or it may be one change
+  of a sequence (§18): it is finished only once a PR merged in every repository its plans were dispatched over, or, with
+  no plan, in every repository of the workspace, no run of it named work that remains, and the work followed its plan,
+  whole and unchanged; `skip` for a ticket the
   query returned that is not a candidate (§17).
 - `wait` for `running`, `ci_running`, `needs_human`, a `resume` for CI alone in its cooldown (§8), a failed latest run
   no human has answered since (§14), and `blocked` with no blocker to stack on (§10): none with a PR, more than one

@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING, Final
 
 import pytest
 
-from canopy.core import db, records
-from canopy.core.vocab import Decider, Phase, RunStatus, TickStatus
+from canopy.core import db, plans, records
+from canopy.core.vocab import Decider, Phase, RunKind, RunStatus, TickStatus
 from canopy.loop import attention, harness, outlook, phases
 from canopy.runs import remaining_work
 from tests.canopy.helpers import (
@@ -31,6 +31,7 @@ from tests.canopy.helpers import (
     messages,
     operator,
     overseer_calls,
+    present,
     proposed,
     raises,
     running_run,
@@ -58,7 +59,7 @@ from tests.canopy.scenario_helpers import (
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
     from pathlib import Path
 
     from tests.canopy.scenario_helpers import Scenario
@@ -491,32 +492,109 @@ def test_a_merged_change_of_several_repositories_is_done_only_once_each_its_plan
     taken: bool,
 ) -> None:
     # The derivation reads the first change of a sequence as `merged` too, and a `done` would drop the rest (§18).
-    canopy_env.configure(canopy_env.shared_file, {"repos": {"web": {"url": "https://example.test/acme/web.git"}}})
+    with_web(canopy_env)
     if planned is not None:
         planned_over(canopy_env, observed, *planned)
+        implemented(canopy_env, observed)
     subjects = [phases.Derived(KEY, None, candidate=True, closed=False)]
     subjects += [phases.Derived(KEY, repo, (Phase.MERGED,)) for repo in merged]
     found = [(d.action, d.repos) for d in harness.decide(context(canopy_env), subjects)]
     assert found == ([("done", merged)] if taken else [])
 
 
-@pytest.mark.parametrize("split", [False, True])
-def test_a_merged_ticket_whose_plan_waits_or_was_split_is_left_to_the_overseer(
+def replans_over_fewer(env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """The operator asked for a change, and the next plan was dispatched over `repo` alone."""
+    with_web(env)
+    planned_over(env, conn, "repo", "web", approve=False)
+    assert plans.supersede(conn, KEY) is not None
+    planned_over(env, conn, "repo")
+    implemented(env, conn)
+
+
+def sandboxes_one(env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """One plan could not be dispatched over both repositories, so its being over one says nothing of the other."""
+    with_web(env)
+    planned_over(env, conn, "repo")
+    implemented(env, conn)
+    sandbox = {"sandbox_repos": ["web"]}
+    env.configure(env.private_file, {"runtime": sandbox})
+
+
+def has_no_clone_of_one(env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """A plan could not be dispatched over `web` until the operator syncs it."""
+    with_web(env, cloned=False)
+    planned_over(env, conn, "repo")
+    implemented(env, conn)
+
+
+def edits_the_ticket(env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """Someone asked for more on the ticket once its plan was approved."""
+    planned_over(env, conn, "repo")
+    implemented(env, conn)
+    conn.execute("UPDATE observed_tickets SET body = 'And the web client.'")
+
+
+def changes_the_plan(env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """The plan's file is no longer the one approved."""
+    run_id = planned_over(env, conn, "repo")
+    implemented(env, conn)
+    plans.path_for(env.state_dir, KEY, run_id).write_text("Another plan.")
+
+
+def splits(env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """Its worker did the first piece of the plan's split."""
+    planned_over(env, conn, "repo")
+    conn.execute("UPDATE plans SET approved_split = 1")
+    implemented(env, conn)
+
+
+def splits_then_approves_it_whole(env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """The operator took the split back after its first piece: the rest of the plan is this ticket's again."""
+    splits(env, conn)
+    assert operator("plan", KEY, "--approve") == 0
+    assert present(plans.current(conn, KEY)).approved_split is False
+
+
+def splits_then_skips_the_plan(env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    splits(env, conn)
+    assert operator("plan", KEY, "--skip") == 0
+    assert plans.current(conn, KEY) is None
+
+
+@pytest.mark.parametrize(
+    "unsure",
+    [
+        replans_over_fewer,
+        sandboxes_one,
+        has_no_clone_of_one,
+        edits_the_ticket,
+        changes_the_plan,
+        splits,
+        splits_then_approves_it_whole,
+        splits_then_skips_the_plan,
+    ],
+)
+def test_a_merged_ticket_whose_plan_may_not_say_all_its_work_is_left_to_the_overseer(
     canopy_env: CanopyEnv,
     observed: sqlite3.Connection,
-    *,
-    split: bool,
+    unsure: Callable[[CanopyEnv, sqlite3.Connection], None],
 ) -> None:
     pr_merged(canopy_env, observed)
-    planned_over(canopy_env, observed, "repo", approve=False)
-    if split:
-        observed.execute(
-            "UPDATE plans SET status = 'approved', approved_sha256 = sha256, approved_at = ?, "
-            "approved_channel = 'cli', approved_split = 1",
-            (OLD,),
-        )
-        observed.commit()
-    assert held_rows(canopy_env)[KEY, "repo"] == (Phase.MERGED,)
+    unsure(canopy_env, observed)
+    observed.commit()
+    # The ticket's own rows hold nothing, so only what its plans say keeps it from the harness.
+    assert held_rows(canopy_env) == {(KEY, None): (), (KEY, "repo"): (Phase.MERGED,)}
+    assert decided(canopy_env) == []
+
+
+def test_a_merged_ticket_the_overseer_holds_an_item_on_is_left_to_it(
+    canopy_env: CanopyEnv,
+    observed: sqlite3.Connection,
+) -> None:
+    # Marked done, the item would end with no one having answered it (§14).
+    pr_merged(canopy_env, observed)
+    with in_tick(observed, ends_ok=True) as tick_id:
+        db.record_decision(observed, tick_id, KEY, "attention:needs_author", "Which shard?", decider=Decider.OVERSEER)
     assert decided(canopy_env) == []
 
 
@@ -539,7 +617,11 @@ def test_a_merged_ticket_a_run_of_which_said_work_remains_is_left_to_the_oversee
     observed.commit()
     if answered:
         assert operator("reply", KEY, "That is all of it.") == 0
+        # The overseer read it, so the ticket is no longer `human_replied`.
+        observed.execute("UPDATE tickets SET last_message_id = (SELECT max(id) FROM messages)")
+        observed.commit()
     assert bool(remaining_work.outstanding(observed, [KEY])) is not answered
+    assert held_rows(canopy_env) == {(KEY, None): (), (KEY, "repo"): (Phase.MERGED,)}
     assert decided(canopy_env) == []
 
 
@@ -1011,8 +1093,19 @@ def pr_merged(env: CanopyEnv, conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def planned_over(env: CanopyEnv, conn: sqlite3.Connection, *repos: str, approve: bool = True) -> None:
-    """Record a plan for KEY whose run held a slot in each of `repos`, approved by the operator unless not."""
+def with_web(env: CanopyEnv, *, cloned: bool = True) -> None:
+    """Give the workspace a second repository, `web`, beside `repo`."""
+    env.configure(env.shared_file, {"repos": {"web": {"url": "https://example.test/acme/web.git"}}})
+    if cloned:
+        (env.repo.parent / "web" / ".git").mkdir(parents=True)
+
+
+def planned_over(env: CanopyEnv, conn: sqlite3.Connection, *repos: str, approve: bool = True) -> int:
+    """Record a plan for KEY whose run held a slot in each of `repos`, approved by the operator unless not.
+
+    Returns:
+        Its run's id.
+    """
     run_id = proposed(conn, env.state_dir)
     for repo in repos:
         records.insert(
@@ -1023,11 +1116,19 @@ def planned_over(env: CanopyEnv, conn: sqlite3.Connection, *repos: str, approve:
             lease_id=f"lease-{repo}",
             lease_holder=KEY,
         ).run(conn)
-    # The run a plan belongs to here is one in name alone: the ticket's next step waits on no run.
-    conn.execute("UPDATE runs SET status = ?, ended_at = ? WHERE id = ?", (RunStatus.DONE, OLD, run_id))
+    query = "UPDATE runs SET kind = ?, status = ?, ended_at = ? WHERE id = ?"
+    conn.execute(query, (RunKind.PLAN, RunStatus.DONE, OLD, run_id))
     conn.commit()
     if approve:
         assert operator("plan", KEY, "--approve") == 0
+    return run_id
+
+
+def implemented(env: CanopyEnv, conn: sqlite3.Connection) -> None:
+    """KEY's `implement` starts now, after whatever was approved before it, and ends done."""
+    run_id = running_run(context(env), KEY, private=False)
+    conn.execute("UPDATE runs SET status = ?, ended_at = ? WHERE id = ?", (RunStatus.DONE, OLD, run_id))
+    conn.commit()
 
 
 def decided(env: CanopyEnv) -> list[harness.Decision]:

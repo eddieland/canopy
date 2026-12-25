@@ -166,22 +166,24 @@ Controls:
   the journal, and `done` for a ticket the `tracker` source read closed and `skip` for one it read open with no queue
   label that the query returned, each with no worker of it running and none of its units holding a row; `done` for a
   ticket whose units' PRs the `vcs` source read merged, none into another ticket's branch, once one merged in every
-  repository its approved plan was made over, or with no plan in every repository of the workspace, unless a run of it
-  named work that remains; and only when every row the derivation finds for the ticket and its units is one of these,
-  none stale. Such a ticket's text reaches no overseer that tick, and whatever the overseer records about it, a
-  decision, dispatch, attention item, or `ticket-set`, is refused `decided`, so a steered overseer cannot overrule the
-  harness; an item the overseer raised on it stands until the overseer is given the ticket again, or it is done or
-  stopped. Residual: the harness reads the
-  absence of every other row from the derivation, so a row it misses waits until the overseer is given the ticket again;
-  and a tracker that reports a ticket closed ends canopy's work on it, as the overseer reading the same observation
-  would, until the operator forgets the ticket; and a steered worker that names someone else's merged PR as its own can
-  end canopy's work on its own ticket so, with no overseer to notice, which starts nothing, closes nothing in the
-  tracker, and is undone the same way. Its dispatches carry no model-written context: today it starts only a
-  due chore with no `when`, whose `chore-run` and `chore-wait` the overseer is refused `decided`, and the review the
-  operator requested of a PR that is no ticket's, at the head the `vcs` source read, under every guard of a review
-  (§21), whose `review-run`, `review-wait`, and `review-end` the overseer is refused `decided`; and no ticket's run,
-  since each rests on an observation. It ends such a request when the source read its PR merged or closed, or in no
-  repository of the workspace. Residual: a `vcs` source that reports a PR merged or closed that is not ends the
+  repository its plans were dispatched over, or with no plan in every repository of the workspace, unless it blocks an
+  open ticket, the overseer holds an item on it, a run of it named work that remains, or its plan waits, was approved as
+  a split or after the work, or changed since, itself or the ticket's text; and only when every row the derivation finds
+  for the ticket and its units is one of these, none stale. Such a ticket's text reaches no overseer that tick, and
+  whatever the overseer records about it, a decision, dispatch, attention item, or `ticket-set`, is refused `decided`,
+  so a steered overseer cannot overrule the harness; an item the overseer raised on it stands until the overseer is
+  given the ticket again, or it is done or stopped. Residual: the harness reads the absence of every other row from the
+  derivation, so a row it misses waits until the overseer is given the ticket again; and a tracker that reports a ticket
+  closed ends canopy's work on it, as the overseer reading the same observation would, until the operator forgets the
+  ticket; the repositories a plan covers are the overseer's word, so a ticket planned over too few is marked done with
+  the rest to do, unless a worker named it, until the operator forgets it; and a steered worker that names someone
+  else's merged PR as its own can end canopy's work on its own ticket so, with no overseer to notice, which starts
+  nothing, closes nothing in the tracker, and is undone the same way. Its dispatches carry no model-written context:
+  today it starts only a due chore with no `when`, whose `chore-run` and `chore-wait` the overseer is refused `decided`,
+  and the review the operator requested of a PR that is no ticket's, at the head the `vcs` source read, under every
+  guard of a review (§21), whose `review-run`, `review-wait`, and `review-end` the overseer is refused `decided`; and no
+  ticket's run, since each rests on an observation. It ends such a request when the source read its PR merged or closed,
+  or in no repository of the workspace. Residual: a `vcs` source that reports a PR merged or closed that is not ends the
   request with no review, as an overseer reading the same observation would, and the PR's page shows why; it costs a
   review and adds none.
 - With `loop.overseer_per_subject` on (DESIGN §40), private and off by default, a tick runs the overseer once for each

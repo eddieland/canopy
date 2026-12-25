@@ -33,8 +33,8 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, TypedDict
 
-from canopy.core import connector_runs, conversation, db, kept_items, memory, observe, plans, records
-from canopy.core.vocab import Decider, Phase, PlanStatus, PrState, TicketState
+from canopy.core import connector_runs, conversation, db, kept_items, memory, observe, plans, records, sandboxing
+from canopy.core.vocab import Decider, Phase, PrState, RunKind, TicketState
 from canopy.loop import attention, done_comments
 from canopy.reviews import review_requests
 from canopy.runs import remaining_work
@@ -149,9 +149,8 @@ def decide(ctx: Context, derived: Iterable[Derived]) -> list[Decision]:
     for d in derived:
         by_ticket.setdefault(d.ticket_key, []).append(d)
     merged = any(Phase.MERGED in d.phases for subjects in by_ticket.values() for d in subjects)
-    apart = (
-        {i.ticket_key for i in attention.current(ctx.conn) if i.reason == kept_items.MULTI_REPO} if merged else set()
-    )
+    # What the overseer holds open would end with the ticket: whether it is moot is judgment.
+    apart = {i.ticket_key for i in attention.current(ctx.conn) if i.reason in kept_items.KEPT} if merged else set()
     queried = frozenset(connector_runs.query_result(ctx.conn))
     blocking = _blocking(ctx.conn, by_ticket)
     found: list[Decision] = []
@@ -305,24 +304,62 @@ def _of_units(ctx: Context, key: str, units: Sequence[Derived]) -> Decision | No
 def _finished(ctx: Context, key: str, merged: Collection[str]) -> bool:
     """Whether ticket `key`, whose units are the repositories `merged` and all merged, has no other part to come (§18).
 
-    The journal tells a finished ticket from the first change of a sequence by the repositories the work covers: those
-    its approved plan was made over, which a plan's dispatch names whole (§25); with no plan, only every repository of
-    the workspace is sure to hold them. A run that named work it left (`remaining`), answered since or not, or a plan
-    approved as a split, says there is more, and what became of it is judgment.
+    The journal tells a finished ticket from the first change of a sequence by the repositories the work covers. With no
+    plan, only every repository of the workspace is sure to hold them. A ticket with a plan covers those the overseer
+    dispatched any of its plans over, which it is to name whole; where one plan could not have named them all
+    (`_plans_reach`), only every repository will do. What the plan's text says of a repository it was not dispatched
+    over is not read. A run that named work it left (`remaining`), answered since or not, says there is more, and so may
+    a plan that is not the one the work followed, whole, for the ticket as it reads now (`_followed`): what became of it
+    is judgment.
 
     Returns:
         True when each repository the work covers is in `merged`, and nothing says work remains.
     """
-    if remaining_work.named(ctx.conn, key):
+    conn = ctx.conn
+    if remaining_work.named(conn, key):
         return False
-    plan = plans.current(ctx.conn, key)
-    if plan is None:
-        covered = {r.name for r in ctx.workspace.repos}
-    elif plan.status is PlanStatus.APPROVED and not plan.approved_split:
-        covered = {s.repo for s in db.run_slots(ctx.conn, plan.run_id)}
-    else:
+    everywhere = {r.name for r in ctx.workspace.repos}
+    ticket = db.get_ticket(conn, key)
+    since = (ticket.forgotten_run_id or 0) if ticket is not None else 0
+    made = [p for p in plans.history(conn, key) if p.run_id > since]
+    if any(p.approved_split for p in made):
         return False
+    current = plans.current(conn, key)
+    if current is not None and not _followed(ctx, current):
+        return False
+    if current is None or not _plans_reach(ctx):
+        return everywhere <= set(merged)
+    covered = {s.repo for slots in db.all_run_slots(conn, [p.run_id for p in made]).values() for s in slots}
     return bool(covered) and covered <= set(merged)
+
+
+def _followed(ctx: Context, plan: records.Plan) -> bool:
+    """Whether the ticket's current `plan` is the one its work followed, and is still of the ticket as it reads now.
+
+    Returns:
+        False for a plan that waits, one whose file or whose ticket's text changed since its approval, and one approved
+        only after the ticket's last `implement` started: approved again whole after its split was, say.
+    """
+    if plans.approved_text(ctx.state_dir, plan) is None or plans.ticket_changed(ctx.conn, plan):
+        return False
+    [work] = (
+        records.select(records.Run)
+        .where("ticket_key = ? AND kind = ?", plan.ticket_key, RunKind.IMPLEMENT)
+        .order_by("id DESC")
+        .limit(1)
+        .all(ctx.conn)
+    ) or [None]
+    return work is not None and str(plan.approved_at) <= work.started_at
+
+
+def _plans_reach(ctx: Context) -> bool:
+    """Whether one plan could be dispatched over every repository of the workspace (`dispatch`, §18, §24).
+
+    Returns:
+        False when one has no clone, or some are sandboxed and some not: a plan then leaves out what it could not name.
+    """
+    repos = ctx.workspace.repos
+    return all(r.cloned for r in repos) and sandboxing.mixed(ctx.config.runtime, [r.name for r in repos]) is None
 
 
 def _blocking(conn: sqlite3.Connection, keys: Collection[str]) -> frozenset[str]:
