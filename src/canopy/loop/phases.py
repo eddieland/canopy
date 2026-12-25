@@ -268,6 +268,55 @@ class Compared:
     refused: Sequence[str] = ()
 
 
+@dataclass(frozen=True)
+class Decisions:
+    """What one tick recorded about its tickets, told apart as a comparison reads it."""
+
+    #: By ticket, the overseer's own choices, in the order recorded (`_overseers`).
+    decided: Mapping[str, Sequence[str]]
+    #: By ticket, what a guard refused the overseer, as `Compared.refused` names it.
+    refused: Mapping[str, AbstractSet[str]]
+    #: The tickets the harness decided (DESIGN §37), about which the overseer decided nothing.
+    by_harness: AbstractSet[str]
+    #: Those the harness raised an item from its cause on (`attention.FROM_CAUSES`).
+    raised: AbstractSet[str]
+
+    @classmethod
+    def read(cls, conn: sqlite3.Connection, tick_id: int) -> Decisions:
+        """Read tick `tick_id`'s decisions that name a ticket.
+
+        Returns:
+            Them, told apart.
+        """
+        decided: dict[str, list[str]] = {}
+        refused: dict[str, set[str]] = {}
+        by_harness: set[str] = set()
+        raised: set[str] = set()
+        for d in db.decisions_for_tick(conn, tick_id):
+            if d.ticket_key is None:
+                continue
+            ours = d.decider is Decider.HARNESS
+            if ours and not d.action.startswith(_ATTENTION) and d.action != harness.CURSOR_ACTION:
+                by_harness.add(d.ticket_key)
+            elif ours and d.action.removeprefix(_ATTENTION) in attention.FROM_CAUSES:
+                raised.add(d.ticket_key)
+            elif _overseers(d):
+                decided.setdefault(d.ticket_key, []).append(d.action)
+            elif d.action.startswith(_REFUSED):
+                guard = d.action.removeprefix(_REFUSED)
+                refused.setdefault(d.ticket_key, set()).add(guard if d.kind is None else f"{d.kind}:{guard}")
+        return cls(decided, refused, by_harness, raised)
+
+    def chosen(self, key: str) -> Sequence[str]:
+        """What the overseer decided about ticket `key`: its dispatches, waits, skips, and done marks.
+
+        Returns:
+            Them, or with none, the attention items it recorded for it.
+        """
+        actions = self.decided.get(key, ())
+        return [a for a in actions if not a.startswith(_ATTENTION)] or list(actions)
+
+
 def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
     """Compare tick `tick_id`'s derivation with the phases the overseer set and the decisions it recorded, by ticket.
 
@@ -296,28 +345,13 @@ def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
     by_ticket: dict[str, list[records.Derivation]] = {}
     for row in rows:
         by_ticket.setdefault(row.ticket_key, []).append(row)
-    decided: dict[str, list[str]] = {}
-    refused: dict[str, set[str]] = {}
-    by_harness: set[str] = set()
-    raised: set[str] = set()
-    for d in db.decisions_for_tick(conn, tick_id):
-        if d.ticket_key is None:
-            continue
-        if d.decider is Decider.HARNESS and not d.action.startswith(_ATTENTION) and d.action != harness.CURSOR_ACTION:
-            by_harness.add(d.ticket_key)
-        elif d.decider is Decider.HARNESS and d.action.removeprefix(_ATTENTION) in attention.FROM_CAUSES:
-            raised.add(d.ticket_key)
-        elif _overseers(d):
-            decided.setdefault(d.ticket_key, []).append(d.action)
-        elif d.action.startswith(_REFUSED):
-            guard = d.action.removeprefix(_REFUSED)
-            refused.setdefault(d.ticket_key, set()).add(guard if d.kind is None else f"{d.kind}:{guard}")
-    compared = [key for key, subjects in by_ticket.items() if key in decided or not _unlisted(subjects)]
-    may_wait = raised | _kept(conn, tick_id, [key for key in compared if key not in by_harness])
+    said = Decisions.read(conn, tick_id)
+    compared = [key for key, subjects in by_ticket.items() if key in said.decided or not _unlisted(subjects)]
+    may_wait = said.raised | _kept(conn, tick_id, [key for key in compared if key not in said.by_harness])
     return [
-        _compared(key, by_ticket[key], decided.get(key, []), refused.get(key, ()), may_wait=key in may_wait)
+        _compared(key, by_ticket[key], said.chosen(key), said.refused.get(key, ()), may_wait=key in may_wait)
         for key in compared
-        if key not in by_harness
+        if key not in said.by_harness
     ]
 
 
@@ -514,7 +548,7 @@ def _unlisted(subjects: Sequence[records.Derivation]) -> bool:
 def _compared(
     key: str,
     subjects: Sequence[records.Derivation],
-    actions: Sequence[str],
+    chosen: Sequence[str],
     refused: Iterable[str],
     *,
     may_wait: bool,
@@ -522,7 +556,6 @@ def _compared(
     stale = [f"{_subject(s)}: {s.stale}" for s in subjects if s.stale is not None]
     if stale:
         return Compared(key, "stale", "; ".join(stale))
-    chosen = [a for a in actions if not a.startswith(_ATTENTION)] or list(actions)
     allowed, phase_wrong, left = _allowed(subjects, chosen)
     if may_wait:
         allowed.add("wait")

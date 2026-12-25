@@ -14,6 +14,8 @@ from canopy.core.orm import Row
 # Imported for real, not under TYPE_CHECKING: `typing.get_type_hints` resolves a row type's fields when it is
 # read.
 from canopy.core.vocab import (
+    BuildAction,
+    BuildHold,
     Decider,
     GcPassStatus,
     OverseerRunStatus,
@@ -234,6 +236,24 @@ class RequestDerivation(Row):
     head_sha: str | None
     #: The stale or missing observation the request rests on, which makes it wait; None when it was derived.
     stale: str | None
+
+
+@dataclass(frozen=True)
+class BuildDerivation(Row):
+    """What a tick derived in shadow for the red build of a ticket only `ci_red` held for (DESIGN §37)."""
+
+    TABLE: ClassVar[LiteralString] = "build_derivations"
+
+    id: int
+    tick_id: int
+    ticket_key: str
+    #: The unit whose build is red.
+    repo: str
+    action: BuildAction
+    #: The checks a resume names, or why it waits or is left to the overseer.
+    reason: str
+    #: What holds it, for a wait alone.
+    held_by: BuildHold | None
 
 
 @dataclass(frozen=True)

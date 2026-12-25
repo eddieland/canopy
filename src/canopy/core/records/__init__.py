@@ -191,6 +191,7 @@ from canopy.core.records.tickets import (
     UnitChange,
 )
 from canopy.core.records.ticks import (
+    BuildDerivation,
     Decision,
     Derivation,
     EffectiveConfig,
@@ -208,6 +209,7 @@ __all__ = [
     "Attachment",
     "AttemptGrant",
     "AttentionHide",
+    "BuildDerivation",
     "ChecklistAnswer",
     "ChecklistPush",
     "ChoreRun",

@@ -192,7 +192,7 @@ def runs_of(ctx: Context, derived: Iterable[phases.Derived]) -> list[TicketRun]:
     by_ticket: dict[str, list[phases.Derived]] = {}
     for d in derived:
         by_ticket.setdefault(d.ticket_key, []).append(d)
-    kept = _held(ctx.conn)
+    kept = held(ctx.conn)
     found = [
         run for key in sorted(by_ticket) if key not in kept and (run := _run(ctx, key, by_ticket[key])) is not None
     ]
@@ -436,7 +436,7 @@ def _holding(ctx: Context, tick_id: int, rank: Rank) -> review_start.Reserved:
     return review_start.Reserved(workers=sum(r.rank < rank for r in runs(ctx, tick_id)) + reviews, reviews=reviews)
 
 
-def _held(conn: sqlite3.Connection) -> set[str]:
+def held(conn: sqlite3.Connection) -> set[str]:
     """The tickets with an item the overseer holds open on the attention list: none gets the harness's run.
 
     What the item says may be why not to run, which is judgment; a `wait` acts on nothing, so the harness still takes

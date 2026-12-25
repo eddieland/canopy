@@ -760,6 +760,11 @@ class Policy(Section):
     #: How long a stale feedback plan waits after the newest item or reply on its PRs before it is planned again
     #: (DESIGN §32): a burst of comments makes one plan, and a bot's stream of them a bounded number (TRUST_MODEL T3).
     feedback_quiet_minutes: Annotated[Count, Scope.SHARED, Tighten.HIGHER] = 10
+    #: The labels that say people shelved a PR, such as `do-not-merge`: they only hold, and authorize nothing (DESIGN
+    #: §37). Matched without case. Read today only by what the harness derives in shadow for a red build
+    #: (`loop.red_builds`), to be measured; no dispatch is held by one yet. Shared: the labels are the team's, and any
+    #: list is stricter than none.
+    hold_labels: Annotated[tuple[NonBlank, ...], Scope.SHARED, Tighten.HIGHER] = ()
     # Whether the overseer may stack a ticket on its blocker's open PR (DESIGN §10). Prompt policy, not a guard.
     stacking: Annotated[Literal["auto", "never"], Scope.SHARED, Tighten.LATER] = "auto"
     #: The most files the operator may have attached to one ticket or task at once (DESIGN §22); 0 turns attaching off.

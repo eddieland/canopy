@@ -162,6 +162,23 @@ def recent(conn: sqlite3.Connection, now: datetime) -> list[Notice]:
     return [_notice(r) for r in rows]
 
 
+def since(conn: sqlite3.Connection, moment: datetime) -> list[Notice]:
+    """Every notice in force at `moment` or at any time after it, however long ago it ended, newest first.
+
+    Returns:
+        Those notices.
+    """
+    after = db.format_time(moment)
+    rows = (
+        records.select(records.Notice)
+        .where("lapses_at > ?", after)
+        .where("ended_at IS NULL OR ended_at > ?", after)
+        .order_by("id DESC")
+        .all(conn)
+    )
+    return [_notice(r) for r in rows]
+
+
 def moved_after(conn: sqlite3.Connection, since: str) -> bool:
     """Whether the operator set or cleared a notice after `since`, a time the journal wrote (§6, Idle pacing).
 

@@ -1,13 +1,15 @@
 """How the derivation agreed with the overseer over a window, per row of §7's table (DESIGN §30, §37; ROADMAP M38).
 
-A row of the phase table moves into the harness only on a measurement showing the derivation right on it: at least
-three situations, and every pattern of its disagreements ruled on or fixed (§37, SCENARIOS S68). Each tick already
-records what it derived and the phase the overseer left each subject at, and `phases.compare` reads one tick's
-agreement from them; this reads every tick of a window so, per row, and lists each disagreement with the overseer's own
-rationale beside it, so the operator can say which side was right. The operator's review requests are one more row,
+A row of the phase table moves into the harness only on a measurement showing the derivation right on it: at least three
+situations, and every pattern of its disagreements ruled on or fixed (§37, SCENARIOS S68). Each tick already records
+what it derived and the phase the overseer left each subject at, and `phases.compare` reads one tick's agreement from
+them; this reads every tick of a window so, per row, and lists each disagreement with the overseer's own rationale
+beside it, so the operator can say which side was right. The operator's review requests are one more row,
 `review_request`, compared by `requested_reviews.compare` from what each tick derived for them (§21), each counted as a
-ticket is, by its PR's URL. It also counts what the connectors cost, in runs and seconds, which S68 records beside the
-agreement.
+ticket is, by its PR's URL. What the harness would do about a red build is two more, `ci_red_resume` and `ci_red_wait`,
+over the tickets only `ci_red` held for (`red_builds.compare`): that row allows either, so its own count cannot say
+whether the move was the right one. It also counts what the connectors cost, in runs and seconds, which S68 records
+beside the agreement.
 
 Only live ticks that closed `ok` and ran their overseer are read: a failed run's decisions may stop partway, a dry run
 moves no phase, and a tick that ran no overseer left it nothing to compare. A ticket counts under every row that held
@@ -34,13 +36,13 @@ import itertools
 import json
 import statistics
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, NamedTuple
 
 from canopy.core import db, records, spend, sql
-from canopy.core.vocab import ConnectorRunStatus, Decider, Phase, TickStatus
-from canopy.loop import phases, requested_reviews, rulings
+from canopy.core.vocab import BuildAction, ConnectorRunStatus, Decider, Phase, TickStatus
+from canopy.loop import phases, red_builds, requested_reviews, rulings
 
 if TYPE_CHECKING:
     import sqlite3
@@ -48,11 +50,16 @@ if TYPE_CHECKING:
 
 #: The row each of the operator's open review requests counts under (DESIGN §21, §37).
 REQUEST: Final = "review_request"
+#: The rows a ticket only `ci_red` held for counts under besides, by what the harness would do about it (§37).
+MOVES: Final[Mapping[BuildAction, str]] = {
+    BuildAction.RESUME: f"{Phase.CI_RED}_resume",
+    BuildAction.WAIT: f"{Phase.CI_RED}_wait",
+}
 #: The row a ticket with no row held counts under: `closed` when the tracker said it was closed, else `none`.
 CLOSED: Final = "closed"
 NONE: Final = "none"
-#: The rows in the order the report lists them: the vocabulary's, then the three above.
-ROW_ORDER: Final[Sequence[str]] = (*(str(p) for p in Phase), REQUEST, CLOSED, NONE)
+#: The rows in the order the report lists them: the vocabulary's, then those above.
+ROW_ORDER: Final[Sequence[str]] = (*(str(p) for p in Phase), *MOVES.values(), REQUEST, CLOSED, NONE)
 #: How many of the overseer's rationales a pattern gives as examples, each a different ticket's.
 EXAMPLES: Final = 3
 
@@ -354,12 +361,31 @@ class _Tally:
     )
 
     def read(self, conn: sqlite3.Connection, tick_id: int) -> None:
-        """Add tick `tick_id`'s comparisons: its tickets', then its review requests'."""
+        """Add tick `tick_id`'s comparisons: its tickets', its red builds' moves, then its review requests'."""
         held = _rows_held(conn, tick_id)
         rationale = _rationales(conn, tick_id)
         for compared in phases.compare(conn, tick_id):
             key = compared.ticket_key
+            self.decisions += 1
             self.add(tick_id, key, held.get(key, (NONE,)), compared, rationale=rationale.get(key, ""))
+        for move in red_builds.compare(conn, tick_id):
+            # The ticket is counted already, under `ci_red`: this asks more of the same decision.
+            compared = phases.Compared(
+                move.ticket_key,
+                "agrees" if move.why is None else "disagrees",
+                move.why,
+                None if move.why is None else "action",
+                decided=move.decided,
+                allowed=move.allowed,
+                refused=move.refused,
+            )
+            self.add(
+                tick_id,
+                move.ticket_key,
+                (MOVES[move.action],),
+                compared,
+                rationale=rationale.get(move.ticket_key, ""),
+            )
         for asked in requested_reviews.compare(conn, tick_id):
             # A request has no phase the overseer sets: a disagreement on one is about what it did.
             mismatch: phases.Mismatch | None = "action" if asked.verdict == "disagrees" else None
@@ -371,6 +397,7 @@ class _Tally:
                 decided=asked.decided,
                 allowed=asked.allowed,
             )
+            self.decisions += 1
             self.add(tick_id, asked.pr_url, (REQUEST,), compared, rationale=rationale.get(asked.pr_url, ""))
 
     def add(
@@ -383,7 +410,6 @@ class _Tally:
         rationale: str,
     ) -> None:
         """Add one subject's comparison in tick `tick_id`: a ticket's, or a request's, keyed by its PR's URL."""
-        self.decisions += 1
         if compared.verdict == "stale":
             self.stale += 1
             (self.stale_requests if REQUEST in rows else self.stale_tickets).add(key)
