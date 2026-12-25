@@ -74,8 +74,10 @@ which would keep the prompt's procedure for every row in case one is off, the pr
 `ci_red`'s `resume` is the row the overseer overruled most, on facts outside the table: a PR humans had shelved with
 labels, an outage, a stacked ticket's open blocker, a build still running (MEASUREMENTS 2026-10-15). It moves only if a
 measurement with PR labels and every context observed shows the derivation right, and with a shared list of the PR
-labels that hold a PR, since such a label only holds and authorizes nothing; until then only its cooldown's `wait` is
-the harness's.
+labels that hold a PR (`policy.hold_labels`), since such a label only holds and authorizes nothing; until then only its
+cooldown's `wait` is the harness's. The row allows a `wait` and a `resume` alike, so each tick derives in shadow which
+of the two the harness would do, and why, and `canopy agreement` counts each as a row of its own against what the
+overseer did. A failure a notice may explain, in force or lately ended, is left out of both.
 
 ### Order and capacity
 

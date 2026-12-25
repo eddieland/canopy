@@ -63,7 +63,7 @@ from canopy.core import (
 )
 from canopy.core.vocab import CheckStatus, Phase, PlanSplit, PlanStatus, PrState, ResumeReason, ReviewRunStatus, RunKind
 from canopy.core.workspace import CheckRole
-from canopy.loop import attention
+from canopy.loop import attention, red_builds
 from canopy.reviews import grants
 from canopy.reviews import view as review_view
 from canopy.runs import drafts, feedback_plans, policy
@@ -315,13 +315,7 @@ def _failed_ci(ctx: Context, key: str, repo: str | None, url: str, head: str) ->
     Returns:
         A phrase for each, by the check's name.
     """
-    roles = ctx.workspace.check_roles(repo)
-    query = records.select(records.ObservedCheck).where("pr_url = ? AND head_sha = ?", url, head).order_by("name")
-    failed = [
-        c
-        for c in query.all(ctx.conn)
-        if roles.fails_ci(c.name) and c.status is CheckStatus.COMPLETED and c.conclusion in observe.FAILED
-    ]
+    failed = red_builds.failed_checks(ctx, repo, url, head)
     if not failed:
         return []
     flaky = kept_items.checks_held(ctx.conn, key, kept_items.FLAKY_RERUN)

@@ -51,6 +51,7 @@ type RowTable = Literal[
     "connector_runs",
     "derivations",
     "request_derivations",
+    "build_derivations",
     "observed_check_runs",
     "observed_status_runs",
 ]
@@ -72,6 +73,10 @@ _DERIVED_BYTES: Final = sql.frag(
 _REQUEST_DERIVED_BYTES: Final = sql.frag(
     "length(CAST(pr_url AS BLOB)) + length(CAST(action AS BLOB)) + coalesce(length(CAST(reason AS BLOB)), 0) + "
     "coalesce(length(CAST(head_sha AS BLOB)), 0) + coalesce(length(CAST(stale AS BLOB)), 0)",
+)
+_BUILD_DERIVED_BYTES: Final = sql.frag(
+    "length(CAST(ticket_key AS BLOB)) + length(CAST(repo AS BLOB)) + length(CAST(action AS BLOB)) + "
+    "length(CAST(reason AS BLOB)) + coalesce(length(CAST(held_by AS BLOB)), 0)",
 )
 _CHECK_RUN_BYTES: Final = sql.frag(
     "length(CAST(pr_url AS BLOB)) + length(CAST(name AS BLOB)) + length(CAST(head_sha AS BLOB)) + "
@@ -310,6 +315,14 @@ def row_kinds(conn: sqlite3.Connection, now: datetime, retention: Retention) -> 
             "request_derivations",
             sql.frag("1"),
             _REQUEST_DERIVED_BYTES,
+            sql.frag("tick_id < ? AND tick_id IN (SELECT id FROM ticks WHERE started_at < ?)", window.tick_id, cutoff),
+            rule,
+        ),
+        RowKind(
+            "build derivations",
+            "build_derivations",
+            sql.frag("1"),
+            _BUILD_DERIVED_BYTES,
             sql.frag("tick_id < ? AND tick_id IN (SELECT id FROM ticks WHERE started_at < ?)", window.tick_id, cutoff),
             rule,
         ),

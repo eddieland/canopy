@@ -858,6 +858,34 @@ class RequestAction(StrEnum):
     END = "end"
 
 
+class BuildAction(StrEnum):
+    """What the harness would do about a red build, derived in shadow: `build_derivations.action` (DESIGN §37)."""
+
+    #: Resume the unit for `ci`, naming the checks that failed.
+    RESUME = "resume"
+    #: Wait, for what holds it (`BuildHold`).
+    WAIT = "wait"
+    #: Leave it to the overseer: what to do is judgment, or rests on what no source read.
+    LEAVE = "leave"
+
+
+class BuildHold(StrEnum):
+    """What holds a red build's `resume`, derived in shadow: `build_derivations.held_by` (DESIGN §37)."""
+
+    #: The PR carries a label `policy.hold_labels` names.
+    HOLD_LABEL = "hold_label"
+    #: The ticket's latest run failed, and waits for a person (§14).
+    FAILED_RUN = "failed_run"
+    #: The agent's runtime looks to be failing, so nothing is dispatched (§15).
+    RUNTIME_FAILING = "runtime_failing"
+    #: The PR is stacked on a blocker's whose own checks failed.
+    BLOCKER_RED = "blocker_red"
+    #: The unit has had its `resume` runs.
+    ATTEMPT_LIMIT = "attempt_limit"
+    #: A `resume` for `ci` alone ended less than `policy.ci_cooldown_minutes` ago.
+    COOLDOWN = "cooldown"
+
+
 class FileKind(StrEnum):
     """Who wrote a file a run changed, as canopy classed it, `run_change_files.kind` (DESIGN §45)."""
 

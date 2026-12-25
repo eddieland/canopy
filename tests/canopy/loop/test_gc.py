@@ -16,7 +16,7 @@ from syrupy.assertion import SnapshotAssertion
 from canopy.cli import gc as gc_cli
 from canopy.cli.main import main
 from canopy.core import checklist_answers, conversation, db, plans, records, session_index
-from canopy.core.vocab import Decider, PoolKind, RequestAction, RunStatus
+from canopy.core.vocab import BuildAction, Decider, PoolKind, RequestAction, RunStatus
 from canopy.infra import lock, logs
 from canopy.loop import attention, gc
 from canopy.runtime.implementation import Version
@@ -300,14 +300,23 @@ def test_a_ticks_derivations_go_outside_the_window_after_journal_days(
             pr_url=pr,
             action=RequestAction.START,
         ).run(conn)
+        records.insert(
+            records.BuildDerivation,
+            tick_id=tick_id,
+            ticket_key=KEY,
+            repo="repo",
+            action=BuildAction.RESUME,
+            reason="build",
+        ).run(conn)
     conn.commit()
     kinds = dry_run(capsys)
     assert kinds["derivations"]["removable"] == 0, "nothing goes while the window holds every tick"
     assert kinds["request derivations"]["removable"] == 0
+    assert kinds["build derivations"]["removable"] == 0
     with mock.patch.object(attention, "HISTORY_TICKS", 1):
         kinds = dry_run(capsys)
     # The newest tick is inside the window; both older ones are past journal_days.
-    for kind in ("derivations", "request derivations"):
+    for kind in ("derivations", "request derivations", "build derivations"):
         assert (kinds[kind]["count"], kinds[kind]["removable"]) == (3, 2)
 
 
