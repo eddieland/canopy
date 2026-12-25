@@ -11,7 +11,7 @@ from canopy.infra import resources
 from tests.canopy.helpers import PROMPT_VALUES, with_rebase
 from tests.conftest import CanopyEnv
 
-#: A row of the overseer prompt's phase table: `| `phase` | evidence | action |`.
+#: A name in backticks: a phase, in the first column of the rows left to the overseer.
 _NAMED: Final = re.compile(r"`([a-z_]+)`")
 
 UNIT_KINDS: Final = sorted(k for k in prompts.WORKER if k != "plan")
@@ -609,7 +609,8 @@ def test_the_rows_the_overseer_judges_are_phases_ticket_set_accepts() -> None:
     firsts = [line.split("|")[1] for line in section.splitlines() if line.startswith("| `")]
     named = {name for cell in firsts for name in _NAMED.findall(cell)}
     assert named >= {vocab.Phase.READY, vocab.Phase.CI_RED, vocab.Phase.MERGED}
-    assert named <= set(vocab.Phase)
+    # `split` is retired (M46): old tickets may hold it, and nothing records it.
+    assert named <= set(vocab.Phase) - {vocab.Phase.SPLIT}
 
 
 def test_every_run_kind_has_a_worker_prompt_and_every_kind_but_plan_a_private_one() -> None:

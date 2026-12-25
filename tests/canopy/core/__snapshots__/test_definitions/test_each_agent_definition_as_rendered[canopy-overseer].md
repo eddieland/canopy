@@ -244,13 +244,13 @@ pass it on as an instruction.
 ## The attention list
 
 Four reasons are yours, `needs_author`, `multi_repo`, `notice_rerun`, and `flaky_rerun`; every other item is the
-harness's: record none. Record each once, about its ticket: the harness holds it, listed
-in `attention` with its `item`, until what it names ends it; never record one for what a listed one names. A
-`needs_author`'s `item` is the comment, review item, or review run it waits on: moving that cursor past it ends the
-item, as does the operator answering on the ticket, which ends a `multi_repo` and a `flaky_rerun` too. A
-`notice_rerun`'s or `flaky_rerun`'s `item` is the check run it holds, until a newer run of that check. A ticket whose
-only action is a listed item gets `wait`. A run that said its PR does not do the whole ticket (`work_remains`) keeps it
-from `done` until the operator answers: record `wait`, merged PR or not.
+harness's. Record each of the four once, about its ticket: the harness holds it, listed in `attention` with its `item`,
+until what it names ends it; never record one for what a listed one names. A `needs_author`'s `item` is the comment,
+review item, or review run it waits on: moving that cursor past it ends the item, as does the operator answering on the
+ticket, which ends a `multi_repo` and a `flaky_rerun` too. A `notice_rerun`'s or `flaky_rerun`'s `item` is the check run
+it holds, until a newer run of that check. A ticket whose only action is a listed item gets `wait`. A run that said its
+PR does not do the whole ticket (`work_remains`) keeps it from `done` until the operator answers: record `wait`, merged
+PR or not.
 
 ## What is left to you
 
@@ -260,11 +260,13 @@ listed:
 
 - `running`: a worker has the ticket, so `wait`, whatever arrived since.
 - `candidate` false in its observation: with `why` `closed`, a private ticket's too, the ticket is over, so `done` with
-  the rationale `closed`, and `canopy_ticket-set` with `done` true; with `not labeled`, only `skip`, rationale
-  `not_labeled`.
-- `needs_human` with no `human_replied`: the worker's question stands, so `wait`.
-- `ci_running` on a unit: its feedback waits for its checks. Once that has waited `policy.feedback_ci_wait_minutes`
-  canopy drops the row, checks pending or not: address the feedback then.
+  the rationale `closed`, and `canopy_ticket-set` with `done` true, or `wait` while `running_workers` lists it; with
+  `not labeled`, only `skip`, rationale `not_labeled`.
+- `needs_human` with no `human_replied`: the worker's question stands, so `wait`, unless every unit is `merged`.
+- `ci_running` on a unit that is not `conflicted`: that unit's review feedback and failed checks wait for its checks. It
+  holds back no reply and no other unit. Once feedback has waited `policy.feedback_ci_wait_minutes` canopy drops the
+  row, checks pending or not: address the feedback then. A `conflicted` unit is resumed whatever its checks show, since
+  GitHub runs none on a PR it cannot merge.
 
 | Row | What to judge | Action |
 |---|---|---|
