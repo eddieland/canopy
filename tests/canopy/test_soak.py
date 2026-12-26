@@ -180,9 +180,17 @@ def played(steps: list[Step], settings: Settings) -> Generator[World]:
 # Each guard of canopy's, taken out: the machine must see it gone, or a plan that holds proves nothing.
 
 
-def _planned(ctx: object, key: str, running: object, planned: object, *, spawning: object) -> object:
+def _planned(
+    ctx: object,
+    key: str,
+    running: object,
+    planned: object,
+    *,
+    spawning: object,
+    asking_tick: object,
+) -> object:
     """The guard, passing everyone: it gives back the tick's planned runs, which the guards after it read."""
-    del ctx, key, running, spawning
+    del ctx, key, running, spawning, asking_tick
     return planned
 
 

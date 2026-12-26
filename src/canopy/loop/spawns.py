@@ -43,7 +43,7 @@ SPAWN_FAILED: Final = "spawn_failed"
 #: Where the chores go in the order: after every run, as the harness's own always have.
 CHORES: Final = len(Rank)
 #: How often, in seconds, the tick reads the journal for the runs its overseer asked for while it runs.
-POLL_SECONDS: Final = 1.0
+POLL_SECONDS: Final = 0.25
 
 
 def make(ctx: Context, tick_id: int, log: logs.TickAdapter) -> None:
@@ -215,7 +215,8 @@ class _Watch:
         if not asked:
             return
         ahead = [s.order for s in _harness(ctx, self.tick_id, self.log, dry_run=False)]
-        for recorded in asked:
+        ordered = sorted(asked, key=lambda recorded: _order(ctx, recorded))
+        for recorded in ordered:
             if self.stopping.is_set():
                 return
             self.tried.add(recorded.id)

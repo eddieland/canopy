@@ -277,7 +277,8 @@ def record(
     """
     with lock.hold(ctx.state_dir / DISPATCH_LOCK, wait=True):
         asked = _Asked(label=label, slug=slug, base=base, repos=repos, reasons=reasons, cursors=cursors)
-        plan = _checked(ctx, tick_id, key, kind, asked, reserved=reserved).plan
+        asking_tick = recorded_runs.asking_tick(ctx.conn, tick_id)
+        plan = _checked(ctx, tick_id, key, kind, asked, reserved=reserved, asking_tick=asking_tick).plan
         recorded = recorded_runs.record(
             ctx.conn,
             tick_id=tick_id,
@@ -361,6 +362,7 @@ def _checked(
     reserved: int,
     planned: Sequence[str] = (),
     spawning: int | None = None,
+    asking_tick: int | None = None,
 ) -> _Guarded:
     """Check every guard of a `kind` dispatch of `key` before its leases, under the dispatch lock its caller holds.
 
@@ -392,6 +394,7 @@ def _checked(
         reasons=asked.reasons,
         reserved=reserved,
         spawning=spawning,
+        asking_tick=asking_tick,
     )
     # Fixed now, before a slot is leased: a persona that cannot be used refuses the run whole (DESIGN §31).
     persona = _check_persona(ctx, key, kind)
@@ -929,6 +932,7 @@ def _guard(
     reasons: Collection[str] = (),
     reserved: int = 0,
     spawning: int | None = None,
+    asking_tick: int | None = None,
 ) -> tuple[int, int]:
     """Refuse unless a `kind` run for `key` over `repos` may start now. Returns the run's attempt number and limit.
 
@@ -949,14 +953,14 @@ def _guard(
             (`cooldown`), or the workers are at capacity (`capacity`), or the run would leave fewer free than
             `reserved` (`reserved`). A refusal about one unit names its repository.
     """
-    running = db.running_runs(ctx.conn, "runs")
-    planned = _check_running(ctx, key, running, planned, spawning=spawning)
+    running = db.running_runs(ctx.conn, "runs", held_tick=asking_tick)
+    planned = _check_running(ctx, key, running, planned, spawning=spawning, asking_tick=asking_tick)
     # Before the attempt limits: a refusal makes no run, so an outage spends no ticket's attempts (DESIGN §15).
     outage = policy.outage(ctx.conn, ctx.config, datetime.now(UTC))
     if outage is not None:
         raise Refusal(policy.RUNTIME_FAILING, outage.detail)
     if kind == policy.FEEDBACK_PLAN:
-        return _guard_feedback_plan(ctx, key, repos, running, planned, reserved=reserved)
+        return _guard_feedback_plan(ctx, key, repos, running, planned, reserved=reserved, asking_tick=asking_tick)
     if kind in policy.TICKET_KINDS:
         # A plan is the ticket's, not a unit's: its count is per ticket.
         done = policy.ticket_attempts(ctx.conn, kind).get(key, 0)
@@ -964,7 +968,7 @@ def _guard(
         refused = policy.blocked(key, kind, counts={kind: done}, limit=ticket_limit, cooldown_until=None)
         if refused is not None:
             raise Refusal(*refused)
-        _check_capacity(ctx, running, planned, reserved=reserved)
+        _check_capacity(ctx, running, planned, reserved=reserved, asking_tick=asking_tick)
         return done + 1, ticket_limit
     counts = policy.attempts(ctx.conn)
     granted = policy.grants(ctx.conn)
@@ -986,7 +990,7 @@ def _guard(
         if refused is not None:
             raise Refusal(*refused, repo=repo)
         numbered.append((unit_counts[kind] + 1, -limit))
-    _check_capacity(ctx, running, planned, reserved=reserved)
+    _check_capacity(ctx, running, planned, reserved=reserved, asking_tick=asking_tick)
     attempt, negative_limit = max(numbered, default=(1, -policy.limits(ctx.config)[kind]))
     return attempt, -negative_limit
 
@@ -998,6 +1002,7 @@ def _check_running(
     planned: Sequence[str],
     *,
     spawning: int | None,
+    asking_tick: int | None,
 ) -> list[str]:
     """Refuse a second run of `key`: one running, one recorded for the tick to spawn, or one this dry run dispatched.
 
@@ -1010,8 +1015,11 @@ def _check_running(
     """
     for run in running:
         if run.ticket_key == key:
-            raise Refusal("running", f"run {run.id} is already working {key}")
-    held = recorded_runs.holding(ctx.conn, but=spawning)
+            detail = f"run {run.id} is already working {key}"
+            if run.status is not RunStatus.RUNNING:
+                detail = f"run {run.id} already holds {key}'s dispatch for this tick"
+            raise Refusal("running", detail)
+    held = recorded_runs.holding(ctx.conn, but=spawning, asking_tick=asking_tick)
     for recorded in held:
         if recorded.kind is RecordedKind.DISPATCH and recorded.ticket_key == key:
             raise Refusal(
@@ -1032,6 +1040,7 @@ def _guard_feedback_plan(
     planned: Sequence[str],
     *,
     reserved: int,
+    asking_tick: int | None,
 ) -> tuple[int, int]:
     """Refuse a feedback plan run for a unit at its limit, or past capacity (DESIGN §32, TRUST_MODEL T3).
 
@@ -1060,12 +1069,19 @@ def _guard_feedback_plan(
         if refused is not None:
             raise Refusal(*refused, repo=repo)
         numbered.append((done + 1, -limit))
-    _check_capacity(ctx, running, planned, reserved=reserved)
+    _check_capacity(ctx, running, planned, reserved=reserved, asking_tick=asking_tick)
     attempt, negative_limit = max(numbered, default=(1, -ctx.config.policy.max_feedback_plan_attempts))
     return attempt, -negative_limit
 
 
-def _check_capacity(ctx: Context, running: Sequence[object], planned: Sequence[str], *, reserved: int) -> None:
+def _check_capacity(
+    ctx: Context,
+    running: Sequence[object],
+    planned: Sequence[str],
+    *,
+    reserved: int,
+    asking_tick: int | None,
+) -> None:
     """Refuse when `max_workers` runs that hold a slot are running: workers', reviews', tasks', plans' (§21, §36, §43).
 
     Raises:
@@ -1074,7 +1090,9 @@ def _check_capacity(ctx: Context, running: Sequence[object], planned: Sequence[s
             `reserved` workers the harness's dispatches to come hold ahead of it (DESIGN §37).
     """
     max_workers = ctx.config.capacity.max_workers
-    others = sum(len(db.running_runs(ctx.conn, t)) for t in ("review_runs", "task_runs", "epic_runs"))
+    others = sum(
+        len(db.running_runs(ctx.conn, t, held_tick=asking_tick)) for t in ("review_runs", "task_runs", "epic_runs")
+    )
     busy = len(running) + others + len(planned)
     if busy >= max_workers:
         held = sum(p.startswith(RECORDED_PREFIX) for p in planned)

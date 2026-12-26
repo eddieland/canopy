@@ -80,7 +80,8 @@ first.
   overseer's before the harness's.
 - An ask starts as it is recorded unless a start ahead of it in that order waits for the overseer's runs to end: the
   harness's, or an ask whose pool had no slot to lease yet, which then waits too, unrefused. Capacity was taken at the
-  ask, so starting it then changes when a worker starts, not which.
+  ask. That reservation holds for every later ask in the tick, across all its overseer runs, even if the early start
+  already finished or was refused. The final pass uses the live guards for the runs it starts.
 - A recorded run belongs to its tick. One the tick did not spawn, because it ended early or its process died, is
   closed unstarted when the tick closes or when step 2 closes the tick abandoned, and counts toward no limit; no later
   tick spawns it, since that tick decides again from what it reads. One it did spawn, its process dying before it

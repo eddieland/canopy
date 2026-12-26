@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import db, records, sql
+from canopy.core import db, overseer_runs, records, sql
 from canopy.core.vocab import RecordedKind, RecordedStatus
 
 if TYPE_CHECKING:
@@ -31,6 +31,15 @@ HOLDS_REVIEW: Final = frozenset({RecordedKind.REVIEW, RecordedKind.REVISION})
 #: The guard a spawn is refused under when its pool has no slot to lease: the tick's start while the overseer runs
 #: leaves the run recorded then, for its start once the overseer's run has ended.
 NO_SLOT: Final = "no_slot"
+
+
+def asking_tick(conn: sqlite3.Connection, tick_id: int) -> int | None:
+    """Find the scope of an overseer ask's reservations.
+
+    Returns:
+        The tick if its overseer is running, or None during the final pass.
+    """
+    return tick_id if overseer_runs.running(conn, tick_id) is not None else None
 
 
 def record(
@@ -65,15 +74,24 @@ def record(
     return db.rowid(insert.run(conn))
 
 
-def holding(conn: sqlite3.Connection, *, but: int | None = None) -> list[records.RecordedRun]:
+def holding(
+    conn: sqlite3.Connection,
+    *,
+    but: int | None = None,
+    asking_tick: int | None = None,
+) -> list[records.RecordedRun]:
     """The recorded runs not yet spawned or closed, which count as running, but `but`, the one being spawned.
 
-    One that names the run it starts as is counted as that run instead, so no guard counts both.
+    One that names the run it starts as is counted as that run instead, so no guard counts both. While taking an ask
+    in `asking_tick`, count its earlier refusals too. They would still be recorded if all spawns ran at the end.
 
     Returns:
         Them, oldest first.
     """
-    query = sql.select("*").from_("recorded_runs").where("status = ? AND run_id IS NULL", RecordedStatus.RECORDED)
+    held = sql.frag("status = ?", RecordedStatus.RECORDED)
+    if asking_tick is not None:
+        held = sql.frag("({} OR (tick_id = ? AND status = ?))", held, asking_tick, RecordedStatus.REFUSED)
+    query = sql.select("*").from_("recorded_runs").where("run_id IS NULL AND {}", held)
     if but is not None:
         query = query.where("id != ?", but)
     return records.fetch_all(conn, records.RecordedRun, query.order_by("id"))
