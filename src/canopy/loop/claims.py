@@ -46,9 +46,9 @@ This holds on a private ticket too, since it records what was decided rather tha
 
 A private ticket's start record authorizes it (§22). Its `message` cursor is checked, and a retained terminal PR still
 has to be fresh for dispatch. A subject no source can read, such as a unit whose PR is not a PR's URL, leaves its
-claims for the worker to check (D051). Neither, nor a stale subject, gets a default
-cursor, since none can be read from a fresh observation. A cursor is a journal number (§35): it names an item by the
-number it took when first observed, or a review run by the one it took when it ended.
+claims for the worker to check (D051). Private tickets and stale or unobserved subjects get no default cursor.
+A cursor is a journal number (§35): it names an item by the number it took when first observed, or a review run by
+the one it took when it ended.
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ def check(
         return label
     pr_repos = repos if kind in (RunKind.RESUME, RunKind.FEEDBACK_PLAN) else ()
     if pr_repos or base is not None:
-        _check_terminal_age(ctx, key, base, now, repos=pr_repos)
+        _check_terminal_age(ctx, key, base, now, repos=pr_repos, tick_id=tick_id)
     start = conversation.start_of(ctx.conn, key)
     if start is not None:
         # Private, or stopped, which the dispatch guard refuses: its start record, not an observation, authorizes it.
@@ -432,8 +432,9 @@ def _check_terminal_age(
     now: datetime,
     *,
     repos: Sequence[str],
+    tick_id: int | None = None,
 ) -> None:
-    """Hold a dispatch on a terminal PR whose lifecycle is still known but whose read has aged.
+    """Hold work on an aged terminal PR. A live dispatch's tick can queue its reread.
 
     Raises:
         Refusal: `stale`, naming the expired observation.
@@ -448,10 +449,23 @@ def _check_terminal_age(
         .where("((u.ticket_key != ? AND t.branch = ?) OR p.url IN ({}))", key, base, units)
         .where("p.terminal_observed_at IS NOT NULL")
         .where("p.observed_at < ?", cutoff)
-        .limit(1)
+        .order_by("p.url")
     )
-    if (url := records.fetch_value(ctx.conn, str, query)) is not None:
-        raise Refusal("stale", _stale(key, f"the last read of {url} has aged"))
+    urls = records.fetch_values(ctx.conn, str, query)
+    if not urls:
+        return
+    tick = None if tick_id is None else db.get_tick(ctx.conn, tick_id)
+    if tick is not None and not tick.dry_run:
+        # Leave time for the next scheduled poll even when polls are farther apart than the grace period.
+        retry_until = now + timedelta(minutes=ctx.config.connect.every_minutes) + observe.TERMINAL_PR_GRACE
+        (
+            records.update(records.ObservedPr)
+            .set(terminal_retry_until=db.format_time(retry_until))
+            .where_in("url", urls)
+            .where("terminal_retry_until IS NULL AND observed_at < ?", cutoff)
+            .run(ctx.conn)
+        )
+    raise Refusal("stale", _stale(key, f"the last read of {urls[0]} has aged"))
 
 
 def _check_units(

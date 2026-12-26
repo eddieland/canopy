@@ -665,7 +665,7 @@ def set_unit(
             if change.run(conn).rowcount:
                 records.update(records.Ticket).set(changed_at=now()).where("key = ?", key).run(conn)
         if pr_url is not None:
-            records.update(records.ObservedPr).set(terminal_observed_at=None).where(
+            records.update(records.ObservedPr).set(terminal_observed_at=None, terminal_retry_until=None).where(
                 "url = ? AND terminal_observed_at IS NOT NULL",
                 pr_url,
             ).run(conn)

@@ -1,1 +1,1 @@
--- sha256 of 0062_terminal_pr_observed_at.sql: 57d0e8bcabd30ef038753b1a5e9f2a9f10f3b6d5bbaeaf3b7f607fa3370cf6ac
+-- sha256 of 0062_terminal_pr_observed_at.sql: a67a1acdbd279c978d41adeba0df1368f8f89d30a3b272f45b20b628534b8952

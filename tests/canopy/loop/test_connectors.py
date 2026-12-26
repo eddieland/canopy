@@ -330,18 +330,35 @@ def test_a_retired_pr_still_has_to_be_fresh_to_dispatch_a_resume(
 ) -> None:
     if private:
         scenario.operator("start", KEYS[0])
+        scenario.configures("private", connect={"every_minutes": 20})
     jira = {"lines": [ticket(KEYS[0], labels=[{"name": LABEL}])]}
     plays(watched, jira=jira, github={"lines": [pr(state="closed", base_ref="main")]})
     scenario.polls()
     scenario.time_passes(minutes=32)
     scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
 
     requested = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CONFLICT], label=None if private else LABEL)
+    assert "refused:stale" in scenario.tick(requested, *waits(*KEYS), dry_run=True).actions
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
+
     ticked = scenario.tick(requested, ticket_sets(KEYS[0], repo="repo", cursors={"review": "9999"}), *waits(*KEYS))
     assert "refused:stale" in ticked.actions
     assert not ticked.runs
     [unit] = db.units(scenario.conn, KEYS[0])
     assert unit.review_cursor is None
+
+    if private:
+        scenario.time_passes(minutes=20)
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == [PR]
+    assert "refused:no_branch" in scenario.tick(requested, *waits(*KEYS)).actions
+
+    scenario.time_passes(minutes=32)
+    assert "refused:stale" in scenario.tick(requested, *waits(*KEYS)).actions
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
 
 
 def test_a_retired_pr_does_not_hold_an_implement_in_another_repository(

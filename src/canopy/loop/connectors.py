@@ -35,8 +35,6 @@ from canopy.runs import artifact_feed, drafts, drafts_manage, epic_runs, follow_
 
 #: The most tickets a `tracker` source is asked for in one request: canopy's connectors refuse a request of more.
 MAX_TICKETS: Final = 1000
-#: Allow late updates after the first whole read of a merged or closed PR.
-TERMINAL_PR_GRACE: Final = timedelta(minutes=15)
 
 if TYPE_CHECKING:
     import sqlite3
@@ -75,8 +73,9 @@ def run(ctx: Context, tick_id: int | None, log: logs.TickAdapter, *, dry_run: bo
     """
     # No request reads what another source's run records: the `vcs` one reads units, drafts, PRs, and review requests,
     # and the `tracker` run records tickets' observations, comments, and follow-ups.
+    now = datetime.now(UTC)
     asked = [
-        _Asked(name, source, SourceKind(source.kind), _request(ctx, name, source))
+        _Asked(name, source, SourceKind(source.kind), _request(ctx, name, source, now))
         for name, source in ctx.config.connect.named().items()
     ]
     reused = {} if tick_id is None else _reused(ctx, tick_id, asked, log)
@@ -211,7 +210,7 @@ def _no_later(polled: str | None, asked: str | None) -> bool:
         return False
 
 
-def _request(ctx: Context, name: str, source: Source) -> observe.Request:
+def _request(ctx: Context, name: str, source: Source, now: datetime) -> observe.Request:
     """What source `name` is asked, by its kind.
 
     Returns:
@@ -222,7 +221,7 @@ def _request(ctx: Context, name: str, source: Source) -> observe.Request:
         case SourceKind.TRACKER:
             return tracker_request(ctx)
         case SourceKind.VCS:
-            return vcs_request(ctx)
+            return vcs_request(ctx, now=now)
         case SourceKind.ARTIFACTS:
             return observe.Request(since=artifact_feed.cursor(ctx.conn, name))
         case SourceKind.SLACK:
@@ -324,11 +323,12 @@ class _Commented(records.View):
     newest: str
 
 
-def vcs_request(ctx: Context) -> observe.Request:
+def vcs_request(ctx: Context, *, now: datetime | None = None) -> observe.Request:
     """What a `vcs` source is asked: the PRs the journal watches, the map's repositories, and the review query.
 
     A PR is watched while its unit's ticket is not marked done and its terminal grace period has not passed,
-    while a draft waits on a read of it (§29), a review's draft among them (§34),
+    while a dispatch waits on a fresh read of a terminal PR's state, while a draft waits on a read of it (§29),
+    a review's draft among them (§34),
     while a requested review's draft waits on the operator
     and no read has seen it merged or closed (§34), and while the reader last saw it open, so no PR's observation stays
     open unread once its ticket is done or forgotten. A PR with the operator's open review request is
@@ -341,7 +341,8 @@ def vcs_request(ctx: Context) -> observe.Request:
         The request.
     """
     done = set(records.fetch_values(ctx.conn, str, sql.select("key").from_("tickets").where("done = 1")))
-    cutoff = db.format_time(datetime.now(UTC) - TERMINAL_PR_GRACE)
+    now = now or datetime.now(UTC)
+    cutoff = db.format_time(now - observe.TERMINAL_PR_GRACE)
     expired = set(
         records.fetch_values(
             ctx.conn,
@@ -360,13 +361,21 @@ def vcs_request(ctx: Context) -> observe.Request:
     }
     # A publish whose process was killed waits on this read like any post of unknown outcome (§34).
     review_drafts_manage.expire_claims(ctx.conn, ctx.config)
-    seen_open = sql.select("url").from_("observed_prs").where("state = ?", PrState.OPEN)
+    due = (
+        sql.select("url")
+        .from_("observed_prs")
+        .where(
+            "state = ? OR terminal_retry_until > ?",
+            PrState.OPEN,
+            db.format_time(now),
+        )
+    )
     prs.update(
         drafts.unchecked_prs(ctx.conn),
         drafts_manage.unsettled_prs(ctx.conn),
         review_drafts_manage.unsettled_prs(ctx.conn),
         (pr for pr in waiting.unread_prs(ctx.conn) if observe.is_pr_url(pr)),
-        records.fetch_values(ctx.conn, str, seen_open),
+        records.fetch_values(ctx.conn, str, due),
         (r.pr_url for r in review_requests.open_requests(ctx.conn) if observe.is_pr_url(r.pr_url)),
     )
     query = ctx.config.review.query.strip()

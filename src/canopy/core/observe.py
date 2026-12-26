@@ -27,7 +27,7 @@ import time
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Final, Literal, Self, assert_never, cast
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -57,6 +57,8 @@ if TYPE_CHECKING:
 
 #: How much of a connector's stderr a run keeps.
 MAX_STDERR: Final = 300
+#: Allow late updates to a terminal PR and a bounded reread when a dispatch needs it.
+TERMINAL_PR_GRACE: Final = timedelta(minutes=15)
 #: A connector's stdout past this is cut off: the run fails and records nothing.
 MAX_OUTPUT: Final = 16 * 1024 * 1024
 #: A line longer than this is refused unread.
@@ -1031,6 +1033,12 @@ def _insert(
         case _Pr():
             pr = was.heads.get(line.url)
             since = pr.head_observed_at if pr is not None and pr.head_sha == line.head_sha else None
+            terminal = _terminal_since(line, pr, now)
+            retry_until = (
+                pr.terminal_retry_until
+                if pr is not None and terminal is not None and terminal == pr.terminal_observed_at
+                else None
+            )
             records.insert(
                 records.ObservedPr,
                 url=line.url,
@@ -1052,7 +1060,8 @@ def _insert(
                 merged_at=line.merged_at,
                 closed_at=line.closed_at,
                 head_observed_at=since or now,
-                terminal_observed_at=_terminal_since(line, pr, now),
+                terminal_observed_at=terminal,
+                terminal_retry_until=retry_until,
             ).or_replace().run(conn)
         case _Review():
             _insert_review(conn, line, now, ignored=_ignores(config, line))

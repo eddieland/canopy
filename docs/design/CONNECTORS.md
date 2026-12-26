@@ -31,12 +31,15 @@ workspace members importing nothing from canopy (§5), each holding its own cred
 
 On stdin, one JSON object naming what to observe, and a connector reads only what it is given: the tracker query, the
 tickets the state block lists (§6 step 4), and the follow-ups not yet seen closed (§18); the PRs the loop follows (§21,
-§29) and any last observed open, so none stays open unread. A merged or closed PR leaves routine polling after a
-short grace period. Its last terminal state still serves the ticket's local completion rules. Dispatches and
-reviews still check the age of what they read. A run, review query, or operator request can bring the PR back.
-The request can also name a review watch's search (§21), whose PRs the connector reads as
-facts alone, no title, text, or diff, and a PR the search no longer returns leaves the journal; a feed's cursor; or the
-sink's threads and the `operators` whose replies alone it prints. On stdout, one JSON line per observation, naming its
+§29) and any last observed open, so none stays open unread; a review watch's search (§21), whose PRs it reads as facts
+alone, no title, text, or diff, and a PR the search no longer returns leaves the journal; a feed's cursor; or the sink's
+threads and the `operators` whose replies alone it prints.
+
+A merged or closed PR leaves routine polling after a short grace period. Its last terminal state still serves the
+ticket's local completion rules. Dispatches and reviews check the age of what they read. A run, review query, or
+operator request can bring the PR back. A live dispatch refused for age asks for a bounded reread.
+
+On stdout, one JSON line per observation, naming its
 kind, and last an `end` line naming what the run read whole, every page of it (REQUIREMENTS R1), or for a feed the
 cursor its next run reads from; the exit code is not read. A connector of the operator's own speaks this contract and
 nothing else: it is all the harness knows of any of them.
