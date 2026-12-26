@@ -189,6 +189,8 @@ def observe(repo: str, hosts: Hosts, stdin: TextIO, stdout: TextIO) -> int:
     end: dict[str, object] = {"kind": "end", "tickets": reader.whole}
     if query is not None:
         end["query"] = query
+    if (until := client.rate_limit_until) is not None:
+        emit(stdout, {"kind": "rate_limit", "until": until.isoformat()})
     emit(stdout, end)
     return 1 if reader.failed else 0
 

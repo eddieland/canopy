@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import db, records
+from canopy.core import connector_runs, db, observe, records
+from canopy.core.config import Source
 from canopy.core.vocab import ConnectorRunStatus, SourceKind
 from canopy.serve.mock.reviews import PR_14, PR_88
 
@@ -81,6 +82,7 @@ _SHORT: Final[Mapping[tuple[str, int], _Short]] = {
 
 def seed(conn: sqlite3.Connection, at: Callable[[int], str]) -> None:
     """Insert the runs, oldest first, `at` turning minutes after T0 into a journal time."""
+    _rate_limit_example(conn, at)
     # Oldest first, so a source's latest run has the highest id, as `canopy status` reads it.
     for tick_id, source, started, ended, kind, status, request, recorded, refused, missed, stderr, fetched in sorted(
         _runs(at),
@@ -109,6 +111,34 @@ def seed(conn: sqlite3.Connection, at: Callable[[int], str]) -> None:
             record_seconds=took - fetched if measured else None,
             changed=json.dumps({k: v for k, v in changed.items() if v}) if measured else None,
         ).run(conn)
+
+
+def _rate_limit_example(conn: sqlite3.Connection, at: Callable[[int], str]) -> None:
+    """Show a skipped poll in the longer report window."""
+    skipped, until = at(-15 * 24 * 60), at(-15 * 24 * 60 + 30)
+    records.insert(
+        records.ConnectorHold,
+        kind=SourceKind.VCS,
+        source=GITHUB,
+        limited_until=until,
+        stderr="GitHub refused it: API rate limit exceeded",
+        reported=True,
+        capped=True,
+    ).run(conn)
+    connector_runs.record(
+        conn,
+        None,
+        name=GITHUB,
+        source=Source(kind="vcs", cmd="canopy-connect-github"),
+        request=observe.Request(prs=[PR_88, PR_14]),
+        observed=observe.Observed(
+            ConnectorRunStatus.PARTIAL,
+            skipped,
+            skipped,
+            missed=f"skipped for rate limit until {until}",
+            rate_limit_until=until,
+        ),
+    )
 
 
 # Every run: each source's polls, then the ticks' runs, the reader a few seconds after the tracker.

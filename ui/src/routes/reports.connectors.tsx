@@ -522,7 +522,7 @@ const NEWEST_COLUMNS: ReportColumn<ConnectorsRun>[] = [
 ]
 
 /**
- * What a run missed, in the harness's words, and under it the tail of the connector's stderr where it says more: the
+ * What a run missed, in the harness's words, and under it an excerpt of the connector's stderr where it says more: the
  * connector's own words, untrusted, so text, each cut to a line and whole on hover.
  */
 function Missed({ run }: { run: ConnectorsRun }) {

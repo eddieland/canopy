@@ -80,6 +80,13 @@ class Item:
     finding: bool = False
     #: Whether it is about a PR whose latest reviewed commit has a `high` review, or that PR's ticket (DESIGN §21).
     high: bool = False
+    #: A rate-limit episode's journal id, when the item reports a connector hold.
+    episode: int | None = None
+
+    @property
+    def identity(self) -> tuple[str | None, str, str | None, int | None]:
+        """The item's identity across ticks."""
+        return self.ticket_key, self.reason, self.repo, self.episode
 
     @property
     def subject(self) -> str:
@@ -175,15 +182,17 @@ def subject(ticket_key: str | None, repo: str | None) -> str:
     return f"{ticket_key} ({repo})" if repo else ticket_key
 
 
-def fingerprint(ticket_key: str | None, reason: str, repo: str | None = None) -> str:
+def fingerprint(ticket_key: str | None, reason: str, repo: str | None = None, episode: int | None = None) -> str:
     """Identify an item across ticks. The detail is left out: rewording it does not make a new item.
 
     An item without a repository has the fingerprint it had before items could have one, so none is notified again.
 
     Returns:
-        The hex SHA-256 of the ticket key, reason, and repository.
+        The hex SHA-256 of the ticket key, reason, repository, and episode when set.
     """
     text = f"{ticket_key or ''}\0{reason}" + (f"\0{repo}" if repo is not None else "")
+    if episode is not None:
+        text += f"\0episode:{episode}"
     return hashlib.sha256(text.encode()).hexdigest()
 
 

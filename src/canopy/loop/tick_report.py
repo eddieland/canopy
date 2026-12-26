@@ -173,11 +173,9 @@ def _attention_changes(before: Collection[attention.Item], after: Collection[att
     Returns:
         A change for each.
     """
-    had, has = attention.keys(before), attention.keys(after)
-    added = [
-        _Change("added", i.subject, i.reason, i.detail) for i in after if (i.ticket_key, i.reason, i.repo) not in had
-    ]
-    resolved = [_Change("resolved", i.subject, i.reason) for i in before if (i.ticket_key, i.reason, i.repo) not in has]
+    had, has = {i.identity for i in before}, {i.identity for i in after}
+    added = [_Change("added", i.subject, i.reason, i.detail) for i in after if i.identity not in had]
+    resolved = [_Change("resolved", i.subject, i.reason) for i in before if i.identity not in has]
     return [*added, *resolved]
 
 

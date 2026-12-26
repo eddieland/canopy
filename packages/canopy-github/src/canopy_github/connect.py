@@ -123,6 +123,7 @@ def main(ctx: click.Context, repo: str | None) -> None:
         if found is not None:
             end["watch"] = found
             end["watched"] = reader.watched(found)
+    reader.print_rate_limit()
     emit(sys.stdout, end)
     ctx.exit(1 if reader.failed else 0)
 
@@ -302,6 +303,13 @@ class _Reader:
             emit(self.stdout, line)
             printed.append(ref.url)
         return printed
+
+    def print_rate_limit(self) -> None:
+        """Print when the last of the limits that refused this read lifts."""
+        holds = (client.rate_limit_until for client in self._clients.values() if isinstance(client, Client))
+        until = max((stamp for stamp in holds if stamp is not None), default=None)
+        if until is not None:
+            emit(self.stdout, {"kind": "rate_limit", "until": until.isoformat()})
 
     def _client(self, host: str) -> Client | InputError:
         if host not in self._clients:

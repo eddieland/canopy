@@ -5,7 +5,7 @@ import operator
 import os
 import sqlite3
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 from unittest import mock
@@ -16,11 +16,21 @@ from syrupy.assertion import SnapshotAssertion
 from canopy.cli import gc as gc_cli
 from canopy.cli.main import main
 from canopy.core import checklist_answers, conversation, db, plans, records, session_index
-from canopy.core.vocab import BuildAction, Decider, PoolKind, RequestAction, RunStatus
+from canopy.core.vocab import BuildAction, Decider, PoolKind, RequestAction, RunStatus, SourceKind
 from canopy.infra import lock, logs
-from canopy.loop import attention, gc
+from canopy.loop import attention, gc, gc_pass
 from canopy.runtime.implementation import Version
-from tests.canopy.helpers import KEY, PLAN, Kept, earlier, ended_tick, run_with_files, runtime_record, write_file
+from tests.canopy.helpers import (
+    KEY,
+    PLAN,
+    Kept,
+    context,
+    earlier,
+    ended_tick,
+    run_with_files,
+    runtime_record,
+    write_file,
+)
 from tests.conftest import CanopyEnv
 
 MIB: Final = 1024 * 1024
@@ -241,6 +251,14 @@ def test_a_connector_run_goes_outside_the_window_after_journal_days_but_each_sou
             "refused, missed, stderr, query_result) VALUES (?, ?, ?, ?, ?, 'ok', '{}', '{}', '{}', NULL, '', ?)",
             (tick_id, source, "vcs" if source == "github" else "tracker", old, old, query),
         )
+    for until in (db.format_time(now + timedelta(minutes=30)), old):
+        records.insert(
+            records.ConnectorHold,
+            kind=SourceKind.VCS,
+            source="github",
+            limited_until=until,
+            stderr="",
+        ).run(conn)
     ended_tick(conn, db.now())
     conn.commit()
     assert dry_run(capsys)["connector runs"]["removable"] == 0, "nothing goes while the window holds every tick"
@@ -248,6 +266,20 @@ def test_a_connector_run_goes_outside_the_window_after_journal_days_but_each_sou
         kinds = dry_run(capsys)
     # jira's newest run and its newest with the query's result stay, and so does github's only run.
     assert (kinds["connector runs"]["count"], kinds["connector runs"]["removable"]) == (4, 1)
+    assert (kinds["connector holds"]["count"], kinds["connector holds"]["removable"]) == (2, 1)
+
+    [active, expired] = records.select(records.ConnectorHold).order_by("id").all(conn)
+    latest = ended_tick(conn, db.now())
+    gc_pass.run(context(canopy_env), latest, logs.for_tick(latest))
+    assert records.select(records.ConnectorHold).all(conn) == [active]
+    [new] = records.insert(
+        records.ConnectorHold,
+        kind=SourceKind.VCS,
+        source="github",
+        limited_until=db.now(),
+        stderr="",
+    ).returned(conn)
+    assert new.id > expired.id
 
 
 def test_a_polls_connector_run_is_outside_the_window_once_it_started_before_the_windows_oldest_tick(
