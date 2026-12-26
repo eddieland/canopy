@@ -6,7 +6,7 @@
 // the rules gave it, `ask` for a directory canopy's definitions leave to the plugin.
 
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, test } from "node:test";
+import { afterEach, beforeEach, mock, test } from "node:test";
 
 import { call, canopy, failed, plugin } from "./runtime.mjs";
 
@@ -24,9 +24,11 @@ let home;
 beforeEach(() => {
     home = process.env.HOME;
     process.env.HOME = HOME;
+    mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
 });
 
 afterEach(() => {
+    mock.timers.reset();
     process.env.HOME = home;
 });
 
@@ -71,7 +73,20 @@ async function weigh(tool, input, { events = [], session = "ses_1", dir = dirOf(
     }
     await before(call(tool, { session, input }));
     const asked = asks(dir, { session, ...rest });
-    await evaluate(asked);
+    // Let each poll check the events before advancing the clock to the next one.
+    let done = false;
+    const weighed = evaluate(asked).finally(() => {
+        done = true;
+    });
+    const deadline = Date.now() + 3_000;
+    while (!done) {
+        await new Promise((resolve) => setImmediate(resolve));
+        if (!done) {
+            assert.ok(Date.now() < deadline, "the permission check timed out");
+            mock.timers.tick(50);
+        }
+    }
+    await weighed;
     return asked;
 }
 
@@ -100,7 +115,11 @@ test("a read of saved output waits for the runtime's event that names it", async
     await before(call("read", { input: { path: SAVED } }));
     const asked = asks(dirOf(SAVED));
     const weighed = evaluate(asked);
+    // The first look finds no event and starts to wait.
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(asked.effect, "ask");
     await emit(savedTo(SAVED));
+    mock.timers.tick(50);
     await weighed;
     assert.equal(asked.effect, "allow");
 });

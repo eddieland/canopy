@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import sys
 import time
 import tomllib
@@ -348,10 +349,15 @@ class Journals:
     A connection left to the garbage collector raises a ResourceWarning, which fails the test (pyproject.toml).
     """
 
+    template: bytes | None = None
     _opened: list[sqlite3.Connection] = field(default_factory=list)
 
     def open(self, path: Path, *, migrate: bool = True) -> sqlite3.Connection:
         """Open the journal at `path`, applying the shipped migrations unless `migrate` is False."""
+        if migrate and self.template is not None and not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as fresh:
+                fresh.write(self.template)
         return self.open_through(path, resources.migrations_dir() if migrate else None)
 
     def open_through(self, path: Path, migrations: Path | None) -> sqlite3.Connection:
@@ -368,10 +374,23 @@ class Journals:
         self._opened.clear()
 
 
-@pytest.fixture
-def journals() -> Iterator[Journals]:
-    """Open journals through this, and they close when the test ends."""
+@pytest.fixture(scope="session")
+def migrated_journal(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    """Apply the shipped migrations once per worker. Closing the last connection folds the WAL into the file.
+
+    Only the bytes are shared. Each test writes its own file, and existing journals, custom migrations and tests
+    that ask for an unmigrated journal start exactly where the test left them.
+    """
+    path = tmp_path_factory.mktemp("journal") / db.DB_FILE_NAME
     with closing(Journals()) as opened:
+        opened.open(path)
+    return path.read_bytes()
+
+
+@pytest.fixture
+def journals(migrated_journal: bytes) -> Iterator[Journals]:
+    """Open journals through this, and they close when the test ends."""
+    with closing(Journals(template=migrated_journal)) as opened:
         yield opened
 
 
@@ -647,14 +666,30 @@ class GitPool:
         executable(hook, "#!/bin/sh\necho 'push refused by test hook' >&2\nexit 1\n")
 
 
+@pytest.fixture(scope="session")
+def git_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Build the empty commit and its bare origin once. Neither repository names the other as a remote."""
+    directory = tmp_path_factory.mktemp("git-seed")
+    with mock.patch.dict(os.environ, HERMETIC_GIT):
+        origin = directory / "origin.git"
+        origin.mkdir()
+        git("init", "--quiet", "--bare", "--initial-branch=main", cwd=origin)
+        seed = directory / "seed"
+        seed.mkdir()
+        git("init", "--quiet", "--initial-branch=main", cwd=seed)
+        git("commit", "--quiet", "--allow-empty", "-m", "initial", cwd=seed)
+        git("push", "--quiet", str(origin), "main", cwd=seed)
+    return directory
+
+
 @pytest.fixture
-def git_pool(canopy_env: CanopyEnv, treehouse_state: Path, tmp_path: Path) -> Iterator[GitPool]:
+def git_pool(canopy_env: CanopyEnv, treehouse_state: Path, tmp_path: Path, git_seed: Path) -> Iterator[GitPool]:
     """Real git behind the fake treehouse: `treehouse get` leases one of two clones of a bare origin, as `repo`'s pool.
 
     Real treehouse slots are worktrees of one repository; clones behave the same for what canopy runs in a slot.
     """
     with mock.patch.dict(os.environ, HERMETIC_GIT):
-        yield seed_git_pool(canopy_env, treehouse_state, tmp_path)
+        yield seed_git_pool(canopy_env, treehouse_state, tmp_path, git_seed)
 
 
 @pytest.fixture
@@ -675,16 +710,10 @@ def worktree_pool(
     return primary, slots
 
 
-def seed_git_pool(canopy_env: CanopyEnv, treehouse_state: Path, tmp_path: Path) -> GitPool:
-    origin = tmp_path / "origin.git"
-    origin.mkdir()
-    git("init", "--quiet", "--bare", "--initial-branch=main", cwd=origin)
-    seed = tmp_path / "seed"
-    seed.mkdir()
-    git("init", "--quiet", "--initial-branch=main", cwd=seed)
-    git("commit", "--quiet", "--allow-empty", "-m", "initial", cwd=seed)
-    git("push", "--quiet", str(origin), "main", cwd=seed)
-
+def seed_git_pool(canopy_env: CanopyEnv, treehouse_state: Path, tmp_path: Path, git_seed: Path) -> GitPool:
+    """Copy both repositories in full, then clone slots whose remotes point only at this test's origin."""
+    origin = shutil.copytree(git_seed / "origin.git", tmp_path / "origin.git")
+    shutil.copytree(git_seed / "seed", tmp_path / "seed")
     slots: list[Path] = []
     for name in ("1", "2"):
         slot = tmp_path / "pool" / name / "repo"
