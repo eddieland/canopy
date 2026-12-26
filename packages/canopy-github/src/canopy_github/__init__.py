@@ -231,6 +231,7 @@ class Client:
     def __init__(self, url: str, token: str) -> None:
         """Talk to the endpoint at `url` with `token`."""
         self._url = url
+        self.rate_limit_until: datetime | None = None
         headers = {
             "Authorization": f"bearer {token}",
             # A PR's `mergeStateStatus` was a preview; asking for it names the preview, which GitHub otherwise ignores.
@@ -269,34 +270,81 @@ class Client:
             RateLimitedError: GitHub's rate limit refused it, or holds, so it was not sent.
             GitHubError: GitHub refused it whole, or could not be reached.
         """
-        again = retry and _QUERY.match(document) is not None
+        reading = _QUERY.match(document) is not None
+        again = retry and reading
         request = {"query": document, "variables": dict(variables)}
         try:
-            parsed = self._http.json("POST", self._url, body=request, again=again, failed=_failed_to_run)
+            parsed = self._http.json(
+                "POST",
+                self._url,
+                body=request,
+                again=again,
+                failed=_read_failed_to_run if reading else _failed_to_run,
+            )
         except canopy_http.FailedError as e:
             raise ServerError(f"{e} (tried {e.tries} times)" if e.tries > 1 else str(e), certain=False) from e
         except canopy_http.RateLimitedError as e:
             # One with no status was held back, the limit found by a request before it.
             said = str(e) if e.status is not None else "not sent, as an earlier request found the limit reached"
-            raise RateLimitedError(said, until=self._http.limited_until) from e
+            raise self._limited(said) from e
         except canopy_http.RefusedError as e:
             if e.status == _FORBIDDEN and _RATE_LIMIT in str(e).lower():
                 # A secondary rate limit that named no wait: kept for a minute, as GitHub asks.
                 self._http.hold(RATE_LIMIT_WAIT)
-                raise RateLimitedError(str(e), until=self._http.limited_until) from e
+                raise self._limited(str(e)) from e
             raise GitHubError(str(e), certain=e.certain) from e
         except canopy_http.HttpError as e:
             raise GitHubError(str(e), certain=e.certain) from e
         body = obj(parsed, "reply")
         errors = items(body.get("errors"))
-        if _RATE_LIMITED in error_types(errors):
-            # GitHub answered it with a 200, so canopy-http kept to the limit only if the reply said the quota is spent.
-            self._http.hold(RATE_LIMIT_WAIT)
-            raise RateLimitedError(refusal(errors), until=self._http.limited_until)
+        if _rate_limited(errors) if reading else _RATE_LIMITED in error_types(errors):
+            if reading and self._http.retry_after is not None:
+                self._http.hold(self._http.retry_after)
+            if not reading:
+                self._http.hold(RATE_LIMIT_WAIT)
+            raise self._limited(refusal(errors))
         data = body.get("data")
         if errors and not isinstance(data, dict):
             raise GitHubError(refusal(errors), certain=True, types=error_types(errors))
         return Reply(obj(data, "data"), tuple(errors))
+
+    def _limited(self, message: str) -> RateLimitedError:
+        """Remember the refusal for the connector, using GitHub's reset when it named one.
+
+        Returns:
+            The error naming when the limit lifts.
+        """
+        if self._http.limited_until is None:
+            self._http.hold(RATE_LIMIT_WAIT)
+        self.rate_limit_until = self._http.limited_until
+        return RateLimitedError(message, until=self.rate_limit_until)
+
+
+def _rate_limited(errors: Sequence[Mapping[str, object]]) -> bool:
+    """Recognize a rate limit in any GraphQL error, including an error for a single alias.
+
+    Returns:
+        True when any error names a rate limit.
+    """
+    if _RATE_LIMITED in error_types(errors):
+        return True
+    for error in errors:
+        if isinstance(value := error.get("message"), str):
+            message = value.lower()
+            if _RATE_LIMIT in message and "exceeded" in message:
+                return True
+    return False
+
+
+def _read_failed_to_run(parsed: object) -> str | None:
+    """Keep rate-limit refusals out of the read retry path.
+
+    Returns:
+        Why GitHub failed to run a read of any other kind, if it did.
+    """
+    if isinstance(parsed, dict) and _rate_limited(items(obj(parsed, "reply").get("errors"))):
+        return None
+    return _failed_to_run(parsed)
 
 
 def _failed_to_run(parsed: object) -> str | None:

@@ -74,24 +74,37 @@ def run(ctx: Context, tick_id: int | None, log: logs.TickAdapter, *, dry_run: bo
     # No request reads what another source's run records: the `vcs` one reads units, drafts, PRs, and review requests,
     # and the `tracker` run records tickets' observations, comments, and follow-ups.
     now = datetime.now(UTC)
-    asked = [
-        _Asked(name, source, SourceKind(source.kind), _request(ctx, name, source, now))
-        for name, source in ctx.config.connect.named().items()
-    ]
-    reused = {} if tick_id is None else _reused(ctx, tick_id, asked, log)
+    held: dict[str, observe.Observed] = {}
+    asked: list[_Asked] = []
+    for name, source in ctx.config.connect.named().items():
+        kind = SourceKind(source.kind)
+        skipped = observe.rate_limit_skip(ctx.conn, kind, name)
+        if skipped is not None:
+            held[name] = skipped
+        asked.append(_Asked(name, source, kind, _request(ctx, name, source, now, held=skipped is not None)))
+    reused = {} if tick_id is None else _reused(ctx, tick_id, [a for a in asked if a.name not in held], log)
     asked = [a for a in asked if a.name not in reused]
     observed_by: dict[str, observe.Observed] = {}
     read: frozenset[str] = frozenset()
     with ThreadPoolExecutor(max_workers=max(1, len(asked)), thread_name_prefix="canopy-source") as pool:
         # Each thread runs in a copy of this one's context, so its process's span is the tick's step's child.
-        printing = [
-            (
-                a,
-                db.now(),
-                pool.submit(contextvars.copy_context().run, observe.run, ctx.runner, a.source, a.request, log=log),
+        printing: list[tuple[_Asked, str, Future[observe.Printed | observe.Observed] | observe.Observed]] = []
+        for a in asked:
+            started = db.now()
+            skipped = held.get(a.name)
+            printed = (
+                skipped
+                if skipped is not None
+                else pool.submit(
+                    contextvars.copy_context().run,
+                    observe.run,
+                    ctx.runner,
+                    a.source,
+                    a.request,
+                    log=log,
+                )
             )
-            for a in asked
-        ]
+            printing.append((a, started, printed))
         for a, started, printed in printing:
             observed = _recorded(ctx, a, printed, started, log, dry_run=dry_run)
             connector_runs.record(ctx.conn, tick_id, name=a.name, source=a.source, request=a.request, observed=observed)
@@ -210,7 +223,7 @@ def _no_later(polled: str | None, asked: str | None) -> bool:
         return False
 
 
-def _request(ctx: Context, name: str, source: Source, now: datetime) -> observe.Request:
+def _request(ctx: Context, name: str, source: Source, now: datetime, *, held: bool) -> observe.Request:
     """What source `name` is asked, by its kind.
 
     Returns:
@@ -219,7 +232,7 @@ def _request(ctx: Context, name: str, source: Source, now: datetime) -> observe.
     kind = SourceKind(source.kind)
     match kind:
         case SourceKind.TRACKER:
-            return tracker_request(ctx)
+            return tracker_request(ctx, held=held)
         case SourceKind.VCS:
             return vcs_request(ctx, now=now)
         case SourceKind.ARTIFACTS:
@@ -233,7 +246,7 @@ def _request(ctx: Context, name: str, source: Source, now: datetime) -> observe.
 def _recorded(
     ctx: Context,
     asked: _Asked,
-    printed: Future[observe.Printed | observe.Observed],
+    printed: Future[observe.Printed | observe.Observed] | observe.Observed,
     started: str,
     log: logs.TickAdapter,
     *,
@@ -244,6 +257,8 @@ def _recorded(
     Returns:
         How its run ended: `failed`, from `started`, when running it or recording its output raised.
     """
+    if isinstance(printed, observe.Observed):
+        return printed
     try:
         ran = printed.result()
         match asked.kind:
@@ -252,7 +267,15 @@ def _recorded(
             case SourceKind.SLACK:
                 return slack_replies.recorded(ctx.conn, ctx.config, asked.source, ran, dry_run=dry_run, log=log)
             case SourceKind.TRACKER | SourceKind.VCS:
-                return observe.recorded(ctx.conn, ctx.config, asked.source, asked.request, ran, log=log)
+                return observe.recorded(
+                    ctx.conn,
+                    ctx.config,
+                    asked.source,
+                    asked.request,
+                    ran,
+                    log=log,
+                    name=asked.name,
+                )
             case _:
                 assert_never(asked.kind)
     except Exception as e:
@@ -265,7 +288,11 @@ def _recorded(
 
 def _note_follow_ups(ctx: Context, kind: SourceKind, request: observe.Request, observed: observe.Observed) -> None:
     """Count, after a `tracker` read that ended, each follow-up it was asked for and did not read whole (§18)."""
-    if kind is SourceKind.TRACKER and observed.status is not ConnectorRunStatus.FAILED:
+    if (
+        kind is SourceKind.TRACKER
+        and observed.rate_limit_until is None
+        and observed.status is not ConnectorRunStatus.FAILED
+    ):
         follow_ups.note_read(ctx.conn, [t.key for t in request.tickets or ()], observed.whole.tickets)
 
 
@@ -281,7 +308,7 @@ def _keep_tracker_epics(ctx: Context, observed: observe.Observed, log: logs.Tick
             log.warning("tracker epic's text not kept", extra={"ticket": key, "error": str(e)})
 
 
-def tracker_request(ctx: Context) -> observe.Request:
+def tracker_request(ctx: Context, *, held: bool = False) -> observe.Request:
     """What a `tracker` source is asked: the query, and every ticket the state block lists, with its newest comment.
 
     The newest is the newest the connector recorded, in `observed_comments`: what the overseer mirrored is apart. The
@@ -304,7 +331,9 @@ def tracker_request(ctx: Context) -> observe.Request:
     named = {epic.tracker_epic for epic in due if epic.tracker_epic is not None}
     tracked = sorted(named - set(keys))[: max(0, MAX_TICKETS - len(keys))]
     room = MAX_TICKETS - len(keys) - len(tracked)
-    fates = follow_ups.ask(ctx.conn, now, room=room, skip=frozenset([*keys, *stopped, *tracked]))
+    fates: list[str] = (
+        [] if held else follow_ups.ask(ctx.conn, now, room=room, skip=frozenset([*keys, *stopped, *tracked]))
+    )
     return observe.Request(
         query=ctx.config.tracker.query,
         tickets=[

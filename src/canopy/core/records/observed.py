@@ -295,6 +295,24 @@ class ObservedStatusRun(Row):
 
 
 @dataclass(frozen=True)
+class ConnectorHold(Row):
+    """A reader's rate limit and the first refusal that started it."""
+
+    TABLE: ClassVar[LiteralString] = "connector_holds"
+
+    id: int
+    kind: SourceKind
+    source: str
+    limited_until: str
+    stderr: str
+    #: A separate failure reported by the harness when it read the connector output.
+    other_failure: str | None
+    reported: bool
+    #: The reported reset was farther away than the maximum hold.
+    capped: bool
+
+
+@dataclass(frozen=True)
 class ConnectorRun(Row):
     """One run of a source (DESIGN §30): what it was asked, how it ended, and what it read."""
 
@@ -316,7 +334,7 @@ class ConnectorRun(Row):
     refused: str
     #: The harness's words for what it did not read; None for an `ok` run.
     missed: str | None
-    #: The last of its stderr.
+    #: An excerpt of its stderr.
     stderr: str
     #: The query's result, the keys in order, as a JSON list, when it read the query to the end.
     query_result: str | None
@@ -331,6 +349,8 @@ class ConnectorRun(Row):
     #: The rows of each kind it left different from what the journal held, new and removed ones among them, as a JSON
     #: object; None where `record_seconds` is, and for a source with no subject read whole.
     changed: str | None
+    #: The rate limit that refused or held back this read.
+    rate_limit_until: str | None = None
 
 
 @dataclass(frozen=True)

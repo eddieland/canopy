@@ -119,6 +119,7 @@ from canopy.core.records.notify import (
     NotifySink,
 )
 from canopy.core.records.observed import (
+    ConnectorHold,
     ConnectorRun,
     ItemNumber,
     ObservedArtifactComment,
@@ -213,6 +214,7 @@ __all__ = [
     "ChecklistAnswer",
     "ChecklistPush",
     "ChoreRun",
+    "ConnectorHold",
     "ConnectorRun",
     "Decision",
     "Delete",

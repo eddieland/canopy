@@ -252,21 +252,21 @@ def decided_about(decision: records.Decision) -> str:
     return decision.ticket_key or decision.repo or "-"
 
 
-#: An item is its ticket, its reason, and its repository if it has one.
-type _ItemId = tuple[str | None, str, str | None]
+#: An item is its ticket, reason, repository, and rate-limit episode when present.
+type _ItemId = tuple[str | None, str, str | None, int | None]
 
 
-def keys(items: Iterable[Item]) -> set[_ItemId]:
-    """Each item's identity, as two lists are compared: its ticket, its reason, and its repository.
+def keys(items: Iterable[Item]) -> set[tuple[str | None, str, str | None]]:
+    """Each item's ticket, reason, and repository.
 
     Returns:
-        The set of `(ticket_key, reason, repo)` tuples, one per distinct item.
+        One `(ticket_key, reason, repo)` tuple per distinct subject and reason.
     """
     return {(i.ticket_key, i.reason, i.repo) for i in items}
 
 
-def _sort_key(item_id: _ItemId) -> tuple[str, str, str]:
-    return (item_id[0] or "", item_id[1], item_id[2] or "")
+def _sort_key(item_id: _ItemId) -> tuple[str, str, str, int]:
+    return (item_id[0] or "", item_id[1], item_id[2] or "", item_id[3] or 0)
 
 
 def current(conn: sqlite3.Connection) -> list[Item]:
@@ -306,15 +306,15 @@ def current(conn: sqlite3.Connection) -> list[Item]:
     ended = kept_items.ended_tickets(conn, {i[0] for i, r in open_items.items() if r.held and i[0] is not None})
     open_items = {i: r for i, r in open_items.items() if not (r.held and i[0] in ended)}
     for found in kept_items.held(conn):
-        item_id: _ItemId = (found.ticket_key, found.reason, found.repo)
+        item_id: _ItemId = (found.ticket_key, found.reason, found.repo, None)
         earlier = open_items.get(item_id)
         since = found.at if earlier is None else min(earlier.since, found.at)
         open_items[item_id] = _Open(found.detail, since, held=True)
     halted = _halted(conn, ticks[0])
     # A halt's item stands in for the same item the latest `ok` tick recorded, such as tasks waiting on the same model.
-    shadowed = keys(halted)
+    shadowed = {item.identity for item in halted}
     items = [
-        Item(i[0], i[1], r.detail, r.since, i[2])
+        Item(i[0], i[1], r.detail, r.since, i[2], episode=i[3])
         for i, r in sorted(open_items.items(), key=lambda found: _sort_key(found[0]))
         if i not in shadowed
     ]
@@ -363,7 +363,7 @@ def _recorded(conn: sqlite3.Connection, ticks: Collection[int]) -> dict[int, dic
         elif key is None and r.pr is not None:
             key = f"{PR_PREFIX}{r.pr}"
         reason = r.action.removeprefix(ACTION_PREFIX)
-        item_id: _ItemId = (key, reason, r.repo)
+        item_id: _ItemId = (key, reason, r.repo, r.item if reason == connector_runs.FAILED_REASON else None)
         held = r.decider != Decider.HARNESS and reason not in ALWAYS_HARNESS
         found = by_tick[r.tick_id]
         first = found.get(item_id)
@@ -494,7 +494,7 @@ def for_overseer(conn: sqlite3.Connection, *, decided: AbstractSet[str] = frozen
     """
     held: dict[_ItemId, list[kept_items.Held]] = {}
     for record in kept_items.held(conn):
-        held.setdefault((record.ticket_key, record.reason, record.repo), []).append(record)
+        held.setdefault((record.ticket_key, record.reason, record.repo, None), []).append(record)
     found: list[OpenItem] = []
     for item in current(conn):
         key = item.ticket_key
@@ -511,7 +511,7 @@ def for_overseer(conn: sqlite3.Connection, *, decided: AbstractSet[str] = frozen
             continue
         found.extend(
             {**about, "since": r.at, "kept": True, **({"item": r.item} if r.item is not None else {})}
-            for r in held.get((key, item.reason, item.repo), [])
+            for r in held.get(item.identity, [])
         )
     return found
 
@@ -808,7 +808,7 @@ def publish(ctx: Context, log: logs.TickAdapter, *, ui: str | None = None, betwe
         if f.dismissed
     }
     # A hidden ticket's item leaves a sink's list as a dismissed finding does: by the operator's word, its cause open.
-    dismissed |= {fingerprint(i.ticket_key, i.reason, i.repo) for i in withheld(ctx)}
+    dismissed |= {fingerprint(*i.identity) for i in withheld(ctx)}
     try:
         deliveries = deliver.publish(
             ctx,

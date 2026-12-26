@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Annotated, Final, Literal, Self, assert_never,
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from canopy.core import contract, conversation, db, item_numbers, records, sql
+from canopy.core import connector_runs, contract, conversation, db, item_numbers, records, sql
 from canopy.core.config import REPO_NAME_RE, notify_words
 from canopy.core.vocab import (
     CheckConclusion,
@@ -204,7 +204,7 @@ class Observed:
     ignored: int = 0
     #: The harness's words for what the run did not read; None when it read everything asked.
     missed: str | None = None
-    #: The last `MAX_STDERR` characters of its stderr.
+    #: Both ends of its stderr, kept within `MAX_STDERR` at word boundaries where possible.
     stderr: str = ""
     #: The query's and the review query's results, in order, when the run read them to the end.
     query_result: Sequence[str] | None = None
@@ -218,6 +218,7 @@ class Observed:
     #: The rows of each kind the read left different from what the journal held, new and removed ones among them;
     #: None when nothing was recorded.
     changed: Mapping[str, int] | None = None
+    rate_limit_until: str | None = None
 
 
 def observe(
@@ -228,6 +229,7 @@ def observe(
     request: Request,
     *,
     log: logs.TickAdapter,
+    name: str | None = None,
 ) -> Observed:
     """Run `source`'s connector for `request` and record each subject it read whole, replacing what was there.
 
@@ -237,7 +239,24 @@ def observe(
     Returns:
         How the run ended.
     """
-    return recorded(conn, config, source, request, run(runner, source, request, log=log), log=log)
+    if name is not None and (held := rate_limit_skip(conn, SourceKind(source.kind), name)) is not None:
+        return held
+    return recorded(conn, config, source, request, run(runner, source, request, log=log), log=log, name=name)
+
+
+def rate_limit_skip(conn: sqlite3.Connection, kind: SourceKind, source: str) -> Observed | None:
+    """Return a skipped read while the journal holds this source for its rate limit."""
+    now = db.now()
+    until = connector_runs.held_until(conn, kind, source, now)
+    if until is None:
+        return None
+    return Observed(
+        ConnectorRunStatus.PARTIAL,
+        now,
+        now,
+        missed=f"skipped for rate limit until {until}",
+        rate_limit_until=until,
+    )
 
 
 def recorded(
@@ -248,6 +267,7 @@ def recorded(
     ran: Printed | Observed,
     *,
     log: logs.TickAdapter,
+    name: str | None = None,
 ) -> Observed:
     """Record what `source`'s connector printed for `request`, `ran` as `run` gave it, as `observe` does.
 
@@ -262,8 +282,10 @@ def recorded(
     began = time.monotonic()
     kind = SourceKind(source.kind)
     read = _read(ran.stdout, kind, request.branch_prefix or config.trust.branch_prefix)
+    until = _hold_rate_limit(conn, kind, name, read, ran)
     if read.end is None:
-        return failed(log, started, "it ended without its end line", stderr, read.refused)
+        failure = failed(log, started, "it ended without its end line", stderr, read.refused)
+        return replace(failure, rate_limit_until=until)
     named = read.whole(read.end)
     # A source reads whole only the subjects of the kinds it owns.
     match kind:
@@ -295,6 +317,9 @@ def recorded(
         list(read.end.review_query) if request.review_query is not None and read.end.review_query is not None else None
     )
     missed = _missed(request, whole, query_read=query is not None, review_read=review is not None, watch=watch)
+    if until is not None:
+        limited = f"rate limited until {until}"
+        missed = limited if missed is None else f"{limited}. {missed}"
     status = ConnectorRunStatus.OK if missed is None else ConnectorRunStatus.PARTIAL
     if missed is not None:
         log.warning("connector read less than it was asked", extra={"missed": missed, "refused": read.refused})
@@ -318,6 +343,38 @@ def recorded(
         fetch_seconds=ran.seconds,
         record_seconds=time.monotonic() - began,
         changed=changed,
+        rate_limit_until=until,
+    )
+
+
+def _hold_rate_limit(
+    conn: sqlite3.Connection,
+    kind: SourceKind,
+    name: str | None,
+    read: _Output,
+    ran: Printed,
+) -> str | None:
+    """Keep a named source's rate limit, together with other failures in its output.
+
+    Returns:
+        The reset, capped when the source's hold is recorded.
+    """
+    until = read.rate_limit_until
+    if until is None or name is None:
+        return until
+    other: list[str] = []
+    if read.end is None:
+        other.append("The connector ended without its end line")
+    if read.refused:
+        other.append(f"Canopy refused {sum(read.refused.values())} output line(s)")
+    return connector_runs.hold(
+        conn,
+        kind,
+        name,
+        until=until,
+        stderr=ran.stderr,
+        started=ran.started_at,
+        other_failure=". ".join(other) or None,
     )
 
 
@@ -327,7 +384,7 @@ class Printed:
 
     started_at: str
     stdout: str
-    #: The last `MAX_STDERR` characters of its stderr.
+    #: Both ends of its stderr, kept within `MAX_STDERR` at word boundaries where possible.
     stderr: str
     #: The seconds it ran.
     seconds: float = 0.0
@@ -354,12 +411,33 @@ def run(runner: procs.Runner, source: Source, request: Request, *, log: logs.Tic
         return failed(log, started, f"it printed more than {MAX_OUTPUT // (1024 * 1024)} MiB")
     except procs.ProcError as e:
         return failed(log, started, f"it did not start: {e}")
-    stderr = result.stderr.strip()[-MAX_STDERR:]
+    stderr = _stderr_excerpt(result.stderr)
     if result.timed_out:
         return failed(log, started, f"it did not finish in {source.timeout_minutes} minutes", stderr)
     if len(result.stdout) > MAX_OUTPUT:
         return failed(log, started, f"it printed more than {MAX_OUTPUT // (1024 * 1024)} MiB", stderr)
     return Printed(started, result.stdout, stderr, time.monotonic() - began)
+
+
+def _stderr_excerpt(stderr: str) -> str:
+    """Keep the first failure and the final cause from a long stderr within the journal's bound.
+
+    Returns:
+        The excerpt with an ellipsis when cut.
+    """
+    text = stderr.strip()
+    if len(text) <= MAX_STDERR:
+        return text
+    gap = "\n...\n"
+    budget = MAX_STDERR - len(gap)
+    head_size = budget // 2
+    tail_start = len(text) - (budget - head_size)
+    head, tail = text[:head_size], text[tail_start:]
+    if not head[-1].isspace() and not text[head_size].isspace():
+        head = head.rsplit(maxsplit=1)[0]
+    if not tail[0].isspace() and not text[tail_start - 1].isspace():
+        tail = tail.split(maxsplit=1)[-1]
+    return head.rstrip() + gap + tail.lstrip()
 
 
 def failed(
@@ -372,7 +450,7 @@ def failed(
     """Log a run that records nothing.
 
     Returns:
-        The `failed` run, its `missed` saying why, with the tail of its stderr.
+        The `failed` run, its `missed` saying why, with an excerpt of its stderr.
     """
     log.warning("connector failed", extra={"reason": why})
     missed = f"{why}: {stderr}" if stderr else why
@@ -409,12 +487,15 @@ def read(
     wanted = sorted(set(prs))
     if not wanted:
         return Read(frozenset())
-    found = observe(conn, config, runner, config.connect.vcs(), Request(prs=wanted), log=log)
+    name, source = config.connect.named_vcs()
+    found = observe(conn, config, runner, source, Request(prs=wanted), log=log, name=name)
     whole = found.whole.prs & frozenset(wanted)
     if found.status is ConnectorRunStatus.FAILED:
         return Read(whole, f"the reader failed: {found.missed}")
     if whole == frozenset(wanted):
         return Read(whole)
+    if found.rate_limit_until is not None:
+        return Read(whole, found.missed)
     said = f": {found.stderr}" if found.stderr else ""
     return Read(whole, f"the reader did not read it whole{said}")
 
@@ -706,6 +787,11 @@ class _Watched(_Line):
         return self.url
 
 
+class _RateLimit(_Line):
+    kind: Literal["rate_limit"]
+    until: Time
+
+
 class _End(_Line):
     kind: Literal["end"]
     tickets: list[str] = []
@@ -746,6 +832,7 @@ class _Output:
 
     lines: list[_Observation] = field(default_factory=list[_Observation])
     end: _End | None = None
+    rate_limit_until: str | None = None
     refused: Counter[str] = field(default_factory=Counter[str])
     #: The subjects a refused line was about, by what they are; a kind in `unread` had a line whose subject is unknown.
     tainted: dict[str, set[str]] = field(default_factory=dict[str, set[str]])
@@ -796,6 +883,14 @@ def _read(stdout: str, kind: SourceKind, prefix: str) -> _Output:
 def _take(found: _Output, raw: Mapping[str, object], kind: SourceKind, prefix: str) -> None:
     """Validate one JSON object of a connector's output into `found`, or count it refused and taint its subject."""
     line_kind = str(raw.get("kind"))
+    if line_kind == "rate_limit" and kind in (SourceKind.TRACKER, SourceKind.VCS):
+        try:
+            until = _RateLimit.model_validate(raw).until
+        except ValidationError:
+            found.refused["rate_limit"] += 1
+        else:
+            found.rate_limit_until = max(until, found.rate_limit_until or until)
+        return
     if line_kind == "end":
         try:
             found.end = _End.model_validate(raw)

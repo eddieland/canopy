@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Final
 from unittest import mock
 
@@ -717,6 +718,127 @@ def test_a_cut_off_output_keeps_the_previous_observations_and_the_tick_goes_on(
     plays(watched)
     scenario.tick(*waits(*KEYS))
     assert scenario.attention() == []
+
+
+def test_a_rate_limited_poll_is_skipped_until_the_journals_hold_lifts(scenario: Scenario, watched: Path) -> None:
+    until = db.format_time(db.parse_time(db.now()) + timedelta(minutes=15))
+    first = "cannot read the first PR: API rate limit exceeded"
+    cause = "TimeoutError: the connection timed out"
+    traceback = "Traceback (most recent call last):\n" + "    while fetching the repository\n" * 20
+    stderr = f"{first}\n{traceback}{cause}"
+    plays(
+        watched,
+        github={
+            "lines": [{"kind": "rate_limit", "until": until}],
+            "end": {"prs": []},
+            "stderr": stderr,
+        },
+    )
+    scenario.polls()
+    excerpt = runs(scenario)[-1].stderr
+    assert len(excerpt) <= observe.MAX_STDERR
+    head, tail = excerpt.split("\n...\n")
+    assert head.startswith(first + "\n")
+    assert tail.endswith("\n" + cause)
+    assert stderr[len(head)].isspace()
+    assert stderr[-len(tail) - 1].isspace()
+    scenario.polls()
+    assert len(asked(watched, "github")) == 1
+    skipped = runs(scenario)[-1]
+    assert skipped.tick_id is None
+    assert skipped.rate_limit_until == until
+    assert skipped.missed == f"skipped for rate limit until {until}"
+    assert skipped.fetch_seconds is None
+
+    ticked = scenario.tick(*waits(*KEYS))
+    [item] = [
+        item
+        for item in db.decisions_for_tick(scenario.conn, ticked.tick.id)
+        if item.action == "attention:connector_failed"
+    ]
+    assert f"rate limited until {until}" in item.rationale
+    assert item.rationale.endswith(excerpt)
+    scenario.tick(*waits(*KEYS))
+    assert (None, connector_runs.FAILED_REASON) not in scenario.attention()
+    assert len(asked(watched, "github")) == 1
+
+    scenario.time_passes(minutes=16)
+    plays(watched, github={"lines": [pr(state="open")]})
+    scenario.polls()
+    assert len(asked(watched, "github")) == 2
+    assert runs(scenario)[-1].status is ConnectorRunStatus.OK
+
+
+def test_an_unbroken_connector_error_keeps_both_ends(scenario: Scenario, watched: Path) -> None:
+    stderr = "a" * observe.MAX_STDERR + "z" * observe.MAX_STDERR
+    plays(watched, github={"end": None, "stderr": stderr})
+    scenario.polls()
+
+    excerpt = runs(scenario)[-1].stderr
+    assert len(excerpt) == observe.MAX_STDERR
+    head, tail = excerpt.split("\n...\n")
+    assert set(head) == {"a"}
+    assert set(tail) == {"z"}
+
+
+def test_a_distant_rate_limit_reset_is_capped_and_the_operator_is_told(scenario: Scenario, watched: Path) -> None:
+    began = db.parse_time(db.now())
+    distant = db.format_time(began + timedelta(days=3))
+    plays(watched, github={"lines": [{"kind": "rate_limit", "until": distant}], "end": {"prs": []}})
+
+    scenario.polls()
+    [hold] = records.select(records.ConnectorHold).all(scenario.conn)
+    lifted = db.parse_time(hold.limited_until)
+    assert lifted >= began + timedelta(hours=2)
+    assert lifted <= db.parse_time(db.now()) + timedelta(hours=2)
+    assert runs(scenario)[-1].rate_limit_until == hold.limited_until
+
+    ticked = scenario.tick(*waits(*KEYS))
+    [notice] = [item for item in ticked.decisions if item.action == "attention:connector_failed"]
+    assert f"rate limited until {hold.limited_until} (reported reset capped at 2 hours)" in notice.rationale
+    assert len(asked(watched, "github")) == 1
+
+    scenario.time_passes(hours=2, minutes=1)
+    plays(watched)
+    scenario.polls()
+    assert len(asked(watched, "github")) == 2
+    assert runs(scenario)[-1].status is ConnectorRunStatus.OK
+
+
+def test_a_dry_tick_leaves_a_rate_limit_report_for_the_next_live_tick(scenario: Scenario, watched: Path) -> None:
+    until = db.format_time(db.parse_time(db.now()) + timedelta(minutes=10))
+    plays(watched, github={"lines": [{"kind": "rate_limit", "until": until}], "end": None})
+    scenario.polls()
+
+    dry = scenario.tick(*waits(*KEYS), dry_run=True)
+    assert "attention:connector_failed" not in dry.actions
+    [pending] = records.select(records.ConnectorHold).all(scenario.conn)
+    assert not pending.reported
+
+    live = scenario.tick(*waits(*KEYS))
+    [item] = [d for d in live.decisions if d.action == "attention:connector_failed"]
+    assert until in item.rationale
+    assert "ended without its end line" in item.rationale
+    assert len(asked(watched, "github")) == 1
+
+
+def test_a_failed_tick_does_not_consume_pending_rate_limit_episodes(scenario: Scenario, watched: Path) -> None:
+    scenario.configures(loop={"min_free_disk_mib": 2**40})
+    for failure in ("the first refusal", "the second refusal"):
+        until = db.format_time(db.parse_time(db.now()) + timedelta(minutes=1))
+        plays(watched, github={"lines": [{"kind": "rate_limit", "until": until}], "end": None, "stderr": failure})
+        scenario.polls()
+        scenario.tick(code=1)
+        scenario.time_passes(minutes=2)
+    plays(watched)
+    scenario.configures(loop={"min_free_disk_mib": 0})
+
+    ticked = scenario.tick(*waits(*KEYS))
+    [first, second] = [item for item in ticked.decisions if item.action == "attention:connector_failed"]
+    assert "the first refusal" in first.rationale
+    assert "the second refusal" in second.rationale
+    assert scenario.attention().count((None, connector_runs.FAILED_REASON)) == 2
+    assert "attention:connector_failed" not in scenario.tick(*waits(*KEYS)).actions
 
 
 def test_the_sources_are_read_side_by_side_and_recorded_in_order(scenario: Scenario, watched: Path) -> None:

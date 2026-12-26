@@ -424,17 +424,18 @@ without its `end` line.
 - **Read less than asked by day**: a bar per day, a color per source, `partial` and `failed` together, so a bad day or
   a flapping source shows. Hover a bar for that day's sources; the table folded under it holds the same numbers.
 - **Newest runs that read less than asked**: the latest twenty, each with how it ended, its source, its tick or
-  `poll`, how long it ran, what it missed in canopy's words, and under that the last of what the connector wrote to
-  stderr. That last part is the connector's own words, shown as plain text, never as anything a page would run.
+  `poll`, how long it ran, what it missed in canopy's words, and under that what the connector wrote to stderr.
+  Long output shows the beginning and end. The connector's own words are shown as plain text.
 - **Refused lines**: each kind of line canopy turned down, by source, with how many and in how many runs. A refused
   line leaves its subject not read whole, so a kind refused run after run isn't bad luck: it's a connector and canopy
   disagreeing about the contract, and one of them needs an upgrade.
 
 A run counts what it read, not what changed: a source that reads everything and finds nothing new is `ok`, and
-should be. Only a tick's run that reads less raises `connector_failed` on the [attention list](attention); a poll's
-raises nothing, and the next tick runs the source again. So this page counts runs the attention list never showed you,
-which is rather the point of it. Garbage collection removes connector runs older than `retention.journal_days`
-(90 days unless you set it), keeping each source's newest, so a window that reaches past it isn't whole. The page
+should be. A tick that reads less can raise `connector_failed` on the [attention list](attention). When a poll hits
+GitHub's rate limit, the next live tick tells you when the limit lifts, once per episode. Canopy caps a distant reset at
+two hours and says so in the item. You can find each skipped read here, with the time it can run again. Garbage
+collection removes connector runs older than `retention.journal_days` (90 days unless you set it), keeping each
+source's newest, so a window that reaches past it isn't whole. The page
 runs no source and changes no config: to read again now, run a tick.
 
 ## The Reviews page

@@ -180,6 +180,8 @@ class Fake:
     #: How many requests next, of any operation, are answered with GitHub's rate limit, with a 200, as its GraphQL API
     #: answers a query once the token's quota is spent until `RESET`.
     rate_limited: int = 0
+    rate_limit_alias: dict[str, Any] | None = None
+    rate_limit_retry_after: int | None = None
     #: PRs' numbers a batch that names one, and asks for the pages a PR is read in, is answered with a 502 for, as a
     #: query too heavy to answer in time is; in smaller pages, GitHub answers it.
     heavy: set[int] = field(default_factory=set)
@@ -619,13 +621,28 @@ class _Api(BaseHTTPRequestHandler):
 
     def _runs_none(self, op: str) -> bool:
         """Answer with a rate limit, or GitHub's failure to run it, if the fake says to: whether it did."""
-        if _Api.fake.rate_limited:
-            _Api.fake.rate_limited -= 1
+        if _Api.fake.rate_limited or _Api.fake.rate_limit_alias is not None:
+            alias = _Api.fake.rate_limit_alias
+            if alias is None:
+                _Api.fake.rate_limited -= 1
+            _Api.fake.rate_limit_alias = None
             self.send_response(200)
-            self.send_header("X-RateLimit-Remaining", "0")
-            self.send_header("X-RateLimit-Reset", str(int(RESET.timestamp())))
+            if alias is None:
+                self.send_header("X-RateLimit-Remaining", "0")
+                self.send_header("X-RateLimit-Reset", str(int(RESET.timestamp())))
+            if (delay := _Api.fake.rate_limit_retry_after) is not None:
+                self.send_header("Retry-After", str(delay))
             self.end_headers()
-            self.wfile.write(json.dumps({"errors": [{"type": "RATE_LIMITED", "message": SPENT}]}).encode())
+            error = {"type": "RATE_LIMITED"} if alias is None else alias
+            errors = [error | {"message": SPENT}]
+            if alias is not None and _Api.fake.went_wrong:
+                _Api.fake.went_wrong -= 1
+                errors.append({"message": WENT_WRONG})
+            reply: dict[str, object] = {"errors": errors}
+            if alias is not None:
+                data: dict[str, object] = {"p0": None}
+                reply["data"] = data
+            self.wfile.write(json.dumps(reply).encode())
             return True
         if _Api.fake.fail.get(op) == "secondary":
             self.send_response(403)
@@ -1145,13 +1162,48 @@ def test_a_read_over_the_rate_limit_names_when_it_lifts_and_sends_nothing_more(g
     prs = [PR, "https://github.com/acme/api/pull/8"]
     api = {"name": "api", "url": "https://github.com/acme/api"}
     code, lines, err = read(url, {"prs": prs, "repositories": [api], "branch_prefix": "agent/"})
-    assert (code, lines) == (1, [{"kind": "end", "prs": [], "repositories": []}])
+    assert (code, lines) == (
+        1,
+        [
+            {"kind": "rate_limit", "until": lines[0]["until"]},
+            {"kind": "end", "prs": [], "repositories": []},
+        ],
+    )
     assert (
         f"GitHub's rate limit refuses this token until {RESET:%Y-%m-%d %H:%M:%S} UTC: GitHub refused it: {SPENT}" in err
     )
     assert "repository api: GitHub's rate limit refuses this token until" in err
     assert "not sent, as an earlier request found the limit reached" in err
     assert fake.ops() == ["PullRequests"]
+    assert datetime.fromisoformat(lines[0]["until"]).replace(microsecond=0) == RESET
+
+
+@pytest.mark.parametrize(("error_type", "retry_after"), [(None, None), ("FORBIDDEN", 240)])
+def test_a_rate_limit_on_one_alias_holds_back_the_later_batches(
+    github: tuple[Fake, str],
+    error_type: str | None,
+    retry_after: int | None,
+) -> None:
+    fake, url = github
+    fake.rate_limit_alias = {"path": ["p0", "pullRequest"], "type": error_type}
+    fake.rate_limit_retry_after = retry_after
+    prs = [f"https://github.com/acme/api/pull/{number}" for number in range(1, read_module.BATCH + 2)]
+    began = datetime.now(UTC)
+    code, lines, _ = read(url, {"prs": prs})
+
+    assert code == 1
+    assert lines == [{"kind": "rate_limit", "until": lines[0]["until"]}, {"kind": "end", "prs": []}]
+    assert fake.ops() == ["PullRequests"]
+    delay = retry_after or canopy_github.RATE_LIMIT_WAIT
+    assert datetime.fromisoformat(lines[0]["until"]) >= began + timedelta(seconds=delay)
+
+
+def test_a_mutation_that_may_have_run_is_still_uncertain_with_a_rate_limit_message() -> None:
+    _Api.fake = Fake(rate_limit_alias={"type": "FORBIDDEN"}, went_wrong=1)
+    with serving(_Api) as url, pytest.raises(canopy_github.ServerError, match="GitHub failed to run") as failed:
+        canopy_github.Client(url, "t").ask("mutation Viewer { viewer { login } }", {})
+    assert not failed.value.certain
+    assert _Api.fake.ops() == ["Viewer"]
 
 
 def test_a_rate_limit_is_not_split_into_halves_as_a_query_too_heavy_is(github: tuple[Fake, str]) -> None:
