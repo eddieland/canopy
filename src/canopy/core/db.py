@@ -25,6 +25,7 @@ from canopy.core.vocab import (
     PlannerApproval,
     PlanStatus,
     PoolKind,
+    RecordedKind,
     ResumeReason,
     RunKind,
     RunStatus,
@@ -814,21 +815,64 @@ _RUN_TYPES: Final[Mapping[RunTable, type[AnyRun]]] = {
 
 
 @overload
-def running_runs(conn: sqlite3.Connection, table: Literal["runs"]) -> list[ShownRun]: ...
+def running_runs(
+    conn: sqlite3.Connection,
+    table: Literal["runs"],
+    *,
+    held_tick: int | None = None,
+) -> list[ShownRun]: ...
 @overload
-def running_runs(conn: sqlite3.Connection, table: Literal["chore_runs"]) -> list[records.ChoreRun]: ...
+def running_runs(
+    conn: sqlite3.Connection,
+    table: Literal["chore_runs"],
+    *,
+    held_tick: int | None = None,
+) -> list[records.ChoreRun]: ...
 @overload
-def running_runs(conn: sqlite3.Connection, table: Literal["review_runs"]) -> list[records.ReviewRun]: ...
+def running_runs(
+    conn: sqlite3.Connection,
+    table: Literal["review_runs"],
+    *,
+    held_tick: int | None = None,
+) -> list[records.ReviewRun]: ...
 @overload
 def running_runs(conn: sqlite3.Connection, table: Literal["task_runs"]) -> list[records.TaskRun]: ...
 @overload
 def running_runs(conn: sqlite3.Connection, table: Literal["epic_runs"]) -> list[records.EpicRun]: ...
 @overload
-def running_runs(conn: sqlite3.Connection, table: RunTable) -> list[AnyRun]: ...
-def running_runs(conn: sqlite3.Connection, table: RunTable) -> Sequence[AnyRun]:
-    """Return `table`'s runs with status `running`, oldest first, each as its table's row type."""
-    query = _RUN_SELECT[table].where("r.status = 'running'").order_by("r.started_at")
+def running_runs(conn: sqlite3.Connection, table: RunTable, *, held_tick: int | None = None) -> list[AnyRun]: ...
+def running_runs(conn: sqlite3.Connection, table: RunTable, *, held_tick: int | None = None) -> Sequence[AnyRun]:
+    """Return `table`'s running runs, oldest first, each as its table's row type.
+
+    When checking a new overseer ask in `held_tick`, include its already spawned asks that have finished. Starting a
+    run early must not make a second ask eligible in that tick (DESIGN §40).
+    """
+    active = sql.frag("r.status = 'running'")
+    if held_tick is not None:
+        kinds = _recorded_kinds(table)
+        if kinds:
+            held = (
+                sql.select("run_id")
+                .from_("recorded_runs")
+                .where("tick_id = ? AND {}", held_tick, sql.in_("kind", kinds))
+            )
+            active = sql.frag("({} OR r.id IN ({}))", active, held)
+    query = _RUN_SELECT[table].where("{}", active).order_by("r.started_at")
     return records.fetch_all(conn, _RUN_TYPES[table], query)
+
+
+def _recorded_kinds(table: RunTable) -> tuple[RecordedKind, ...]:
+    match table:
+        case "runs":
+            return (RecordedKind.DISPATCH,)
+        case "review_runs":
+            return (RecordedKind.REVIEW, RecordedKind.REVISION)
+        case "chore_runs":
+            return (RecordedKind.CHORE,)
+        case "task_runs" | "epic_runs":
+            return ()
+        case _:
+            assert_never(table)
 
 
 def busy_workers(conn: sqlite3.Connection) -> int:

@@ -67,9 +67,10 @@ flowchart TD
 
 ## Runs
 
-A run is a worker agent doing one piece of work on one ticket. The overseer asks for it, and the tick starts it, most
-often seconds later, while the overseer is still at work. The tick starts it, not the overseer, so nothing the overseer
-asked for goes down with it. The run leases a worktree from
+A run is a worker agent doing one piece of work on one ticket. The tick can start it as soon as the overseer records
+the ask. It checks the guards again and starts the remaining asks after the overseer exits, in order with canopy's
+own dispatches. An early finish or refusal leaves the ask's capacity held for the rest of the overseer's turn. Runs
+already started survive the overseer's exit. The run leases a worktree from
 its repository's pool, does the work, pushes a branch, opens or updates a PR, and hands the worktree back. Runs
 outlive the tick that started them, so a long one spans many ticks. Each run has a kind:
 
