@@ -57,7 +57,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db, item_numbers, notice, observe, passed_reviews, records, review_runs, sql
 from canopy.core.config import CANOPY_REVIEWER
@@ -71,6 +71,10 @@ if TYPE_CHECKING:
 
     from canopy.core.config import Trust
     from canopy.core.context import Context
+
+
+#: How long after a terminal PR's reread window ends a live refusal can open another.
+TERMINAL_PR_RETRY_SPACING: Final = timedelta(hours=1)
 
 
 def check(
@@ -458,11 +462,13 @@ def _check_terminal_age(
     if tick is not None and not tick.dry_run:
         # Leave time for the next scheduled poll even when polls are farther apart than the grace period.
         retry_until = now + timedelta(minutes=ctx.config.connect.every_minutes) + observe.TERMINAL_PR_GRACE
+        retry_before = db.format_time(now - TERMINAL_PR_RETRY_SPACING)
         (
             records.update(records.ObservedPr)
             .set(terminal_retry_until=db.format_time(retry_until))
             .where_in("url", urls)
-            .where("terminal_retry_until IS NULL AND observed_at < ?", cutoff)
+            .where("(terminal_retry_until IS NULL OR terminal_retry_until <= ?)", retry_before)
+            .where("observed_at < ?", cutoff)
             .run(ctx.conn)
         )
     raise Refusal("stale", _stale(key, f"the last read of {urls[0]} has aged"))

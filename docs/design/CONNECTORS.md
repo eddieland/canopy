@@ -37,7 +37,8 @@ threads and the `operators` whose replies alone it prints.
 
 A merged or closed PR leaves routine polling after a short grace period. Its last terminal state still serves the
 ticket's local completion rules. Dispatches and reviews check the age of what they read. A run, review query, or
-operator request can bring the PR back. A live dispatch refused for age asks for a bounded reread.
+operator request can bring the PR back. A live dispatch refused for age asks for a bounded reread. Repeated refusals
+can ask for another after a pause.
 
 On stdout, one JSON line per observation, naming its
 kind, and last an `end` line naming what the run read whole, every page of it (REQUIREMENTS R1), or for a feed the

@@ -20,6 +20,7 @@ from canopy.core.vocab import (
     PrState,
     ResumeReason,
     RunKind,
+    RunStatus,
     SourceKind,
     TicketState,
 )
@@ -359,6 +360,82 @@ def test_a_retired_pr_still_has_to_be_fresh_to_dispatch_a_resume(
     assert "refused:stale" in scenario.tick(requested, *waits(*KEYS)).actions
     scenario.polls()
     assert asked(watched, "github")[-1]["request"]["prs"] == []
+
+
+def test_a_failed_reread_window_can_be_reopened_after_a_pause(scenario: Scenario, watched: Path) -> None:
+    jira = {"lines": [ticket(KEYS[0], labels=[{"name": LABEL}])]}
+    github = {"lines": [pr(state="closed", base_ref="main")]}
+    plays(watched, jira=jira, github=github)
+    scenario.polls()
+    scenario.time_passes(minutes=32)
+    plays(watched, jira=jira)
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
+
+    requested = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CONFLICT])
+    assert "refused:stale" in scenario.tick(requested, *waits(*KEYS)).actions
+    plays(watched, jira=jira, github={"end": None, "stderr": "GitHub unavailable"})
+    scenario.time_passes(minutes=5)
+    observed = records.select(records.ObservedPr).where("url = ?", PR)
+    before = present(observed.one(scenario.conn))
+    assert before.terminal_retry_until is not None
+    assert "refused:stale" in scenario.tick(requested, *waits(*KEYS)).actions
+    assert asked(watched, "github")[-1]["request"]["prs"] == [PR]
+    assert runs(scenario)[-1].status is ConnectorRunStatus.FAILED
+    assert observed.one(scenario.conn) == before
+
+    scenario.time_passes(minutes=65)
+    assert "refused:stale" in scenario.tick(requested, *waits(*KEYS)).actions
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
+
+    scenario.time_passes(minutes=10)
+    assert "refused:stale" in scenario.tick(requested, *waits(*KEYS)).actions
+    plays(watched, jira=jira, github=github)
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == [PR]
+    assert "refused:no_branch" in scenario.tick(requested, *waits(*KEYS)).actions
+
+
+def test_a_later_stacked_implement_can_reread_the_same_merged_base(
+    scenario: Scenario,
+    connector_state: Path,
+    git_pool: GitPool,
+) -> None:
+    base = scenario.run(dispatches(), worker=pushes(prs={"repo": PR}))
+    assert base.status is RunStatus.DONE
+    later = "PROJ-3"
+    scenario.seen(KEYS[1], later)
+    scenario.configures("private", connect=SOURCES)
+    jira = {"lines": [ticket(key, labels=[{"name": LABEL}]) for key in (*KEYS, later)]}
+    github = {"lines": [pr(state="merged", base_ref="main")]}
+    plays(connector_state, jira=jira, github=github)
+    scenario.polls()
+    scenario.time_passes(minutes=32)
+    plays(connector_state, jira=jira)
+    scenario.polls()
+    assert asked(connector_state, "github")[-1]["request"]["prs"] == []
+
+    first = dispatches(KEYS[1], base=base.branch)
+    assert "refused:stale" in scenario.tick(first, *waits(*KEYS, later)).actions
+    plays(connector_state, jira=jira, github=github)
+    scenario.polls()
+    assert asked(connector_state, "github")[-1]["request"]["prs"] == [PR]
+
+    # The first ticket never dispatched. A different ticket asks for the same base days later.
+    scenario.time_passes(hours=48)
+    plays(connector_state, jira=jira)
+    scenario.polls()
+    assert asked(connector_state, "github")[-1]["request"]["prs"] == []
+    second = dispatches(later, base=base.branch)
+    assert "refused:stale" in scenario.tick(second, *waits(*KEYS, later)).actions
+    plays(connector_state, jira=jira, github=github)
+    scenario.polls()
+    assert asked(connector_state, "github")[-1]["request"]["prs"] == [PR]
+    ticked = scenario.tick(second, *waits(*KEYS), worker=pushes())
+    assert "dispatch:implement" in ticked.actions
+    [run] = ticked.runs
+    assert run.status is RunStatus.DONE
 
 
 def test_a_retired_pr_does_not_hold_an_implement_in_another_repository(

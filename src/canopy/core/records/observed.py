@@ -66,7 +66,7 @@ class ObservedPr(Row):
     head_observed_at: str | None = None
     #: When routine reads first saw this terminal state, or started again after a run named the PR.
     terminal_observed_at: str | None = None
-    #: The deadline for a dispatch's reread of that terminal state. Kept after expiry so repeats cannot extend it.
+    #: The deadline for a dispatch's reread of that terminal state. Kept after expiry to space later windows.
     terminal_retry_until: str | None = None
 
 
