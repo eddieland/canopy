@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import statistics
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final, Literal, cast
 
 from canopy.core import db, records, run_metrics, spend, sql
@@ -32,6 +32,8 @@ if TYPE_CHECKING:
 
 #: The attention reason a source's run that read less than it was asked raises (DESIGN §14, §30): the harness's.
 FAILED_REASON: Final = "connector_failed"
+#: GitHub's primary window is an hour. Leave room for clock skew without silencing a reader for days.
+MAX_RATE_LIMIT_HOLD: Final = timedelta(hours=2)
 #: The newest runs that read less than asked a report lists, across every source.
 NEWEST: Final = 20
 #: A run's length, in minutes; a clock that went back, or a time SQLite reads none from, reads 0.
@@ -109,7 +111,15 @@ def failures(conn: sqlite3.Connection, tick_id: int) -> list[Failure]:
     rows = (
         records.select(records.ConnectorRun)
         .where("tick_id = ?", tick_id)
-        .where("status != ? AND rate_limit_until IS NULL", ConnectorRunStatus.OK)
+        .where("status != ?", ConnectorRunStatus.OK)
+        .where(
+            "(rate_limit_until IS NULL OR ((status = ? OR refused != ?) AND EXISTS ("
+            "SELECT 1 FROM connector_holds h WHERE h.kind = connector_runs.kind "
+            "AND h.source = connector_runs.source AND h.reported = 1 "
+            "AND h.limited_until > connector_runs.started_at)))",
+            ConnectorRunStatus.FAILED,
+            "{}",
+        )
         .order_by("source, id")
         .all(conn)
     )
@@ -137,8 +147,24 @@ def held_until(conn: sqlite3.Connection, kind: SourceKind, source: str, now: str
     return records.fetch_value(conn, str, query)
 
 
-def hold(conn: sqlite3.Connection, kind: SourceKind, source: str, *, until: str, stderr: str, started: str) -> None:
-    """Keep a reader's hold and its first refusal, extending an overlapping hold if needed."""
+def hold(
+    conn: sqlite3.Connection,
+    kind: SourceKind,
+    source: str,
+    *,
+    until: str,
+    stderr: str,
+    started: str,
+    other_failure: str | None = None,
+) -> str:
+    """Keep a reader's hold and its first refusal, capping an implausibly distant reset.
+
+    Returns:
+        The reset this read reported, after applying the cap.
+    """
+    latest = db.format_time(datetime.now(UTC) + MAX_RATE_LIMIT_HOLD)
+    capped = until > latest
+    until = min(until, latest)
     with db.transaction(conn):
         active = (
             records.select(records.ConnectorHold)
@@ -155,9 +181,16 @@ def hold(conn: sqlite3.Connection, kind: SourceKind, source: str, *, until: str,
                 limited_until=until,
                 stderr=stderr,
                 reported=False,
+                capped=capped,
+                other_failure=other_failure,
             ).run(conn)
-        elif until > active.limited_until:
-            records.update(records.ConnectorHold).set(limited_until=until).where("id = ?", active.id).run(conn)
+        else:
+            changes = records.update(records.ConnectorHold).where("id = ?", active.id)
+            if until > active.limited_until:
+                changes.set(limited_until=until, capped=capped).run(conn)
+            if other_failure is not None and active.other_failure is None:
+                changes.set(other_failure=other_failure).run(conn)
+    return until
 
 
 def take_rate_limits(conn: sqlite3.Connection) -> list[Failure]:
@@ -170,6 +203,11 @@ def take_rate_limits(conn: sqlite3.Connection) -> list[Failure]:
     found: list[Failure] = []
     for row in sorted(rows, key=lambda row: row.id):
         detail = f"{row.source} ({row.kind}) rate limited until {row.limited_until}"
+        if row.capped:
+            hours = MAX_RATE_LIMIT_HOLD / timedelta(hours=1)
+            detail += f" (reported reset capped at {hours:g} hours)"
+        if row.other_failure is not None:
+            detail += f". {row.other_failure}"
         if row.stderr:
             detail += f"; it said: {row.stderr}"
         found.append(Failure(row.source, row.kind, detail, episode=row.id))

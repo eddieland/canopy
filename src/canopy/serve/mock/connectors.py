@@ -123,6 +123,7 @@ def _rate_limit_example(conn: sqlite3.Connection, at: Callable[[int], str]) -> N
         limited_until=until,
         stderr="GitHub refused it: API rate limit exceeded",
         reported=True,
+        capped=True,
     ).run(conn)
     connector_runs.record(
         conn,

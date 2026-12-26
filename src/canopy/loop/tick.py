@@ -715,7 +715,7 @@ def _steps(
     # did about them, in the same transaction: a tick that dies between the two leaves neither (DESIGN §22, Messages).
     # The review items whose text the block showed are marked so with them (DESIGN §30).
     with db.transaction(ctx.conn):
-        _record_connector_failed(ctx, tick_id)
+        _record_connector_failed(ctx, tick_id, dry_run=dry_run)
         actions = Counter(d.action for d in db.decisions_for_tick(ctx.conn, tick_id))
         counts = ", ".join(f"{action}={n}" for action, n in sorted(actions.items())) or "none"
         if not dry_run:
@@ -1422,11 +1422,13 @@ def _harness_item(
     )
 
 
-def _record_connector_failed(ctx: Context, tick_id: int) -> None:
+def _record_connector_failed(ctx: Context, tick_id: int, *, dry_run: bool) -> None:
     """Record connector failures as the tick closes successfully, including any unreported rate limit."""
     sources = connector_runs.failures(ctx.conn, tick_id)
     if sources:
         _harness_item(ctx, tick_id, None, connector_runs.FAILED_REASON, "; ".join(s.detail for s in sources))
+    if dry_run:
+        return
     for failed in connector_runs.take_rate_limits(ctx.conn):
         _harness_item(ctx, tick_id, None, connector_runs.FAILED_REASON, failed.detail, item=failed.episode)
 

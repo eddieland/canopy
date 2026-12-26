@@ -227,6 +227,7 @@ def observe(
     request: Request,
     *,
     log: logs.TickAdapter,
+    name: str | None = None,
 ) -> Observed:
     """Run `source`'s connector for `request` and record each subject it read whole, replacing what was there.
 
@@ -236,10 +237,9 @@ def observe(
     Returns:
         How the run ended.
     """
-    held = rate_limit_skip(conn, SourceKind(source.kind), _source_name(config, source))
-    if held is not None:
+    if name is not None and (held := rate_limit_skip(conn, SourceKind(source.kind), name)) is not None:
         return held
-    return recorded(conn, config, source, request, run(runner, source, request, log=log), log=log)
+    return recorded(conn, config, source, request, run(runner, source, request, log=log), log=log, name=name)
 
 
 def rate_limit_skip(conn: sqlite3.Connection, kind: SourceKind, source: str) -> Observed | None:
@@ -265,6 +265,7 @@ def recorded(
     ran: Printed | Observed,
     *,
     log: logs.TickAdapter,
+    name: str | None = None,
 ) -> Observed:
     """Record what `source`'s connector printed for `request`, `ran` as `run` gave it, as `observe` does.
 
@@ -279,10 +280,7 @@ def recorded(
     began = time.monotonic()
     kind = SourceKind(source.kind)
     read = _read(ran.stdout, kind, request.branch_prefix or config.trust.branch_prefix)
-    until = read.rate_limit_until
-    if until is not None:
-        name = _source_name(config, source)
-        connector_runs.hold(conn, kind, name, until=until, stderr=stderr, started=started)
+    until = _hold_rate_limit(conn, kind, name, read, ran)
     if read.end is None:
         failure = failed(log, started, "it ended without its end line", stderr, read.refused)
         return replace(failure, rate_limit_until=until)
@@ -347,6 +345,37 @@ def recorded(
     )
 
 
+def _hold_rate_limit(
+    conn: sqlite3.Connection,
+    kind: SourceKind,
+    name: str | None,
+    read: _Output,
+    ran: Printed,
+) -> str | None:
+    """Keep a named source's rate limit, together with other failures in its output.
+
+    Returns:
+        The reset, capped when the source's hold is recorded.
+    """
+    until = read.rate_limit_until
+    if until is None or name is None:
+        return until
+    other: list[str] = []
+    if read.end is None:
+        other.append("The connector ended without its end line")
+    if read.refused:
+        other.append(f"Canopy refused {sum(read.refused.values())} output line(s)")
+    return connector_runs.hold(
+        conn,
+        kind,
+        name,
+        until=until,
+        stderr=ran.stderr,
+        started=ran.started_at,
+        other_failure=". ".join(other) or None,
+    )
+
+
 @dataclass(frozen=True)
 class Printed:
     """What a connector printed, having run to its end within its timeout and `MAX_OUTPUT`."""
@@ -386,10 +415,6 @@ def run(runner: procs.Runner, source: Source, request: Request, *, log: logs.Tic
     if len(result.stdout) > MAX_OUTPUT:
         return failed(log, started, f"it printed more than {MAX_OUTPUT // (1024 * 1024)} MiB", stderr)
     return Printed(started, result.stdout, stderr, time.monotonic() - began)
-
-
-def _source_name(config: Config, source: Source) -> str:
-    return next(name for name, configured in config.connect.named().items() if configured.kind == source.kind)
 
 
 def _stderr_excerpt(stderr: str) -> str:
@@ -455,7 +480,8 @@ def read(
     wanted = sorted(set(prs))
     if not wanted:
         return Read(frozenset())
-    found = observe(conn, config, runner, config.connect.vcs(), Request(prs=wanted), log=log)
+    name, source = config.connect.named_vcs()
+    found = observe(conn, config, runner, source, Request(prs=wanted), log=log, name=name)
     whole = found.whole.prs & frozenset(wanted)
     if found.status is ConnectorRunStatus.FAILED:
         return Read(whole, f"the reader failed: {found.missed}")

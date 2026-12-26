@@ -266,7 +266,15 @@ def _recorded(
             case SourceKind.SLACK:
                 return slack_replies.recorded(ctx.conn, ctx.config, asked.source, ran, dry_run=dry_run, log=log)
             case SourceKind.TRACKER | SourceKind.VCS:
-                return observe.recorded(ctx.conn, ctx.config, asked.source, asked.request, ran, log=log)
+                return observe.recorded(
+                    ctx.conn,
+                    ctx.config,
+                    asked.source,
+                    asked.request,
+                    ran,
+                    log=log,
+                    name=asked.name,
+                )
             case _:
                 assert_never(asked.kind)
     except Exception as e:

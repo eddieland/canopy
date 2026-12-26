@@ -43,7 +43,8 @@ the same world again ends nothing, and neither does an edit to a comment the las
 overseer run to learn that nothing happened. A source that fails ends the wait once. The tick tries it again if it
 can and tells you if it's still down. When GitHub refuses a read for its rate limit, canopy tells you when it can
 read again and skips that source until then. The loop keeps to its timer until a poll reads everything again, and
-that poll ends the wait too. A [reply from Slack](slack#replying-from-slack) is yours, so it ends the wait like any other.
+that poll ends the wait too. A [reply from Slack](slack#replying-from-slack) is yours, so it ends the wait like any
+other.
 
 All of that, one turn of the loop at a time:
 

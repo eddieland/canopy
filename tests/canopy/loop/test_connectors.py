@@ -518,6 +518,47 @@ def test_a_rate_limited_poll_is_skipped_until_the_journals_hold_lifts(scenario: 
     assert runs(scenario)[-1].status is ConnectorRunStatus.OK
 
 
+def test_a_distant_rate_limit_reset_is_capped_and_the_operator_is_told(scenario: Scenario, watched: Path) -> None:
+    began = db.parse_time(db.now())
+    distant = db.format_time(began + timedelta(days=3))
+    plays(watched, github={"lines": [{"kind": "rate_limit", "until": distant}], "end": {"prs": []}})
+
+    scenario.polls()
+    [hold] = records.select(records.ConnectorHold).all(scenario.conn)
+    lifted = db.parse_time(hold.limited_until)
+    assert lifted >= began + timedelta(hours=2)
+    assert lifted <= db.parse_time(db.now()) + timedelta(hours=2)
+    assert runs(scenario)[-1].rate_limit_until == hold.limited_until
+
+    ticked = scenario.tick(*waits(*KEYS))
+    [notice] = [item for item in ticked.decisions if item.action == "attention:connector_failed"]
+    assert f"rate limited until {hold.limited_until} (reported reset capped at 2 hours)" in notice.rationale
+    assert len(asked(watched, "github")) == 1
+
+    scenario.time_passes(hours=2, minutes=1)
+    plays(watched)
+    scenario.polls()
+    assert len(asked(watched, "github")) == 2
+    assert runs(scenario)[-1].status is ConnectorRunStatus.OK
+
+
+def test_a_dry_tick_leaves_a_rate_limit_report_for_the_next_live_tick(scenario: Scenario, watched: Path) -> None:
+    until = db.format_time(db.parse_time(db.now()) + timedelta(minutes=10))
+    plays(watched, github={"lines": [{"kind": "rate_limit", "until": until}], "end": None})
+    scenario.polls()
+
+    dry = scenario.tick(*waits(*KEYS), dry_run=True)
+    assert "attention:connector_failed" not in dry.actions
+    [pending] = records.select(records.ConnectorHold).all(scenario.conn)
+    assert not pending.reported
+
+    live = scenario.tick(*waits(*KEYS))
+    [item] = [d for d in live.decisions if d.action == "attention:connector_failed"]
+    assert until in item.rationale
+    assert "ended without its end line" in item.rationale
+    assert len(asked(watched, "github")) == 1
+
+
 def test_a_failed_tick_does_not_consume_pending_rate_limit_episodes(scenario: Scenario, watched: Path) -> None:
     scenario.configures(loop={"min_free_disk_mib": 2**40})
     for failure in ("the first refusal", "the second refusal"):

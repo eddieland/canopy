@@ -49,6 +49,7 @@ _COUNT_OBJECTS_TIMEOUT_SECONDS: Final = 60
 type RowTable = Literal[
     "decisions",
     "connector_runs",
+    "connector_holds",
     "derivations",
     "request_derivations",
     "build_derivations",
@@ -301,6 +302,18 @@ def row_kinds(conn: sqlite3.Connection, now: datetime, retention: Retention) -> 
                 sql.not_in("id", _newest_runs(conn)),
             ),
             f"{rule}, newest kept",
+        ),
+        RowKind(
+            "connector holds",
+            "connector_holds",
+            sql.frag("1"),
+            sql.frag(
+                "length(CAST(source AS BLOB)) + length(CAST(kind AS BLOB)) + "
+                "length(CAST(limited_until AS BLOB)) + length(CAST(stderr AS BLOB)) + "
+                "coalesce(length(CAST(other_failure AS BLOB)), 0)",
+            ),
+            sql.frag("limited_until < ?", cutoff),
+            f"journal_days = {retention.journal_days} since lift",
         ),
         RowKind(
             "derivations",

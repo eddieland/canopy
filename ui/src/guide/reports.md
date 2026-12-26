@@ -432,9 +432,10 @@ without its `end` line.
 
 A run counts what it read, not what changed: a source that reads everything and finds nothing new is `ok`, and
 should be. A tick that reads less can raise `connector_failed` on the [attention list](attention). When a poll hits
-GitHub's rate limit, the next tick tells you when the limit lifts, once per episode. You can find each skipped read
-here, with the time it can run again. Garbage collection removes connector runs older than `retention.journal_days`
-(90 days unless you set it), keeping each source's newest, so a window that reaches past it isn't whole. The page
+GitHub's rate limit, the next live tick tells you when the limit lifts, once per episode. Canopy caps a distant reset at
+two hours and says so in the item. You can find each skipped read here, with the time it can run again. Garbage
+collection removes connector runs older than `retention.journal_days` (90 days unless you set it), keeping each
+source's newest, so a window that reaches past it isn't whole. The page
 runs no source and changes no config: to read again now, run a tick.
 
 ## The Reviews page

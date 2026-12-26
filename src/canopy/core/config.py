@@ -2200,8 +2200,8 @@ class Connect(Section):
             The sources with a `cmd`, canopy's own GitHub reader named `github` when no `vcs` source is configured.
         """
         found = {name: s for name, s in self.sources.items() if notify_words(s.cmd)}
-        if self._of("vcs") is None:
-            found[DEFAULT_SOURCE if DEFAULT_SOURCE not in found else f"{DEFAULT_SOURCE}-vcs"] = self.vcs()
+        name, vcs = self.named_vcs()
+        found[name] = vcs
         return dict(sorted(found.items(), key=lambda item: (_SOURCE_ORDER.index(item[1].kind), item[0])))
 
     def vcs(self) -> Source:
@@ -2210,8 +2210,19 @@ class Connect(Section):
         Returns:
             The source.
         """
-        found = self._of("vcs")
-        return found or Source(kind="vcs", cmd=GITHUB_READER, post_cmd=GITHUB_POSTER)
+        return self.named_vcs()[1]
+
+    def named_vcs(self) -> tuple[str, Source]:
+        """Select the VCS source with its journal name.
+
+        Returns:
+            The configured VCS source or canopy's default GitHub reader and poster, with its name.
+        """
+        for name, source in self.sources.items():
+            if source.kind == "vcs":
+                return name, source
+        name = DEFAULT_SOURCE if DEFAULT_SOURCE not in self.sources else f"{DEFAULT_SOURCE}-vcs"
+        return name, Source(kind="vcs", cmd=GITHUB_READER, post_cmd=GITHUB_POSTER)
 
     def tracker(self) -> Source:
         """The `tracker` source, which config requires (`_one_per_kind`); canopy configures none of its own.

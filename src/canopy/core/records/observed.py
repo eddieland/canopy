@@ -301,7 +301,11 @@ class ConnectorHold(Row):
     source: str
     limited_until: str
     stderr: str
+    #: A separate failure reported by the harness when it read the connector output.
+    other_failure: str | None
     reported: bool
+    #: The reported reset was farther away than the maximum hold.
+    capped: bool
 
 
 @dataclass(frozen=True)

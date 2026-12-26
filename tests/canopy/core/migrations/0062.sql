@@ -1,4 +1,4 @@
--- sha256 of 0062_connector_rate_limits.sql: ee59ac2791a13d0730a76e05f11ab215be98d1cfdbf0b5514efaadec262f4699
+-- sha256 of 0062_connector_rate_limits.sql: 335a1f0b9721c8d3fd593d31d5681828c8dd50464832b4dd34530e8fa9969166
 
 INSERT INTO connector_holds (kind, source, limited_until, stderr)
 VALUES ('vcs', 'github', '2026-10-18T09:00:00.000Z', 'API rate limit exceeded');
