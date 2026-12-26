@@ -19,7 +19,7 @@ from syrupy.extensions.single_file import SingleFileSnapshotExtension, WriteMode
 
 from canopy.core import agent_models, config, db, hostgit
 from canopy.core.context import Context
-from canopy.infra import resources, tracing
+from canopy.infra import tracing
 from canopy.serve import mock as serve_mock
 from canopy.serve.backend import Backend
 from tests.canopy.helpers import context, titled_workers
@@ -74,9 +74,7 @@ def conn(canopy_env: CanopyEnv) -> sqlite3.Connection:
 @pytest.fixture
 def ctx(canopy_env: CanopyEnv) -> Context:
     """The context `canopy` builds in the workspace, over its journal, migrated."""
-    found = context(canopy_env)
-    db.migrate(found.conn, resources.migrations_dir())
-    return found
+    return context(canopy_env, migrate=True)
 
 
 @pytest.fixture

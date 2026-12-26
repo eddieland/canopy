@@ -84,9 +84,9 @@ npm --prefix ui test -- src/lib/guide.test.ts            # one UI unit test file
   for a new import, module, or test helper, `test_frozen.py` for a dataclass, `test_prompt_sizes.py` for a prompt, and
   `core/test_db.py` and `core/test_records.py` for a migration or row type. The git hooks (`make hooks`; a cloud session
   installs them) run no tests and do not replace this.
-- An agent does not run `make all` or `make check` before pushing unless the operator asks: CI runs the whole suite,
-  under each runtime version, and is the backstop. It skips every check on a pull request that changes only docs, and
-  the Python tests on one that changes only `ui/` and docs, so there the checks you run are the only ones.
+- An agent does not run `make all` or `make check` before pushing unless the operator asks: CI runs the Python suite
+  in five slices under each runtime version. It skips every check on a pull request that changes only docs, and the
+  Python tests on one that changes only `ui/` and docs, so there the checks you run are the only ones.
 - Bringing the base branch in, by a merge or a rebase: run the tests of the files whose conflicts you resolved by hand,
   and `core/test_db.py` and `core/test_records.py` for a migration you renumbered. A merge git made alone runs no
   tests. Never a whole directory, nor again the tests the branch ran before.

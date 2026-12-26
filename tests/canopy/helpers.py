@@ -390,13 +390,13 @@ def decisions(conn: sqlite3.Connection, tick_id: int) -> list[tuple[str, str]]:
     return [(d.action, d.rationale) for d in db.decisions_for_tick(conn, tick_id)]
 
 
-def context(env: CanopyEnv, runner: procs.Runner | None = None) -> Context:
-    """The context `canopy` builds in `env`'s workspace, over its journal, unmigrated."""
+def context(env: CanopyEnv, runner: procs.Runner | None = None, *, migrate: bool = False) -> Context:
+    """The context `canopy` builds in `env`'s workspace, over its journal, unmigrated by default."""
     cfg = config.load(env.root, env.user_file)
     ws = workspace.load(env.root)
     workspace.ensure_state_dir(ws.state_dir)
     logs.configure(ws.state_dir)
-    conn = env.journal(migrate=False)
+    conn = env.journal(migrate=migrate)
     return Context(config=cfg, conn=conn, runner=runner or procs.SubprocessRunner(), ws=ws)
 
 
@@ -1044,9 +1044,7 @@ class InlineRunner:
 
 def inline_context(env: CanopyEnv, runner: InlineRunner | None = None) -> Context:
     """The workspace's context as its config now stands, migrated, whose runner starts no detached process."""
-    found = context(env, runner or InlineRunner())
-    db.migrate(found.conn, resources.migrations_dir())
-    return found
+    return context(env, runner or InlineRunner(), migrate=True)
 
 
 # Scripting the fake agents (tests/fakes/agent)
