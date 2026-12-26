@@ -115,7 +115,11 @@ test("a read of saved output waits for the runtime's event that names it", async
     await before(call("read", { input: { path: SAVED } }));
     const asked = asks(dirOf(SAVED));
     const weighed = evaluate(asked);
+    // The first look finds no event and starts to wait.
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(asked.effect, "ask");
     await emit(savedTo(SAVED));
+    mock.timers.tick(50);
     await weighed;
     assert.equal(asked.effect, "allow");
 });
