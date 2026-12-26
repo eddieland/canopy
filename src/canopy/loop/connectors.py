@@ -35,6 +35,8 @@ from canopy.runs import artifact_feed, drafts, drafts_manage, epic_runs, follow_
 
 #: The most tickets a `tracker` source is asked for in one request: canopy's connectors refuse a request of more.
 MAX_TICKETS: Final = 1000
+#: Allow late updates after the first whole read of a merged or closed PR.
+TERMINAL_PR_GRACE: Final = timedelta(minutes=15)
 
 if TYPE_CHECKING:
     import sqlite3
@@ -325,8 +327,9 @@ class _Commented(records.View):
 def vcs_request(ctx: Context) -> observe.Request:
     """What a `vcs` source is asked: the PRs the journal watches, the map's repositories, and the review query.
 
-    A PR is watched while its unit's ticket is not marked done, merged and closed ones included, while a draft waits
-    on a read of it (§29), a review's draft among them (§34), while a requested review's draft waits on the operator
+    A PR is watched while its unit's ticket is not marked done and its terminal grace period has not passed,
+    while a draft waits on a read of it (§29), a review's draft among them (§34),
+    while a requested review's draft waits on the operator
     and no read has seen it merged or closed (§34), and while the reader last saw it open, so no PR's observation stays
     open unread once its ticket is done or forgotten. A PR with the operator's open review request is
     watched too, so its review knows the branch it merges into (§21). The overseer reads no GitHub itself (§39), so
@@ -338,12 +341,22 @@ def vcs_request(ctx: Context) -> observe.Request:
         The request.
     """
     done = set(records.fetch_values(ctx.conn, str, sql.select("key").from_("tickets").where("done = 1")))
+    cutoff = db.format_time(datetime.now(UTC) - TERMINAL_PR_GRACE)
+    expired = set(
+        records.fetch_values(
+            ctx.conn,
+            str,
+            sql.select("url")
+            .from_("observed_prs")
+            .where("state IN (?, ?) AND terminal_observed_at <= ?", PrState.MERGED, PrState.CLOSED, cutoff),
+        ),
+    )
     prs = {
         unit.pr_url
         for key, units in db.all_units(ctx.conn).items()
         if key not in done
         for unit in units
-        if unit.pr_url is not None and observe.is_pr_url(unit.pr_url)
+        if unit.pr_url is not None and unit.pr_url not in expired and observe.is_pr_url(unit.pr_url)
     }
     # A publish whose process was killed waits on this read like any post of unknown outcome (§34).
     review_drafts_manage.expire_claims(ctx.conn, ctx.config)

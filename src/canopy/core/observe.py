@@ -1052,6 +1052,7 @@ def _insert(
                 merged_at=line.merged_at,
                 closed_at=line.closed_at,
                 head_observed_at=since or now,
+                terminal_observed_at=_terminal_since(line, pr, now),
             ).or_replace().run(conn)
         case _Review():
             _insert_review(conn, line, now, ignored=_ignores(config, line))
@@ -1133,6 +1134,15 @@ def _follow_up_seen(conn: sqlite3.Connection, line: _Ticket, now: str, *, queue:
     if (labeled_at, closed_at, closed_as) != (found.labeled_at, found.closed_at, found.closed_as):
         fate = records.update(records.FollowUp).set(labeled_at=labeled_at, closed_at=closed_at, closed_as=closed_as)
         fate.where("key = ?", line.key).run(conn)
+
+
+def _terminal_since(line: _Pr, previous: records.ObservedPr | None, now: str) -> str | None:
+    """Return the first read of this terminal state at this head."""
+    if line.state not in (PrState.MERGED, PrState.CLOSED):
+        return None
+    if previous is not None and (previous.state, previous.head_sha) == (line.state, line.head_sha):
+        return previous.terminal_observed_at or now
+    return now
 
 
 def _record_comment(

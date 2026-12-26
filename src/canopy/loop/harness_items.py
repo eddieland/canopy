@@ -745,7 +745,7 @@ def _review_failures(ctx: Context, keys: AbstractSet[str], now: datetime) -> Ite
     """`review_failed` for each PR whose latest review run, in the window the state block shows (§21), failed.
 
     One of the loop's own PRs raises it about its ticket's unit, while the ticket is held; another PR about itself. It
-    goes when a newer run starts, the run leaves the window, or a fresh read shows the PR merged or closed.
+    goes when a newer run starts, the run leaves the window, or a read sees the PR merged or closed.
 
     Yields:
         Each, by PR.
@@ -770,7 +770,7 @@ def _review_failures(ctx: Context, keys: AbstractSet[str], now: datetime) -> Ite
 
 
 def _closed_prs(conn: sqlite3.Connection, cutoff: str, urls: Iterable[str]) -> set[str]:
-    """Which of the PRs at `urls` a read since `cutoff` saw merged or closed.
+    """Which PRs were seen merged or closed, from a fresh read or a terminal observation kept after polling.
 
     Returns:
         Their URLs.
@@ -779,7 +779,7 @@ def _closed_prs(conn: sqlite3.Connection, cutoff: str, urls: Iterable[str]) -> s
         sql.select("url")
         .from_("observed_prs")
         .where_in("url", list(urls))
-        .where("state != ? AND observed_at >= ?", PrState.OPEN, cutoff)
+        .where("state != ? AND (observed_at >= ? OR terminal_observed_at IS NOT NULL)", PrState.OPEN, cutoff)
     )
     return set(records.fetch_values(conn, str, query))
 
