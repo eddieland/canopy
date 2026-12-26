@@ -42,8 +42,8 @@ can ask for another after a pause.
 
 On stdout, one JSON line per observation, naming its
 kind, and last an `end` line naming what the run read whole, every page of it (REQUIREMENTS R1), or for a feed the
-cursor its next run reads from; the exit code is not read. A connector of the operator's own speaks this contract and
-nothing else: it is all the harness knows of any of them.
+cursor its next run reads from. The output determines what is recorded. A poll also needs each connector to exit
+successfully before a tick can take its read. A connector of the operator's own speaks this same contract.
 
 - Ids, states, times, and bounded text; never logs, diffs, PR descriptions, or a credential.
 - A tracker source is asked for the tracker epic of each epic due a plan run too, whose text that run reads (§43).
@@ -74,8 +74,9 @@ reviewer, is observed and marked ignored, on a ticket or a PR: no feedback, in n
 until no pattern names it; a review so marked still holds its state. The key is private, as the workers' marks are
 (§8): a shared file must not pick whose words go unread.
 
-In §6 step 3, after the reconciles, the tick runs each source once, or takes the read of a poll that just ran it, the
-`vcs` source's run being §29's reconcile read;
+In §6 step 3, after the reconciles, the tick reads its sources side by side or takes the observations of a whole poll.
+A poll cut short, or one with a source that failed or read short, cannot stand in for a tick. The `vcs` read is §29's
+reconcile read.
 a tick whose reconcile failed runs none, and a dry run observes as a live tick does. A source that fails, or reads less
 than it was asked, keeps its previous observations and raises the harness's `connector_failed` (§14), naming what was
 not read, each tick until a run reads everything. A tracker or VCS reader that reports a rate limit in its output

@@ -34,9 +34,12 @@ skips even the gap.
 
 While it waits, the loop also polls: every `connect.every_minutes`, two by default, it runs the connectors that read
 your tracker and GitHub into canopy's own record, and the comments on your artifacts if you set up a source for them.
-A poll runs no overseer, so it keeps that record fresh however long you set the wait between ticks, and a tick that
-starts within a minute of a poll that read everything (`connect.reuse_poll_seconds`) takes that read rather than
-reading it all again. After a poll that read everything, canopy works out what a tick would make of it, and when
+A poll runs no overseer, so it keeps that record fresh however long you set the wait between ticks. The sources read
+side by side. A tick can take the latest completed poll once if it ended within a minute (`connect.reuse_poll_seconds`)
+and covered everything that tick needs. A minute covers the handoff and local reconciliation before a tick reads its
+sources. Changes since the poll's reads wait for the next read. The dispatch claims check still applies each
+observation's original age. `canopy status` names the tick that reused each source's run. A poll cut short or with a
+failed source makes the tick read again. After a whole poll, canopy works out what a tick would make of it, and when
 that's something the last tick didn't have, a ticket new to the queue, a new comment, a check gone red, a decision
 canopy would now make itself, the poll ends the wait, still no sooner than `loop.min_gap_minutes`. A poll that reads
 the same world again ends nothing, and neither does an edit to a comment the last tick already had: nobody pays for an

@@ -34,8 +34,10 @@ def run(ctx: Context, log: logs.TickAdapter, *, dry_run: bool = False) -> Mappin
     """
     try:
         with lock.hold(ctx.lock_path):
+            connectors.discard_poll(ctx)
             ran = connectors.run(ctx, None, log, dry_run=dry_run)
             drafted.reconcile(ctx, ran.read, log)
+            connectors.complete_poll(ctx, ran, dry_run=dry_run)
     except lock.LockBusyError:
         log.info("poll skipped: a tick holds the lock")
         return None
