@@ -21,7 +21,7 @@ from __future__ import annotations
 import contextvars
 import json
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final, assert_never
 from urllib.parse import urlsplit, urlunsplit
@@ -68,7 +68,7 @@ def discard_poll(ctx: Context) -> None:
 
 def complete_poll(ctx: Context, ran: Ran, *, dry_run: bool) -> None:
     """Publish the current poll only after its reads and draft checks completed, while holding the tick lock."""
-    if not ran.recorded or any(o.status is not ConnectorRunStatus.OK or not o.exited_ok for o in ran.observed.values()):
+    if not ran.recorded or any(o.status is not ConnectorRunStatus.OK for o in ran.observed.values()):
         return
     path = ctx.state_dir / COMPLETED_POLL
     pending = path.with_suffix(".pending")
@@ -186,12 +186,13 @@ def _reused(
         if newest is None or newest.id != ids[a.name] or not _stands_for(newest, a):
             return {}
         found.append(newest)
-    # Bound the age of the completed read, including any time spent checking drafts before it was published.
-    ended = max(db.parse_time(r.ended_at) for r in found)
-    age = datetime.now(UTC) - ended
-    if not timedelta() <= age <= timedelta(seconds=bound):
+    # Bound every source's read, including any time spent checking drafts before the poll was published.
+    ends = [db.parse_time(r.ended_at) for r in found]
+    now = datetime.now(UTC)
+    ended = max(ends)
+    if min(ends) < now - timedelta(seconds=bound) or ended > now:
         return {}
-    # Ticks and polls share one lock. This write keeps the audit whole if the tick dies here.
+    # Ticks and polls share one lock. This one statement autocommits all the links before run discards the marker.
     reused = {r.source: r.id for r in found}
     records.update(records.ConnectorRun).set(reused_by=tick_id).where("{}", sql.in_("id", reused.values())).run(
         ctx.conn,
@@ -313,11 +314,11 @@ def _recorded(
         ran = printed.result()
         match asked.kind:
             case SourceKind.ARTIFACTS:
-                observed = artifact_feed.recorded(ctx.conn, ctx.config, asked.request, ran, name=asked.name, log=log)
+                return artifact_feed.recorded(ctx.conn, ctx.config, asked.request, ran, name=asked.name, log=log)
             case SourceKind.SLACK:
-                observed = slack_replies.recorded(ctx.conn, ctx.config, asked.source, ran, dry_run=dry_run, log=log)
+                return slack_replies.recorded(ctx.conn, ctx.config, asked.source, ran, dry_run=dry_run, log=log)
             case SourceKind.TRACKER | SourceKind.VCS:
-                observed = observe.recorded(
+                return observe.recorded(
                     ctx.conn,
                     ctx.config,
                     asked.source,
@@ -328,7 +329,6 @@ def _recorded(
                 )
             case _:
                 assert_never(asked.kind)
-        return replace(observed, exited_ok=ran.exited_ok) if isinstance(ran, observe.Printed) else observed
     except Exception as e:
         # A bug, or a journal constraint the model let through, must not end the tick (DESIGN §30): what the run
         # was recording rolled back with its transaction, so the source keeps its old rows, as a failed run does.

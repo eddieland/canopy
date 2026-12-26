@@ -133,19 +133,21 @@ def test_a_poll_that_newly_lists_a_ticket_the_harness_waited_on_ends_the_wait(
 
 
 @pytest.mark.parametrize(
-    "again",
+    ("again", "exit_code"),
     [
-        pytest.param(lambda: [labeled(), REPLY], id="the same"),
-        pytest.param(lambda: [labeled(title="Fix the build, again"), {**REPLY, "body": "Edited."}], id="an edit"),
+        pytest.param(lambda: [labeled(), REPLY], 0, id="the same"),
+        pytest.param(lambda: [labeled(), REPLY], 7, id="nonzero exit"),
+        pytest.param(lambda: [labeled(title="Fix the build, again"), {**REPLY, "body": "Edited."}], 0, id="an edit"),
     ],
 )
 def test_a_poll_that_reads_only_what_the_latest_tick_saw_ends_no_wait(
     scenario: Scenario,
     polled: Path,
     again: Callable[[], list[dict[str, object]]],
+    exit_code: int,
 ) -> None:
     tracker_shows(polled, labeled(), REPLY)
-    looped = loops(scenario, *waits(KEY), at={0: lambda: tracker_shows(polled, *again())})
+    looped = loops(scenario, *waits(KEY), at={0: lambda: tracker_shows(polled, *again(), exit_code=exit_code)})
     assert (looped.woken_by, looped.started) == (["start", "timer"], [0, 30])
 
 
@@ -383,9 +385,9 @@ def test_a_timer_that_runs_out_starts_the_tick_without_another_poll(scenario: Sc
     assert (looped.woken_by, looped.polled, looped.started) == (["start", "timer"], [2, 4], [0, 6])
 
 
-def tracker_shows(state: Path, *lines: dict[str, object]) -> None:
+def tracker_shows(state: Path, *lines: dict[str, object], exit_code: int = 0) -> None:
     """Have the `tracker` source read `lines` whole, its query finding KEY; the `vcs` source reads all it is asked."""
-    state.write_text(json.dumps({"jira": {"lines": list(lines), "query": [KEY]}}))
+    state.write_text(json.dumps({"jira": {"lines": list(lines), "query": [KEY], "exit": exit_code}}))
 
 
 def tracker_fails(state: Path) -> None:

@@ -33,6 +33,7 @@ from tests.canopy.helpers import (
     InlineRunner,
     agent_runs,
     context,
+    last_tick,
     operator,
     overseer_does,
     present,
@@ -47,7 +48,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-    from canopy.core.config import Config
+    from canopy.core.config import Config, Source
+    from canopy.core.context import Context
     from tests.canopy.scenario_helpers import Scenario
     from tests.conftest import GitPool
 
@@ -1072,14 +1074,31 @@ def times_asked(state: Path) -> tuple[int, int]:
     return len(asked(state, "jira")), len(asked(state, "github"))
 
 
+@pytest.mark.parametrize("exit_code", [0, 7], ids=["zero exit", "nonzero exit"])
 def test_a_tick_right_after_a_whole_poll_runs_no_source_and_records_the_poll_it_took(
     scenario: Scenario,
     watched: Path,
+    exit_code: int,
 ) -> None:
+    plays(watched, github={"exit": exit_code})
     polls(scenario)
     polled = runs(scenario)
-    ticked = scenario.tick(*waits(*KEYS))
+    assert [r.status for r in polled] == [ConnectorRunStatus.OK, ConnectorRunStatus.OK]
+    marker = scenario.env.state_dir / connectors.COMPLETED_POLL
+    reader = scenario.env.journal(migrate=False)
+    discard = connectors.discard_poll
+
+    def discard_after_commit(ctx: Context) -> None:
+        assert marker.is_file()
+        linked = records.select(records.ConnectorRun).order_by("id").all(reader)
+        tick_id = last_tick(reader).id
+        assert [(r.id, r.reused_by) for r in linked] == [(r.id, tick_id) for r in polled]
+        discard(ctx)
+
+    with mock.patch.object(connectors, "discard_poll", autospec=True, side_effect=discard_after_commit):
+        ticked = scenario.tick(*waits(*KEYS))
     assert ticked.tick.status == "ok"
+    assert not marker.exists()
     # Each source ran once, for the poll: the tick took its read, and says which on the poll's own row.
     assert times_asked(watched) == (1, 1)
     assert [(r.id, r.tick_id, r.reused_by) for r in runs(scenario)] == [(r.id, None, ticked.tick.id) for r in polled]
@@ -1093,6 +1112,7 @@ def test_a_tick_right_after_a_whole_poll_runs_no_source_and_records_the_poll_it_
     assert times_asked(watched) == (2, 2)
     assert [r.tick_id for r in runs(scenario)[len(polled) :]] == [again.tick.id, again.tick.id]
     assert not connector_runs.ran_none(scenario.conn, again.tick.id)
+    assert connector_runs.failures(scenario.conn, again.tick.id) == []
 
 
 @pytest.mark.parametrize("case", ["older", "off", "short", "failed", "dry", "ticket", "pr"])
@@ -1106,9 +1126,9 @@ def test_a_tick_reads_every_source_when_the_whole_poll_cannot_stand_in(
     if case == "off":
         scenario.configures("private", connect={"reuse_poll_seconds": 0})
     if case == "short":
-        plays(watched, jira={"end": {"tickets": ["PROJ-1"]}})
+        plays(watched, jira={"end": {"tickets": ["PROJ-1"]}, "exit": 7})
     if case == "failed":
-        plays(watched, github={"exit": 1})
+        plays(watched, github={"end": None, "exit": 7})
     assert poll.run(context(scenario.env), logs.for_tick(None), dry_run=case == "dry") is not None
     plays(watched)
     if case == "older":
@@ -1126,6 +1146,34 @@ def test_a_tick_reads_every_source_when_the_whole_poll_cannot_stand_in(
     assert connector_runs.failures(scenario.conn, ticked.tick.id) == []
     if case == "pr":
         assert asked(watched, "github")[-1]["request"]["prs"] == [PR, other]
+
+
+def test_one_old_source_read_expires_the_whole_poll(scenario: Scenario, watched: Path) -> None:
+    """The tracker read ages past the bound before GitHub finishes, so the tick rereads both."""
+    record = connector_runs.record
+
+    def staggered(
+        conn: sqlite3.Connection,
+        tick_id: int | None,
+        *,
+        name: str,
+        source: Source,
+        request: observe.Request,
+        observed: observe.Observed,
+    ) -> int:
+        run_id = record(conn, tick_id, name=name, source=source, request=request, observed=observed)
+        if name == "jira":
+            scenario.time_passes(minutes=1.5)
+        return run_id
+
+    with mock.patch.object(connector_runs, "record", autospec=True, side_effect=staggered):
+        polls(scenario)
+    tracker, vcs = runs(scenario)
+    assert db.parse_time(vcs.ended_at) - db.parse_time(tracker.ended_at) > timedelta(seconds=60)
+    ticked = scenario.tick(*waits(*KEYS))
+    assert times_asked(watched) == (2, 2)
+    assert [r.tick_id for r in runs(scenario)[2:]] == [ticked.tick.id, ticked.tick.id]
+    assert all(r.reused_by is None for r in runs(scenario))
 
 
 def test_a_source_hanging_beside_a_successful_read_prevents_poll_reuse(scenario: Scenario, watched: Path) -> None:

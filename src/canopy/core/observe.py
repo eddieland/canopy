@@ -219,8 +219,6 @@ class Observed:
     #: None when nothing was recorded.
     changed: Mapping[str, int] | None = None
     rate_limit_until: str | None = None
-    #: Whether the connector process exited cleanly, independently of the completeness of its output.
-    exited_ok: bool = True
 
 
 def observe(
@@ -390,7 +388,6 @@ class Printed:
     stderr: str
     #: The seconds it ran.
     seconds: float = 0.0
-    exited_ok: bool = True
 
 
 def run(runner: procs.Runner, source: Source, request: Request, *, log: logs.TickAdapter) -> Printed | Observed:
@@ -419,7 +416,9 @@ def run(runner: procs.Runner, source: Source, request: Request, *, log: logs.Tic
         return failed(log, started, f"it did not finish in {source.timeout_minutes} minutes", stderr)
     if len(result.stdout) > MAX_OUTPUT:
         return failed(log, started, f"it printed more than {MAX_OUTPUT // (1024 * 1024)} MiB", stderr)
-    return Printed(started, result.stdout, stderr, time.monotonic() - began, exited_ok=result.ok)
+    if result.returncode != 0:
+        log.info("connector exited with a nonzero status", extra={"kind": source.kind, "exit_code": result.returncode})
+    return Printed(started, result.stdout, stderr, time.monotonic() - began)
 
 
 def _stderr_excerpt(stderr: str) -> str:

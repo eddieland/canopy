@@ -26,15 +26,14 @@ in order:
    killed, and its slots returned. A slot leased under canopy's prefix with no live run is returned, in every pool
    (§18), once it is tidied (§8 step 6). Memory proposals expire (§28). A live tick starts the operator's queued tasks
    (§36). Each source that reads runs its connector once, and what it read whole replaces what the journal held; a
-   source that fails changes nothing and the tick goes on (§30). A tick can take the latest poll's observations once
-   when the whole poll finished within `connect.reuse_poll_seconds` and covers everything the tick would read. It
-   records which source runs it took. Each observation keeps its age for the dispatch claims check (§35). Drafts are
-   checked against what the `vcs` run read (§29). Capacity is `max_workers` less the running runs, review runs, and task
-   runs. If the pool cannot be read, or the slot of a ticket's run being closed cannot be returned, the tick fails and
-   the overseer does not run. A slot whose run ended before is kept instead (§8 step 6), so one slot never stops every
-   tick. The tick
-   records the newest journal message it could read, which marks what was acknowledged (§22) and what idle pacing
-   compares against, and records the harness's own attention items (§14).
+   source that fails changes nothing and the tick goes on (§30). A tick can take the latest whole poll's observations
+   once when every source read ended within `connect.reuse_poll_seconds` and together they cover everything the tick
+   would read. It records which source runs it took. Each observation keeps its age for the dispatch claims check
+   (§35). Drafts are checked against what the `vcs` run read (§29). Capacity is `max_workers` less the running runs,
+   review runs, and task runs. If the pool cannot be read, or the slot of a ticket's run being closed cannot be
+   returned, the tick fails and the overseer does not run. A slot whose run ended before is kept instead (§8 step 6),
+   so one slot never stops every tick. The tick records the newest journal message it could read, which marks what was
+   acknowledged (§22) and what idle pacing compares against, and records the harness's own attention items (§14).
 
 4. **Render the state block**, the overseer's whole message: one JSON object holding what the overseer needs to decide
    every ticket left to it (§37), ordered from what changes rarely to what changes every tick so the provider can

@@ -462,11 +462,7 @@ class _Polls:
         whole, which ends it again. A whole poll after a whole read ends it when a tick would now record or list
         what the latest tick did not.
         """
-        failed = sorted(
-            name
-            for name, observed in polled.items()
-            if observed.status is not ConnectorRunStatus.OK or not observed.exited_ok
-        )
+        failed = sorted(name for name, observed in polled.items() if observed.status is not ConnectorRunStatus.OK)
         if failed:
             if not self.failing:
                 self.failing = self.woke = True

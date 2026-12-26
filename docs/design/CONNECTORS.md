@@ -40,10 +40,10 @@ ticket's local completion rules. Dispatches and reviews check the age of what th
 operator request can bring the PR back. A live dispatch refused for age asks for a bounded reread. Repeated refusals
 can ask for another after a pause.
 
-On stdout, one JSON line per observation, naming its
-kind, and last an `end` line naming what the run read whole, every page of it (REQUIREMENTS R1), or for a feed the
-cursor its next run reads from. The output determines what is recorded. A poll also needs each connector to exit
-successfully before a tick can take its read. A connector of the operator's own speaks this same contract.
+On stdout, one JSON line per observation, naming its kind, and last an `end` line naming what the run read whole,
+every page of it (REQUIREMENTS R1), or for a feed the cursor its next run reads from. The validated output determines
+what is recorded and whether the read was whole. A nonzero exit code is logged. A connector of the operator's own
+speaks this same contract.
 
 - Ids, states, times, and bounded text; never logs, diffs, PR descriptions, or a credential.
 - A tracker source is asked for the tracker epic of each epic due a plan run too, whose text that run reads (§43).
