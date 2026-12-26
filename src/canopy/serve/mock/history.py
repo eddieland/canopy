@@ -545,6 +545,8 @@ def _ticket(conn: sqlite3.Connection, root: Path, ticket: Ticket) -> None:
         number=ticket.pr,
         base_ref="main",
         state="merged",
+        terminal_observed_at=done,
+        terminal_retry_until=done if ticket.key == "ABC-041" else None,
         draft=0,
         author="op",
         observed_at=done,

@@ -651,6 +651,7 @@ def set_unit(
     """Record a unit's phase, review and ci cursors, or PR in one transaction, creating the unit if it has no row.
 
     `repo` is the workspace root, as for `set_ticket`; `unit` is the repository's name in the workspace.
+    A run naming a PR restarts its polling grace period.
     """
     with transaction(conn):
         touch_ticket(conn, key, repo)
@@ -663,6 +664,11 @@ def set_unit(
             change = the_unit.set_to("{} = ?", sql.name(column), value).where("{} IS NOT ?", sql.name(column), value)
             if change.run(conn).rowcount:
                 records.update(records.Ticket).set(changed_at=now()).where("key = ?", key).run(conn)
+        if pr_url is not None:
+            records.update(records.ObservedPr).set(terminal_observed_at=None, terminal_retry_until=None).where(
+                "url = ? AND terminal_observed_at IS NOT NULL",
+                pr_url,
+            ).run(conn)
         for name, value in (cursors or {}).items():
             the_unit.set_to("{} = ?", sql.name(UNIT_CURSORS[name]), value).run(conn)
 

@@ -793,9 +793,18 @@ class _World:
         labels = {label["name"] for label in labels_of(seen)}
         return seen.state is not TicketState.CLOSED and bool(labels & set(self.ctx.config.tracker.labels))
 
-    def _age(self, what: str, seen: records.ObservedTicket | records.ObservedPr | None) -> str | None:
+    def _age(
+        self,
+        what: str,
+        seen: records.ObservedTicket | records.ObservedPr | None,
+        *,
+        lifecycle: bool = False,
+    ) -> str | None:
         if seen is None:
             return f"{what} never observed"
+        # A unit's lifecycle still derives from a terminal observation left out of routine polling.
+        if lifecycle and isinstance(seen, records.ObservedPr) and seen.terminal_observed_at is not None:
+            return None
         if db.parse_time(seen.observed_at) < self.cutoff:
             return f"{what} last observed {seen.observed_at}"
         return None
@@ -814,7 +823,11 @@ class _World:
                 continue
             for unit in self.units_of.get(blocker, []):
                 if unit.pr_url is not None and observe.is_pr_url(unit.pr_url):
-                    stale = self._age(f"blocker {blocker}'s PR {unit.pr_url}", self.prs.get(unit.pr_url))
+                    stale = self._age(
+                        f"blocker {blocker}'s PR {unit.pr_url}",
+                        self.prs.get(unit.pr_url),
+                        lifecycle=True,
+                    )
                     if stale is not None:
                         return stale
         return None
@@ -936,7 +949,7 @@ class _World:
         if not observe.is_pr_url(url):
             return Derived(key, repo, stale=f"{url} is not a PR's URL, so it is not observed", unobserved=True)
         pr = self.prs.get(url)
-        stale = self._age(url, pr)
+        stale = self._age(url, pr, lifecycle=True)
         if stale is not None or pr is None:
             return Derived(key, repo, stale=stale, stale_vcs=True)
         if pr.state is PrState.MERGED:

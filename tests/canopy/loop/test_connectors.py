@@ -17,7 +17,11 @@ from canopy.core.vocab import (
     CheckStatus,
     ConnectorRunStatus,
     MergeState,
+    Phase,
     PrState,
+    ResumeReason,
+    RunKind,
+    RunStatus,
     SourceKind,
     TicketState,
 )
@@ -33,10 +37,11 @@ from tests.canopy.helpers import (
     overseer_does,
     present,
     reads,
+    ticket_sets,
     waits,
 )
 from tests.canopy.observation_helpers import artifact_change
-from tests.canopy.scenario_helpers import dispatches
+from tests.canopy.scenario_helpers import dispatches, pushes
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -284,6 +289,242 @@ def test_a_pr_last_seen_open_is_read_after_its_ticket_is_done_until_a_read_sees_
 
     scenario.tick(*waits("PROJ-2"))
     assert asked(watched, "github")[-1]["request"]["prs"] == []
+
+
+@pytest.mark.parametrize("state", [PrState.MERGED, PrState.CLOSED])
+def test_a_terminal_pr_ages_out_of_requests_but_keeps_its_observation(
+    scenario: Scenario,
+    watched: Path,
+    state: PrState,
+) -> None:
+    plays(watched, github={"lines": [pr(state=state, base_ref="main")]})
+    scenario.polls()
+    scenario.time_passes(minutes=8)
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == [PR]
+    scenario.time_passes(minutes=32)
+    last = present(records.select(records.ObservedPr).where("url = ?", PR).one(scenario.conn))
+    assert not present(db.get_ticket(scenario.conn, KEYS[0])).done
+
+    ticked = scenario.tick(*waits(*KEYS))
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
+    assert records.select(records.ObservedPr).where("url = ?", PR).one(scenario.conn) == last
+    unit = present(
+        records.select(records.Derivation)
+        .where(
+            "tick_id = ? AND ticket_key = ? AND repo = ?",
+            ticked.tick.id,
+            KEYS[0],
+            "repo",
+        )
+        .one(scenario.conn),
+    )
+    assert unit.stale is None
+    assert json.loads(unit.phases) == ([Phase.MERGED] if state is PrState.MERGED else [])
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_a_retired_pr_still_has_to_be_fresh_to_dispatch_a_resume(
+    scenario: Scenario,
+    watched: Path,
+    *,
+    private: bool,
+) -> None:
+    if private:
+        scenario.operator("start", KEYS[0])
+        scenario.configures("private", connect={"every_minutes": 20})
+    jira = {"lines": [ticket(KEYS[0], labels=[{"name": LABEL}])]}
+    plays(watched, jira=jira, github={"lines": [pr(state="closed", base_ref="main")]})
+    scenario.polls()
+    scenario.time_passes(minutes=32)
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
+
+    requested = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CONFLICT], label=None if private else LABEL)
+    assert "refused:stale" in scenario.tick(requested, *waits(*KEYS), dry_run=True).actions
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
+
+    ticked = scenario.tick(requested, ticket_sets(KEYS[0], repo="repo", cursors={"review": "9999"}), *waits(*KEYS))
+    assert "refused:stale" in ticked.actions
+    assert not ticked.runs
+    [unit] = db.units(scenario.conn, KEYS[0])
+    assert unit.review_cursor is None
+
+    if private:
+        scenario.time_passes(minutes=20)
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == [PR]
+    assert "refused:no_branch" in scenario.tick(requested, *waits(*KEYS)).actions
+
+    scenario.time_passes(minutes=32)
+    assert "refused:stale" in scenario.tick(requested, *waits(*KEYS)).actions
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
+
+
+def test_a_failed_reread_window_can_be_reopened_after_a_pause(scenario: Scenario, watched: Path) -> None:
+    jira = {"lines": [ticket(KEYS[0], labels=[{"name": LABEL}])]}
+    github = {"lines": [pr(state="closed", base_ref="main")]}
+    plays(watched, jira=jira, github=github)
+    scenario.polls()
+    scenario.time_passes(minutes=32)
+    plays(watched, jira=jira)
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
+
+    requested = dispatches(kind=RunKind.RESUME, reasons=[ResumeReason.CONFLICT])
+    assert "refused:stale" in scenario.tick(requested, *waits(*KEYS)).actions
+    plays(watched, jira=jira, github={"end": None, "stderr": "GitHub unavailable"})
+    scenario.time_passes(minutes=5)
+    observed = records.select(records.ObservedPr).where("url = ?", PR)
+    before = present(observed.one(scenario.conn))
+    assert before.terminal_retry_until is not None
+    assert "refused:stale" in scenario.tick(requested, *waits(*KEYS)).actions
+    assert asked(watched, "github")[-1]["request"]["prs"] == [PR]
+    assert runs(scenario)[-1].status is ConnectorRunStatus.FAILED
+    assert observed.one(scenario.conn) == before
+
+    scenario.time_passes(minutes=65)
+    assert "refused:stale" in scenario.tick(requested, *waits(*KEYS)).actions
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
+
+    scenario.time_passes(minutes=10)
+    assert "refused:stale" in scenario.tick(requested, *waits(*KEYS)).actions
+    plays(watched, jira=jira, github=github)
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == [PR]
+    assert "refused:no_branch" in scenario.tick(requested, *waits(*KEYS)).actions
+
+
+def test_a_later_stacked_implement_can_reread_the_same_merged_base(
+    scenario: Scenario,
+    connector_state: Path,
+    git_pool: GitPool,
+) -> None:
+    base = scenario.run(dispatches(), worker=pushes(prs={"repo": PR}))
+    assert base.status is RunStatus.DONE
+    later = "PROJ-3"
+    scenario.seen(KEYS[1], later)
+    scenario.configures("private", connect=SOURCES)
+    jira = {"lines": [ticket(key, labels=[{"name": LABEL}]) for key in (*KEYS, later)]}
+    github = {"lines": [pr(state="merged", base_ref="main")]}
+    plays(connector_state, jira=jira, github=github)
+    scenario.polls()
+    scenario.time_passes(minutes=32)
+    plays(connector_state, jira=jira)
+    scenario.polls()
+    assert asked(connector_state, "github")[-1]["request"]["prs"] == []
+
+    first = dispatches(KEYS[1], base=base.branch)
+    assert "refused:stale" in scenario.tick(first, *waits(*KEYS, later)).actions
+    plays(connector_state, jira=jira, github=github)
+    scenario.polls()
+    assert asked(connector_state, "github")[-1]["request"]["prs"] == [PR]
+
+    # The first ticket never dispatched. A different ticket asks for the same base days later.
+    scenario.time_passes(hours=48)
+    plays(connector_state, jira=jira)
+    scenario.polls()
+    assert asked(connector_state, "github")[-1]["request"]["prs"] == []
+    second = dispatches(later, base=base.branch)
+    assert "refused:stale" in scenario.tick(second, *waits(*KEYS, later)).actions
+    plays(connector_state, jira=jira, github=github)
+    scenario.polls()
+    assert asked(connector_state, "github")[-1]["request"]["prs"] == [PR]
+    ticked = scenario.tick(second, *waits(*KEYS), worker=pushes())
+    assert "dispatch:implement" in ticked.actions
+    [run] = ticked.runs
+    assert run.status is RunStatus.DONE
+
+
+def test_a_retired_pr_does_not_hold_an_implement_in_another_repository(
+    ws_scenario: Scenario,
+    connector_state: Path,
+) -> None:
+    first = ws_scenario.run(dispatches(repo="api"), worker=pushes(repos=("api",), prs={"api": PR}))
+    assert first.status == "done"
+    ws_scenario.configures("private", connect=SOURCES)
+    plays(
+        connector_state,
+        jira={"lines": [ticket(KEYS[0], labels=[{"name": LABEL}])]},
+        github={"lines": [pr(state="merged", base_ref="main")]},
+    )
+    ws_scenario.polls()
+    ws_scenario.time_passes(minutes=32)
+    ws_scenario.polls()
+    assert asked(connector_state, "github")[-1]["request"]["prs"] == []
+
+    second = ws_scenario.run(dispatches(repo="web"), worker=pushes(repos=("web",)))
+    assert second.status == "done"
+
+
+@pytest.mark.parametrize("state", [PrState.MERGED, PrState.CLOSED])
+def test_a_done_decision_can_use_the_last_terminal_read(scenario: Scenario, watched: Path, state: PrState) -> None:
+    plays(watched, github={"lines": [pr(state=state, base_ref="main")]})
+    scenario.polls()
+    scenario.time_passes(minutes=32)
+    tracker = ticket(KEYS[0], labels=[{"name": LABEL}])
+    if state is PrState.CLOSED:
+        tracker["state"] = "closed"
+    plays(watched, jira={"lines": [tracker]})
+
+    ticked = scenario.tick(*waits(*KEYS))
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
+    assert any(d.ticket_key == KEYS[0] and d.action == "done" for d in ticked.decisions)
+    assert present(db.get_ticket(scenario.conn, KEYS[0])).done
+
+
+def test_reconcile_counts_a_pr_that_the_previous_poll_saw_close(
+    scenario: Scenario,
+    watched: Path,
+    git_pool: GitPool,
+) -> None:
+    plays(watched, github={"lines": [pr(state="closed", base_ref="main")]})
+    scenario.polls()
+    scenario.time_passes(minutes=16)
+    assert not records.select(records.UnitChange).exists(scenario.conn)
+
+    scenario.tick(*waits(*KEYS))
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
+    [change] = records.select(records.UnitChange).all(scenario.conn)
+    assert (change.pr_url, change.state, change.head_sha) == (PR, PrState.CLOSED, "abc1234")
+
+
+@pytest.mark.parametrize("named_by", ["review query", "operator", "run"])
+def test_a_terminal_pr_can_be_named_again(
+    scenario: Scenario,
+    watched: Path,
+    git_pool: GitPool,
+    named_by: str,
+) -> None:
+    url = "https://example.test/acme/repo/pull/7"
+    db.set_unit(scenario.conn, KEYS[0], str(scenario.env.root), "repo", pr_url=url)
+    closed = pr(state="closed") | {"url": url, "repository": "acme/repo"}
+    plays(watched, github={"lines": [closed]})
+    scenario.polls()
+    scenario.time_passes(minutes=16)
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == []
+
+    match named_by:
+        case "review query":
+            plays(watched, github={"end": {"prs": [], "repositories": ["repo"], "review_query": [url]}})
+            scenario.polls()
+        case "operator":
+            scenario.operator("forget", KEYS[0])
+            scenario.operator("start", url, "--review")
+        case "run":
+            plays(watched, jira={"lines": [ticket(KEYS[1], labels=[{"name": LABEL}])]})
+            scenario.polls()
+            scenario.run(dispatches(key=KEYS[1]), worker=pushes(prs={"repo": url}))
+
+    plays(watched, github={"lines": [closed | {"state": "open"}]})
+    scenario.polls()
+    assert asked(watched, "github")[-1]["request"]["prs"] == [url]
+    seen = present(records.select(records.ObservedPr).where("url = ?", url).one(scenario.conn))
+    assert (seen.state, seen.terminal_observed_at) == (PrState.OPEN, None)
 
 
 def test_a_pr_with_an_open_review_request_is_read_so_its_review_knows_its_base(

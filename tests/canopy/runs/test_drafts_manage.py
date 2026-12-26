@@ -10,7 +10,7 @@ from unittest import mock
 
 import pytest
 
-from canopy.core import observe
+from canopy.core import observe, records
 from canopy.core.config import load
 from canopy.core.vocab import DraftStatus, Reaction, ResumeReason, RunKind
 from canopy.infra import logs, procs
@@ -262,7 +262,10 @@ def test_an_unconfirmed_send_is_settled_by_a_read_never_by_sending_again(
 ) -> None:
     conn = scenario.conn
     run_id = drafted_run(scenario, github_state, [thread(501)])
-    github_state.write_text(json.dumps({**state_of(github_state), "post": "unknown", "posted": posted}))
+    state = state_of(github_state)
+    if posted:
+        state["prs"][PR]["pr"] = {"state": "closed"}
+    github_state.write_text(json.dumps({**state, "post": "unknown", "posted": posted}))
     wanted = hashed(conn, run_id, 1)
     assert "may have been posted" in scenario.operator("draft", "send", f"run:{run_id}", wanted, code=1).out
     [draft] = all_drafts(conn)
@@ -271,7 +274,12 @@ def test_an_unconfirmed_send_is_settled_by_a_read_never_by_sending_again(
     refused = scenario.operator("draft", "send", f"run:{run_id}", wanted, code=1)
     assert "send refused (unconfirmed)" in refused.err
     assert len(reads(github_state, "post")) == 1
+    if posted:
+        observed = present(records.select(records.ObservedPr).where("url = ?", PR).one(conn))
+        assert observed.terminal_observed_at is not None
+        scenario.time_passes(minutes=16)
     tick_reads(ctx)
+    assert reads(github_state)[-1]["prs"] == [PR]
     settled = present(drafts.get(conn, draft.id))
     assert settled.status is status
     if posted:

@@ -44,11 +44,11 @@ worker or the operator replied to on its thread, needs no name; the harness name
 
 This holds on a private ticket too, since it records what was decided rather than authorizing a run.
 
-A private ticket, which its start record authorizes (§22), is not otherwise checked but for its `message` cursor, which
-the journal answers for as it does a public one's; nor is a subject no source can read, such as a unit whose PR is not
-a PR's URL: its claims stay claims, checked again by the worker (D051). Neither, nor a stale subject, gets a default
-cursor, since none can be read from a fresh observation. A cursor is a journal number (§35): it names an item by the
-number it took when first observed, or a review run by the one it took when it ended.
+A private ticket's start record authorizes it (§22). Its `message` cursor is checked, and a retained terminal PR still
+has to be fresh for dispatch. A subject no source can read, such as a unit whose PR is not a PR's URL, leaves its
+claims for the worker to check (D051). Private tickets and stale or unobserved subjects get no default cursor.
+A cursor is a journal number (§35): it names an item by the number it took when first observed, or a review run by
+the one it took when it ended.
 """
 
 from __future__ import annotations
@@ -56,9 +56,10 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from datetime import timedelta
+from typing import TYPE_CHECKING, Final
 
-from canopy.core import conversation, db, item_numbers, notice, observe, passed_reviews, records, review_runs
+from canopy.core import conversation, db, item_numbers, notice, observe, passed_reviews, records, review_runs, sql
 from canopy.core.config import CANOPY_REVIEWER
 from canopy.core.vocab import CheckStatus, Decider, PassReason, ResumeReason, ReviewItem, RunKind
 from canopy.loop import observations, phases
@@ -70,6 +71,10 @@ if TYPE_CHECKING:
 
     from canopy.core.config import Trust
     from canopy.core.context import Context
+
+
+#: How long after a terminal PR's reread window ends a live refusal can open another.
+TERMINAL_PR_RETRY_SPACING: Final = timedelta(hours=1)
 
 
 def check(
@@ -101,6 +106,9 @@ def check(
     record = db.get_ticket(ctx.conn, key)
     if record is None:
         return label
+    pr_repos = repos if kind in (RunKind.RESUME, RunKind.FEEDBACK_PLAN) else ()
+    if pr_repos or base is not None:
+        _check_terminal_age(ctx, key, base, now, repos=pr_repos, tick_id=tick_id)
     start = conversation.start_of(ctx.conn, key)
     if start is not None:
         # Private, or stopped, which the dispatch guard refuses: its start record, not an observation, authorizes it.
@@ -146,12 +154,14 @@ def check_cursors(
     of any canopy review run of the PR, as the block's `reviews` shows the latest's number.
 
     Raises:
-        Refusal: `unobserved`, as the module says.
+        Refusal: `unobserved`, or `stale` for an aged terminal PR.
     """
     record = db.get_ticket(ctx.conn, key)
     if record is None:
         return
     if conversation.start_of(ctx.conn, key) is not None:
+        if repo is not None and any(name in cursors for name in db.UNIT_CURSORS):
+            _check_terminal_age(ctx, key, None, now, repos=[repo])
         _check_message(ctx, tick_id, record, cursors.get("message"))
         return
     reader = observations.Reader.read(ctx, phases.recorded(ctx.conn, tick_id), now, [record])
@@ -417,6 +427,51 @@ def _check_label(labels: Iterable[str], seen: records.ObservedTicket, key: str, 
             f"{label!r} was not on {key} {read}; name a queue label observed on it, or leave label out",
         )
     return label
+
+
+def _check_terminal_age(
+    ctx: Context,
+    key: str,
+    base: str | None,
+    now: datetime,
+    *,
+    repos: Sequence[str],
+    tick_id: int | None = None,
+) -> None:
+    """Hold work on an aged terminal PR. A live dispatch's tick can queue its reread.
+
+    Raises:
+        Refusal: `stale`, naming the expired observation.
+    """
+    cutoff = db.format_time(now - timedelta(minutes=ctx.config.connect.max_age_minutes))
+    units = sql.select("pr_url").from_("ticket_units").where("ticket_key = ?", key).where_in("repo", repos)
+    query = (
+        sql.select("p.url")
+        .from_("observed_prs p")
+        .join("ticket_units u ON u.pr_url = p.url")
+        .join("tickets t ON t.key = u.ticket_key")
+        .where("((u.ticket_key != ? AND t.branch = ?) OR p.url IN ({}))", key, base, units)
+        .where("p.terminal_observed_at IS NOT NULL")
+        .where("p.observed_at < ?", cutoff)
+        .order_by("p.url")
+    )
+    urls = records.fetch_values(ctx.conn, str, query)
+    if not urls:
+        return
+    tick = None if tick_id is None else db.get_tick(ctx.conn, tick_id)
+    if tick is not None and not tick.dry_run:
+        # Leave time for the next scheduled poll even when polls are farther apart than the grace period.
+        retry_until = now + timedelta(minutes=ctx.config.connect.every_minutes) + observe.TERMINAL_PR_GRACE
+        retry_before = db.format_time(now - TERMINAL_PR_RETRY_SPACING)
+        (
+            records.update(records.ObservedPr)
+            .set(terminal_retry_until=db.format_time(retry_until))
+            .where_in("url", urls)
+            .where("(terminal_retry_until IS NULL OR terminal_retry_until <= ?)", retry_before)
+            .where("observed_at < ?", cutoff)
+            .run(ctx.conn)
+        )
+    raise Refusal("stale", _stale(key, f"the last read of {urls[0]} has aged"))
 
 
 def _check_units(
