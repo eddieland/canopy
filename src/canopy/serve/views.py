@@ -175,7 +175,7 @@ def attention(backend: Backend, ctx: Context) -> list[AttentionItem]:
         row = db.get_ticket(ctx.conn, ticket) if ticket is not None else None
         found.append(
             AttentionItem(
-                id=fingerprint(item.ticket_key, item.reason, item.repo),
+                id=fingerprint(*item.identity),
                 subject=item.subject,
                 ticket_key=ticket,
                 ticket_title=ticket_title(row.title) if row is not None else None,

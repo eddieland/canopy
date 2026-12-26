@@ -154,7 +154,7 @@ def item_fingerprint(item: Item) -> str:
     Returns:
         The fingerprint of its ticket key, reason, and repository.
     """
-    return fingerprint(item.ticket_key, item.reason, item.repo)
+    return fingerprint(*item.identity)
 
 
 def diff(conn: sqlite3.Connection, sink_name: str, items: Sequence[Item], dismissed: Collection[str] = ()) -> Diff:

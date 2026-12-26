@@ -193,6 +193,8 @@ class Client:
         self._ssl: ssl.SSLContext = httpx2.create_ssl_context()
         #: When the rate limit the client was last told of lifts, in seconds since the epoch; 0 for none.
         self._held_until = 0.0
+        #: The delay named on the most recent successful HTTP response, if any.
+        self.retry_after: float | None = None
 
     @property
     def limited_until(self) -> datetime | None:
@@ -365,6 +367,7 @@ class Client:
         text = response.content.decode(errors="replace")
         spent = _spent_for(response)
         if response.is_success:
+            self.retry_after = _retry_after(response)
             if spent is not None:
                 # It answered this one with the last of the quota: the next would be refused.
                 self.hold(spent)

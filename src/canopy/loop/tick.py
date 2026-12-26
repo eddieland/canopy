@@ -702,7 +702,6 @@ def _steps(
     if failure is not None:
         return finish(TickStatus.OVERSEER_FAILED, failure, usage)
 
-    decisions = db.decisions_for_tick(ctx.conn, tick_id)
     prefix = ("dry run; " if dry_run else "") + ("" if overseer else f"{NO_OVERSEER}; ")
     # A duty left undone fails the tick as a missing done line does: closing it `ok` would resolve the items of every
     # ticket it left out (DESIGN §6 step 5). Run once per subject, each run's was checked as it ended (DESIGN §40).
@@ -712,12 +711,13 @@ def _steps(
         failure = f"overseer left duties undone: {'; '.join(undone)}"
         overseer_runs.left_undone(ctx.conn, tick_id, failure)
         return finish(TickStatus.OVERSEER_FAILED, f"{prefix}{failure}", usage)
-    actions = Counter(d.action for d in decisions)
-    counts = ", ".join(f"{action}={n}" for action, n in sorted(actions.items())) or "none"
     # Closing `ok` acknowledges the operator's messages the tick read, so each ticket's conversation says what the tick
     # did about them, in the same transaction: a tick that dies between the two leaves neither (DESIGN §22, Messages).
     # The review items whose text the block showed are marked so with them (DESIGN §30).
     with db.transaction(ctx.conn):
+        _record_connector_failed(ctx, tick_id)
+        actions = Counter(d.action for d in db.decisions_for_tick(ctx.conn, tick_id))
+        counts = ", ".join(f"{action}={n}" for action, n in sorted(actions.items())) or "none"
         if not dry_run:
             _note(ctx, tick_id, rendered, block, overseer=overseer)
         return finish(TickStatus.OK, f"{prefix}{actions.total()} decisions: {counts}", usage)
@@ -1306,7 +1306,6 @@ def _record_harness_items(
     _record_drafts(ctx, tick_id)
     for failed in chore_view.failed_items(ctx.conn, ctx.config, ctx.workspace):
         _harness_item(ctx, tick_id, None, chore_view.FAILED_REASON, failed.detail, chore=failed.chore)
-    _record_connector_failed(ctx, tick_id)
     if archive_unpushed is not None:
         _harness_item(ctx, tick_id, None, archive.REASON, archive_unpushed)
     _record_git_items(ctx, tick_id)
@@ -1405,6 +1404,7 @@ def _harness_item(
     repo: str | None = None,
     chore: str | None = None,
     pr: str | None = None,
+    item: int | None = None,
 ) -> None:
     """Record an attention item the harness raises, marked as its own (DESIGN §37, TRUST_MODEL T5)."""
     action = f"{attention.ACTION_PREFIX}{reason}"
@@ -1417,15 +1417,18 @@ def _harness_item(
         repo=repo,
         chore=chore,
         pr=pr,
+        item=item,
         decider=Decider.HARNESS,
     )
 
 
 def _record_connector_failed(ctx: Context, tick_id: int) -> None:
-    """Record one item for every source whose run this tick read less than it was asked, each named in its detail."""
+    """Record connector failures as the tick closes successfully, including any unreported rate limit."""
     sources = connector_runs.failures(ctx.conn, tick_id)
     if sources:
         _harness_item(ctx, tick_id, None, connector_runs.FAILED_REASON, "; ".join(s.detail for s in sources))
+    for failed in connector_runs.take_rate_limits(ctx.conn):
+        _harness_item(ctx, tick_id, None, connector_runs.FAILED_REASON, failed.detail, item=failed.episode)
 
 
 def _halt(ctx: Context, tick_id: int, log: logs.TickAdapter, *, overseer: bool) -> tuple[TickStatus, str] | None:

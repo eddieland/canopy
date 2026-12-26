@@ -40,9 +40,10 @@ reading it all again. After a poll that read everything, canopy works out what a
 that's something the last tick didn't have, a ticket new to the queue, a new comment, a check gone red, a decision
 canopy would now make itself, the poll ends the wait, still no sooner than `loop.min_gap_minutes`. A poll that reads
 the same world again ends nothing, and neither does an edit to a comment the last tick already had: nobody pays for an
-overseer run to learn that nothing happened. A source that fails ends the wait once, so the tick reads it again and
-tells you if it's still down; after that the loop keeps to its timer until a poll reads everything again, and that poll
-ends the wait too. A [reply from Slack](slack#replying-from-slack) is yours, so it ends the wait like any other.
+overseer run to learn that nothing happened. A source that fails ends the wait once. The tick tries it again if it
+can and tells you if it's still down. When GitHub refuses a read for its rate limit, canopy tells you when it can
+read again and skips that source until then. The loop keeps to its timer until a poll reads everything again, and
+that poll ends the wait too. A [reply from Slack](slack#replying-from-slack) is yours, so it ends the wait like any other.
 
 All of that, one turn of the loop at a time:
 

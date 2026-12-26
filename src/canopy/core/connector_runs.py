@@ -77,6 +77,7 @@ def record(
             refused=json.dumps(dict(sorted(observed.refused.items()))),
             missed=observed.missed,
             stderr=observed.stderr,
+            rate_limit_until=observed.rate_limit_until,
             query_result=None if observed.query_result is None else json.dumps(list(observed.query_result)),
             review_query_result=(
                 None if observed.review_query_result is None else json.dumps(list(observed.review_query_result))
@@ -96,18 +97,19 @@ class Failure:
     source: str
     kind: SourceKind
     detail: str
+    episode: int | None = None
 
 
 def failures(conn: sqlite3.Connection, tick_id: int) -> list[Failure]:
     """The runs tick `tick_id` made that did not read everything they were asked, by source.
 
     Returns:
-        A failure for each such run, its detail naming the source and what it missed, with the tail of its stderr.
+        A failure for each such run, its detail naming the source and what it missed, with the start of its stderr.
     """
     rows = (
         records.select(records.ConnectorRun)
         .where("tick_id = ?", tick_id)
-        .where("status != ?", ConnectorRunStatus.OK)
+        .where("status != ? AND rate_limit_until IS NULL", ConnectorRunStatus.OK)
         .order_by("source, id")
         .all(conn)
     )
@@ -117,6 +119,60 @@ def failures(conn: sqlite3.Connection, tick_id: int) -> list[Failure]:
         if run.stderr and run.stderr not in (run.missed or ""):
             detail += f"; it said: {run.stderr}"
         found.append(Failure(run.source, run.kind, detail))
+    return found
+
+
+def held_until(conn: sqlite3.Connection, kind: SourceKind, source: str, now: str) -> str | None:
+    """Return when this reader's hold lifts, if it still holds."""
+    query = (
+        sql.select("max(limited_until)")
+        .from_("connector_holds")
+        .where(
+            "kind = ? AND source = ? AND limited_until > ?",
+            kind,
+            source,
+            now,
+        )
+    )
+    return records.fetch_value(conn, str, query)
+
+
+def hold(conn: sqlite3.Connection, kind: SourceKind, source: str, *, until: str, stderr: str, started: str) -> None:
+    """Keep a reader's hold and its first refusal, extending an overlapping hold if needed."""
+    with db.transaction(conn):
+        active = (
+            records.select(records.ConnectorHold)
+            .where("kind = ? AND source = ? AND limited_until > ?", kind, source, started)
+            .order_by("limited_until DESC")
+            .limit(1)
+            .one(conn)
+        )
+        if active is None:
+            records.insert(
+                records.ConnectorHold,
+                kind=kind,
+                source=source,
+                limited_until=until,
+                stderr=stderr,
+                reported=False,
+            ).run(conn)
+        elif until > active.limited_until:
+            records.update(records.ConnectorHold).set(limited_until=until).where("id = ?", active.id).run(conn)
+
+
+def take_rate_limits(conn: sqlite3.Connection) -> list[Failure]:
+    """Take each new rate limit once. Call in the transaction that records its attention item.
+
+    Returns:
+        The limits the operator has not been told about.
+    """
+    rows = records.update(records.ConnectorHold).set(reported=True).where("reported = 0").returned(conn)
+    found: list[Failure] = []
+    for row in sorted(rows, key=lambda row: row.id):
+        detail = f"{row.source} ({row.kind}) rate limited until {row.limited_until}"
+        if row.stderr:
+            detail += f"; it said: {row.stderr}"
+        found.append(Failure(row.source, row.kind, detail, episode=row.id))
     return found
 
 
