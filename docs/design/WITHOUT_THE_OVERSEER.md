@@ -15,6 +15,10 @@ harness's `wait` on a stale or unobserved subject is §37's, why config requires
 overseer's definition, which reaches no server but canopy's, §13's. TRUST_MODEL T1, T3, and T6 hold what each lets the
 loop do. What is left here is open.
 
+`canopy latency` measures each kind of run a live tick starts from its recorded ask and from the external events it
+answers, where those times are known. A run can only answer an event the journal knew when the run started. The
+report reads one journal snapshot for all its timings and counts a run once its launch is on record.
+
 ### Open
 
 - Whether `runtime.allow_bash`'s overseer entry, which lets it run commands the operator names, such as a

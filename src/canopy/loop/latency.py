@@ -32,9 +32,10 @@ live tick started in the window, by its start, is counted by its kind: a worker'
 review's draft, or a chore. One the overseer asked for is timed in two legs: from its tick's start to its ask, the
 moment its recorded run was recorded, which is the tick's reads, its own work, and the overseer up to the ask; and from
 the ask to its start. The harness's own record no ask, so they are counted and not timed. An item a tick acted on is
-timed to the start of the first run that tick started on its ticket, a worker's or a review's, and counted under that
-run's kind; one whose tick started none there has no run. Each kind of item counts those a run answered as well, and
-their wait to it, since a comment and a red check do not wait alike.
+timed to the first start on its ticket in that tick at or after the observation, a worker's or a review's, and counted
+under that run's kind. Each kind of item counts those a run answered as well, and their wait to it, since a comment and
+a red check do not wait alike. A start needs a spawned process's PID or a settled start record. All samples come from
+one journal snapshot, even if a tick is recording runs meanwhile.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Final, Literal, assert_never
 
 from canopy.core import db, health, records, spend, sql
-from canopy.core.vocab import RecordedKind, ReviewItem, RunKind
+from canopy.core.vocab import RecordedKind, RecordedStatus, ReviewItem, RunKind
 from canopy.loop import harness
 
 if TYPE_CHECKING:
@@ -412,9 +413,10 @@ def measure(conn: sqlite3.Connection, now: datetime, days: int, by: By | None = 
     """
     start, end = spend.window(now, days)
     since, until = db.format_time(start), db.format_time(end)
-    items = [_measured(conn, item) for item in records.fetch_all(conn, _Item, _items(since, until))]
+    with db.read_snapshot(conn):
+        items = [_measured(conn, item) for item in records.fetch_all(conn, _Item, _items(since, until))]
+        started = records.fetch_all(conn, Started, _started(since, until))
     kinds = tuple(_row(str(kind), [i for i in items if i.kind is kind]) for kind in KINDS)
-    started = records.fetch_all(conn, Started, _started(since, until))
     present = {r.kind for r in started} | {i.run_kind for i in items if i.run_kind is not None}
     runs = tuple(
         _run_row(kind, [r for r in started if r.kind == kind], [i for i in items if i.run_kind == kind])
@@ -516,19 +518,38 @@ def _started(since: str, until: str) -> sql.Select:
     Returns:
         It, of `Started`'s columns, oldest first.
     """
+    return (
+        sql.select(
+            "s.kind AS kind, s.ticket AS ticket, s.started_at AS started_at, s.asked_at AS asked_at, "
+            "t.started_at AS tick_started_at",
+        )
+        .from_("({}) AS s", _run_starts())
+        .join("ticks t ON t.id = s.tick_id")
+        .where("t.dry_run = 0 AND s.started_at >= ? AND s.started_at < ?", since, until)
+        .order_by("s.started_at, s.kind")
+    )
+
+
+def _run_starts() -> sql.Fragment:
+    """The runs whose launch is on record, across workers, reviews, revisions, and chores.
+
+    Returns:
+        The rows shared by the window's starts and the runs that answered events.
+    """
     # A recorded run names the run it started as in its kind's table, so the kind tells the tables apart.
     workers = (
         sql.select(
-            "r.kind AS kind, r.ticket_key AS ticket, r.tick_id AS tick_id, r.started_at AS started_at, "
+            "r.id AS id, r.kind AS kind, r.ticket_key AS ticket, r.tick_id AS tick_id, r.started_at AS started_at, "
             "a.recorded_at AS asked_at",
         )
         .from_("runs r")
         .left_join("recorded_runs a ON a.run_id = r.id AND a.kind = ?", RecordedKind.DISPATCH)
+        .where("(r.pid IS NOT NULL OR a.status = ?)", RecordedStatus.STARTED)
     )
     reviews = (
         sql.select(
-            "CASE WHEN v.revises IS NULL THEN ? ELSE ? END AS kind, v.ticket_key AS ticket, v.tick_id AS tick_id, "
-            "v.started_at AS started_at, a.recorded_at AS asked_at",
+            "v.id, CASE WHEN v.revises IS NULL THEN ? ELSE ? END AS kind, v.ticket_key AS ticket, "
+            "v.tick_id AS tick_id, v.started_at AS started_at, a.recorded_at AS asked_at",
             RecordedKind.REVIEW,
             RecordedKind.REVISION,
         )
@@ -538,26 +559,20 @@ def _started(since: str, until: str) -> sql.Select:
             RecordedKind.REVIEW,
             RecordedKind.REVISION,
         )
+        .where("(v.pid IS NOT NULL OR a.status = ?)", RecordedStatus.STARTED)
     )
     # A chore the operator tried by hand has no tick, so no live tick started it.
     chores = (
         sql.select(
-            "? AS kind, NULL AS ticket, c.tick_id AS tick_id, c.started_at AS started_at, a.recorded_at AS asked_at",
+            "c.id, ? AS kind, NULL AS ticket, c.tick_id AS tick_id, "
+            "c.started_at AS started_at, a.recorded_at AS asked_at",
             RecordedKind.CHORE,
         )
         .from_("chore_runs c")
         .left_join("recorded_runs a ON a.run_id = c.id AND a.kind = ?", RecordedKind.CHORE)
+        .where("(c.pid IS NOT NULL OR a.status = ?)", RecordedStatus.STARTED)
     )
-    return (
-        sql.select(
-            "s.kind AS kind, s.ticket AS ticket, s.started_at AS started_at, s.asked_at AS asked_at, "
-            "t.started_at AS tick_started_at",
-        )
-        .from_("({}) AS s", sql.union(workers, reviews, chores, every=True))
-        .join("ticks t ON t.id = s.tick_id")
-        .where("t.dry_run = 0 AND s.started_at >= ? AND s.started_at < ?", since, until)
-        .order_by("s.started_at, s.kind")
-    )
+    return sql.union(workers, reviews, chores, every=True)
 
 
 def _measured(conn: sqlite3.Connection, item: _Item) -> Item:
@@ -598,7 +613,7 @@ def _measured(conn: sqlite3.Connection, item: _Item) -> Item:
         observed=(had - observed).total_seconds(),
         by_poll=acted.woken_by == POLL,
     )
-    run = records.fetch_one(conn, _Run, _first_run(acted.id, item.ticket))
+    run = records.fetch_one(conn, _Run, _first_run(acted.id, item.ticket, item.observed_at))
     if run is None:
         return found
     return replace(
@@ -610,25 +625,16 @@ def _measured(conn: sqlite3.Connection, item: _Item) -> Item:
     )
 
 
-def _first_run(tick_id: int, ticket: str) -> sql.Select:
-    """The query of the first run tick `tick_id` started on `ticket`: a worker's, or a review or revision of its PR.
+def _first_run(tick_id: int, ticket: str, observed_at: str) -> sql.Select:
+    """The query of the first run tick `tick_id` started on `ticket` after the observation, or at the same time.
 
     Returns:
         It, of `_Run`'s columns, one row at most.
     """
-    workers = sql.select("kind, started_at, id").from_("runs").where("tick_id = ? AND ticket_key = ?", tick_id, ticket)
-    reviews = (
-        sql.select(
-            "CASE WHEN revises IS NULL THEN ? ELSE ? END, started_at, id",
-            RecordedKind.REVIEW,
-            RecordedKind.REVISION,
-        )
-        .from_("review_runs")
-        .where("tick_id = ? AND ticket_key = ?", tick_id, ticket)
-    )
     return (
         sql.select("kind, started_at")
-        .from_("({}) AS s", sql.union(workers, reviews, every=True))
+        .from_("({}) AS s", _run_starts())
+        .where("tick_id = ? AND ticket = ? AND started_at >= ?", tick_id, ticket, observed_at)
         .order_by("started_at, id")
         .limit(1)
     )

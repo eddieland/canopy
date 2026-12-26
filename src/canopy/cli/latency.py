@@ -88,7 +88,8 @@ def cmd_latency(click_ctx: click.Context, *, days: int, by: By | None, as_json: 
     overseer asked for, timed from its ask to the run's start; the harness's own record no ask. Tick to ask is the
     median from the start of the tick each was asked in to its ask: the tick's reads, and the overseer up to the ask.
     Events counts the external events whose acting tick started a run of that kind on their ticket, the first it
-    started there, timed from the event's time at its source, and from observed, to that run's start.
+    started there from the observation onwards. The report times the wait from the event's source time and from the
+    observation, using one journal snapshot throughout.
     """
     ctx = open_context(click_ctx)
     found = latency.measure(ctx.conn, datetime.now(UTC), days, by)
