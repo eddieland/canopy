@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
+from unittest import mock
 
 import pytest
 
@@ -29,6 +30,7 @@ from canopy.core.vocab import (
     RecordedStatus,
     ReviewDraftStatus,
     ReviewItem,
+    ReviewRunStatus,
     RunKind,
 )
 from canopy.loop import harness, latency
@@ -190,6 +192,7 @@ def started(
                 ticket_key=ticket,
                 started_at=started_at,
                 log_path="r.log",
+                pid=1,
                 revises=draft,
                 revises_version=None if draft is None else 1,
             ).run(conn)
@@ -201,6 +204,7 @@ def started(
                 chore="tidy",
                 started_at=started_at,
                 log_path="c.log",
+                pid=1,
             ).run(conn)
         case _:
             recorded = RecordedKind.DISPATCH
@@ -213,6 +217,7 @@ def started(
                 branch="b",
                 started_at=started_at,
                 log_path="w.log",
+                pid=1,
             ).run(conn)
     run_id = db.rowid(run)
     if asked_at is not None:
@@ -541,6 +546,67 @@ def test_an_event_is_timed_to_the_first_run_its_acting_tick_started_on_its_ticke
     assert answered["comment"] == (2, 1, 240.0, 240.0, 180.0)
     assert answered["check_run"] == (1, 1, None, None, 150.0)
     assert (found.total.ran, found.total.run_median, found.total.run_observed_median) == (2, 240.0, 165.0)
+
+
+def test_an_event_is_matched_to_a_start_only_from_its_observation_onwards(conn: sqlite3.Connection) -> None:
+    """An earlier review cannot answer a comment first observed while its worker is being started."""
+    ticket(conn, "PROJ-1", PR)
+    base = NOW - timedelta(hours=2)
+    acting = ticked(conn, at(base, 2), {})
+    started(conn, acting, RecordedKind.REVIEW, at(base, 3), ticket="PROJ-1")
+    commented(conn, "PROJ-1", "c1", at(base, 1), at(base, 4))
+    started(conn, acting, RunKind.RESUME, at(base, 4), ticket="PROJ-1", asked_at=at(base, 3.5))
+    records.insert(
+        records.Decision,
+        tick_id=acting,
+        ticket_key="PROJ-1",
+        action="dispatch:resume",
+        rationale="r",
+        created_at=at(base, 4),
+    ).run(conn)
+
+    [item] = latency.measure(conn, NOW, 7).items
+    assert (item.run_kind, item.to_run, item.to_run_observed) == (RunKind.RESUME, 180, 0)
+
+
+def test_a_start_committed_mid_report_is_visible_to_the_next_report(
+    conn: sqlite3.Connection,
+    canopy_env: CanopyEnv,
+) -> None:
+    """A start committed between the event and run reads enters both tables on the next read."""
+    writer = canopy_env.journal()
+    ticket(conn, "PROJ-1", PR)
+    base = NOW - timedelta(hours=2)
+    commented(conn, "PROJ-1", "c1", at(base, 0), at(base, 1))
+    acting = ticked(conn, at(base, 2), {"PROJ-1": "dispatch:implement"})
+    query = latency._started  # noqa: SLF001 - interleave the write at the second report query
+
+    def starting(since: str, until: str) -> sql.Select:
+        started(writer, acting, RunKind.IMPLEMENT, at(base, 3), ticket="PROJ-1", asked_at=at(base, 2.5))
+        return query(since, until)
+
+    with mock.patch.object(latency, "_started", autospec=True, side_effect=starting):
+        before = latency.measure(conn, NOW, 7)
+    after = latency.measure(conn, NOW, 7)
+    assert run_rows(before) == {"all": (0, 0, None, None, 0, None, None, None)}
+    assert run_rows(after)[RunKind.IMPLEMENT] == (1, 1, 30, 30, 1, 180, 180, 120)
+
+
+def test_a_review_row_that_never_launched_is_not_a_start(conn: sqlite3.Connection) -> None:
+    """A review can record its run before asking the pool for a slot and then be refused."""
+    ticket(conn, "PROJ-1", PR)
+    base = NOW - timedelta(hours=2)
+    commented(conn, "PROJ-1", "c1", at(base, 0), at(base, 1))
+    acting = ticked(conn, at(base, 2), {"PROJ-1": "dispatch:resume"})
+    failed = started(conn, acting, RecordedKind.REVIEW, at(base, 3), ticket="PROJ-1")
+    records.update(records.ReviewRun).set(pid=None, status=ReviewRunStatus.CRASHED).where("id = ?", failed).run(conn)
+    started(conn, acting, RunKind.RESUME, at(base, 4), ticket="PROJ-1", asked_at=at(base, 3.5))
+
+    found = latency.measure(conn, NOW, 7)
+    assert run_rows(found) == {
+        "resume": (1, 1, 30, 30, 1, 240, 240, 180),
+        "all": (1, 1, 30, 30, 1, 240, 240, 180),
+    }
 
 
 def test_the_overseers_dispatch_is_timed_from_its_ask(scenario: Scenario) -> None:

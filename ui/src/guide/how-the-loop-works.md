@@ -106,6 +106,11 @@ Reviews and chores are runs too, of their own kinds, with their own pages: a rev
 reports findings, and a chore is recurring work no ticket asked for. Runs, under [Workspace](/workspace), lists them
 beside the workers; [Pull requests and reviews](pull-requests) and [Chores](chores) cover them.
 
+Run `canopy latency --days 7` before and after an upgrade to compare the median and 90th percentile wait by run kind.
+Ask to start begins when the overseer records the ask. Event to start ends at the first run on that ticket in the
+acting tick that started after canopy observed the event. The report reads one snapshot of confirmed launches even
+while the loop is busy.
+
 ## Phases
 
 Every ticket has a phase, and so does each of its PRs: where it stands, as the overseer last worked it out. A ticket
