@@ -129,7 +129,7 @@ class ConnectorsRun(Model):
     missed: str
     """The harness's words for what it did not read."""
     stderr: str
-    """The start of what the connector wrote to stderr, shown as plain text. Empty when it said nothing."""
+    """An excerpt of what the connector wrote to stderr, shown as plain text. Empty when it said nothing."""
 
 
 class ConnectorsRefusal(Model):

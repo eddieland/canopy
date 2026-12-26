@@ -330,7 +330,7 @@ class ConnectorRun(Row):
     refused: str
     #: The harness's words for what it did not read; None for an `ok` run.
     missed: str | None
-    #: The start of its stderr.
+    #: An excerpt of its stderr.
     stderr: str
     #: The query's result, the keys in order, as a JSON list, when it read the query to the end.
     query_result: str | None

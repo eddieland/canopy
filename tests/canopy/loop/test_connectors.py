@@ -482,15 +482,25 @@ def test_a_cut_off_output_keeps_the_previous_observations_and_the_tick_goes_on(
 def test_a_rate_limited_poll_is_skipped_until_the_journals_hold_lifts(scenario: Scenario, watched: Path) -> None:
     until = db.format_time(db.parse_time(db.now()) + timedelta(minutes=15))
     first = "cannot read the first PR: API rate limit exceeded"
+    cause = "TimeoutError: the connection timed out"
+    traceback = "Traceback (most recent call last):\n" + "    while fetching the repository\n" * 20
+    stderr = f"{first}\n{traceback}{cause}"
     plays(
         watched,
         github={
             "lines": [{"kind": "rate_limit", "until": until}],
             "end": {"prs": []},
-            "stderr": first + "\n" + "host " + "followup" * 50,
+            "stderr": stderr,
         },
     )
     scenario.polls()
+    excerpt = runs(scenario)[-1].stderr
+    assert len(excerpt) <= observe.MAX_STDERR
+    head, tail = excerpt.split("\n...\n")
+    assert head.startswith(first + "\n")
+    assert tail.endswith("\n" + cause)
+    assert stderr[len(head)].isspace()
+    assert stderr[-len(tail) - 1].isspace()
     scenario.polls()
     assert len(asked(watched, "github")) == 1
     skipped = runs(scenario)[-1]
@@ -506,7 +516,7 @@ def test_a_rate_limited_poll_is_skipped_until_the_journals_hold_lifts(scenario: 
         if item.action == "attention:connector_failed"
     ]
     assert f"rate limited until {until}" in item.rationale
-    assert item.rationale.endswith(f"{first}\nhost...")
+    assert item.rationale.endswith(excerpt)
     scenario.tick(*waits(*KEYS))
     assert (None, connector_runs.FAILED_REASON) not in scenario.attention()
     assert len(asked(watched, "github")) == 1
@@ -516,6 +526,18 @@ def test_a_rate_limited_poll_is_skipped_until_the_journals_hold_lifts(scenario: 
     scenario.polls()
     assert len(asked(watched, "github")) == 2
     assert runs(scenario)[-1].status is ConnectorRunStatus.OK
+
+
+def test_an_unbroken_connector_error_keeps_both_ends(scenario: Scenario, watched: Path) -> None:
+    stderr = "a" * observe.MAX_STDERR + "z" * observe.MAX_STDERR
+    plays(watched, github={"end": None, "stderr": stderr})
+    scenario.polls()
+
+    excerpt = runs(scenario)[-1].stderr
+    assert len(excerpt) == observe.MAX_STDERR
+    head, tail = excerpt.split("\n...\n")
+    assert set(head) == {"a"}
+    assert set(tail) == {"z"}
 
 
 def test_a_distant_rate_limit_reset_is_capped_and_the_operator_is_told(scenario: Scenario, watched: Path) -> None:

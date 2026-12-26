@@ -424,8 +424,8 @@ without its `end` line.
 - **Read less than asked by day**: a bar per day, a color per source, `partial` and `failed` together, so a bad day or
   a flapping source shows. Hover a bar for that day's sources; the table folded under it holds the same numbers.
 - **Newest runs that read less than asked**: the latest twenty, each with how it ended, its source, its tick or
-  `poll`, how long it ran, what it missed in canopy's words, and under that the start of what the connector wrote to
-  stderr. The connector's own words are shown as plain text.
+  `poll`, how long it ran, what it missed in canopy's words, and under that what the connector wrote to stderr.
+  Long output shows the beginning and end. The connector's own words are shown as plain text.
 - **Refused lines**: each kind of line canopy turned down, by source, with how many and in how many runs. A refused
   line leaves its subject not read whole, so a kind refused run after run isn't bad luck: it's a connector and canopy
   disagreeing about the contract, and one of them needs an upgrade.

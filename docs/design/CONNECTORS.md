@@ -73,8 +73,7 @@ a tick whose reconcile failed runs none, and a dry run observes as a live tick d
 than it was asked, keeps its previous observations and raises the harness's `connector_failed` (§14), naming what was
 not read, each tick until a run reads everything. A tracker or VCS reader that reports a rate limit in its output
 names when it lifts. The journal bounds the hold, records each skip, and raises one item for the episode
-with the time it lifts and whether the reported reset was capped. The overseer's view of the list leaves these items
-out. The tick goes on:
+with the time it lifts. The overseer's view of the list leaves these items out. The tick goes on:
 what was not read ages until it is stale (below), when the harness waits on it and no dispatch rests on it (§7, §37).
 Open: whether one failed run should raise `connector_failed`, or only one that leaves an observation stale.
 

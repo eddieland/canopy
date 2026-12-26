@@ -106,7 +106,7 @@ def failures(conn: sqlite3.Connection, tick_id: int) -> list[Failure]:
     """The runs tick `tick_id` made that did not read everything they were asked, by source.
 
     Returns:
-        A failure for each such run, its detail naming the source and what it missed, with the start of its stderr.
+        A failure for each such run, its detail naming the source and what it missed, with an excerpt of its stderr.
     """
     rows = (
         records.select(records.ConnectorRun)

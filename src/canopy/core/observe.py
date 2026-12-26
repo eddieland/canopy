@@ -202,7 +202,7 @@ class Observed:
     ignored: int = 0
     #: The harness's words for what the run did not read; None when it read everything asked.
     missed: str | None = None
-    #: The start of its stderr, kept within `MAX_STDERR` at a word boundary.
+    #: Both ends of its stderr, kept within `MAX_STDERR` at word boundaries where possible.
     stderr: str = ""
     #: The query's and the review query's results, in order, when the run read them to the end.
     query_result: Sequence[str] | None = None
@@ -382,7 +382,7 @@ class Printed:
 
     started_at: str
     stdout: str
-    #: The start of its stderr, kept within `MAX_STDERR` at a word boundary.
+    #: Both ends of its stderr, kept within `MAX_STDERR` at word boundaries where possible.
     stderr: str
     #: The seconds it ran.
     seconds: float = 0.0
@@ -418,7 +418,7 @@ def run(runner: procs.Runner, source: Source, request: Request, *, log: logs.Tic
 
 
 def _stderr_excerpt(stderr: str) -> str:
-    """Quote stderr from the start, ending on a whole word within the journal's bound.
+    """Keep the first failure and the final cause from a long stderr within the journal's bound.
 
     Returns:
         The excerpt with an ellipsis when cut.
@@ -426,11 +426,16 @@ def _stderr_excerpt(stderr: str) -> str:
     text = stderr.strip()
     if len(text) <= MAX_STDERR:
         return text
-    end = MAX_STDERR - len("...")
-    prefix = text[:end]
-    if not text[end].isspace() and not prefix[-1].isspace():
-        prefix = "".join(prefix.rsplit(maxsplit=1)[:-1])
-    return prefix.rstrip() + "..."
+    gap = "\n...\n"
+    budget = MAX_STDERR - len(gap)
+    head_size = budget // 2
+    tail_start = len(text) - (budget - head_size)
+    head, tail = text[:head_size], text[tail_start:]
+    if not head[-1].isspace() and not text[head_size].isspace():
+        head = head.rsplit(maxsplit=1)[0]
+    if not tail[0].isspace() and not text[tail_start - 1].isspace():
+        tail = tail.split(maxsplit=1)[-1]
+    return head.rstrip() + gap + tail.lstrip()
 
 
 def failed(
@@ -443,7 +448,7 @@ def failed(
     """Log a run that records nothing.
 
     Returns:
-        The `failed` run, its `missed` saying why, with the start of its stderr.
+        The `failed` run, its `missed` saying why, with an excerpt of its stderr.
     """
     log.warning("connector failed", extra={"reason": why})
     missed = f"{why}: {stderr}" if stderr else why
