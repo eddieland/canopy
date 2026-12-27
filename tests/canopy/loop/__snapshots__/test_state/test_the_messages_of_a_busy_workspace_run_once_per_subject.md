@@ -92,6 +92,7 @@ This tick runs you once for each subject: a ticket, a PR to review, or the due c
           "branch": "agent/PROJ-1-retry",
           "pr_url": "https://example.test/acme/repo/pull/7",
           "phase": "ci_red",
+          "head_reviewed": true,
           "cursors": {
             "ci": 1
           },

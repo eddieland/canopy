@@ -130,6 +130,8 @@ class UnitState(TypedDict):
     branch: str | None
     pr_url: str | None
     phase: str | None
+    #: Repeat the PR's flag beside the recorded phase, which can still say review_pending after the review (#2681).
+    head_reviewed: bool | None
     cursors: dict[str, str | int | None]
     cursor_items: NotRequired[dict[str, str]]
     attempts: dict[str, int]
@@ -350,6 +352,7 @@ def build(
     relabeled = relabeled or {}
     operator_sent = operator_sent or {}
     no_attempts = dict.fromkeys(policy.KINDS, 0)
+    heads = {(p["ticket"], p["url"]): p.get("head_reviewed") for p in reviews["prs"]} if reviews else {}
 
     def unit_summary(key: str, u: records.TicketUnit) -> UnitState:
         name = str(u.repo)
@@ -359,6 +362,7 @@ def build(
             "branch": u.branch,
             "pr_url": u.pr_url,
             "phase": u.phase,
+            "head_reviewed": heads.get((key, u.pr_url)) if u.pr_url is not None else None,
             "cursors": {cursor: getattr(u, column) for cursor, column in db.UNIT_CURSORS.items()},
             "attempts": dict(attempts.get(unit, no_attempts)),
             "ci_cooldown_until": _stamp(ci_cooldowns.get(unit)),
