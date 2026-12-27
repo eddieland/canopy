@@ -8,12 +8,12 @@ model's.
 
 from __future__ import annotations
 
-import json
 from typing import TYPE_CHECKING
 
 from canopy.core import (
     conversation,
     db,
+    exploration_age,
     exploration_brief,
     exploration_budget,
     exploration_items,
@@ -38,6 +38,7 @@ from canopy.serve.views import lines
 if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Mapping
+    from datetime import datetime
 
     from canopy.core.context import Context
 
@@ -54,7 +55,7 @@ def explorations_list(ctx: Context) -> ExplorationList:
     )
 
 
-def exploration_detail(ctx: Context, exploration_id: int) -> ExplorationDetail | None:
+def exploration_detail(ctx: Context, exploration_id: int, now: datetime) -> ExplorationDetail | None:
     """Exploration `exploration_id`, as `canopy show exploration:N` prints it, or None if canopy has none such.
 
     Returns:
@@ -69,14 +70,15 @@ def exploration_detail(ctx: Context, exploration_id: int) -> ExplorationDetail |
     versions = exploration_versions.versions(ctx.conn, exploration_id)
     digest = exploration_versions.digest(ctx.conn, exploration_id)
     answers = explorations.answers_of(ctx.conn, exploration_id)
+    latest = rounds[-1] if rounds else None
     return ExplorationDetail(
         exploration=_summary(ctx.conn, found),
         question=lines(found.question),
         until=lines(found.until) if found.until is not None else None,
         cadence=explorations.cadence(found.every_minutes),
         status_reason=_flat(found.status_reason) if found.status_reason else None,
-        sources=_sources(found, rounds[-1] if rounds else None),
-        brief=_brief(versions[-1]) if versions else None,
+        sources=_sources(found, latest, exploration_age.summaries(ctx.conn, exploration_id, latest, now)),
+        brief=_brief(ctx.conn, versions[-1], now) if versions else None,
         digest=ExplorationDigest(
             since=digest.since,
             version=digest.version,
@@ -89,7 +91,7 @@ def exploration_detail(ctx: Context, exploration_id: int) -> ExplorationDetail |
     )
 
 
-def exploration_brief_at(ctx: Context, exploration_id: int, version: int) -> ExplorationBrief | None:
+def exploration_brief_at(ctx: Context, exploration_id: int, version: int, now: datetime) -> ExplorationBrief | None:
     """Version `version` of exploration `exploration_id`'s brief, rendered, or None if it has none such.
 
     Returns:
@@ -105,7 +107,7 @@ def exploration_brief_at(ctx: Context, exploration_id: int, version: int) -> Exp
     # never an empty brief under its number.
     if found is None or exploration_brief.parse(found.brief_json) is None:
         return None
-    return _brief(found)
+    return _brief(ctx.conn, found, now)
 
 
 def _summary(conn: sqlite3.Connection, found: records.Exploration) -> ExplorationSummary:
@@ -142,12 +144,13 @@ def _leading(row: records.ExplorationBrief) -> str | None:
     return next((_flat(c.title) for c in brief.candidates if c.key == brief.leading), None)
 
 
-def _brief(row: records.ExplorationBrief) -> ExplorationBrief:
+def _brief(conn: sqlite3.Connection, row: records.ExplorationBrief, now: datetime) -> ExplorationBrief:
     brief = exploration_brief.parse(row.brief_json) or exploration_brief.EMPTY
+    ages = exploration_age.citations(conn, row.exploration_id, row.version, brief, now.date())
     return ExplorationBrief(
         version=row.version,
         created_at=db.parse_time(row.created_at),
-        markdown=conversation.printable(exploration_brief.render(brief)),
+        markdown=conversation.printable(exploration_brief.render(brief, ages=ages)),
         size=row.size,
         max_size=exploration_brief.MAX_BRIEF_CHARS,
     )
@@ -203,9 +206,13 @@ def _advice(
     )
 
 
-def _sources(found: records.Exploration, latest: records.ExplorationRound | None) -> list[ExplorationSource]:
+def _sources(
+    found: records.Exploration,
+    latest: records.ExplorationRound | None,
+    summaries: Mapping[str, str],
+) -> list[ExplorationSource]:
     """Return the sources the operator named for `found`, each with what `latest`, its newest round, copied."""
-    copied = _snapshot(latest.sources_json) if latest is not None else {}
+    copied = explorations.snapshot_of(latest)
     shown: list[ExplorationSource] = []
     for source in explorations.sources_of(found):
         copy = copied.get(source.name, {})
@@ -214,6 +221,7 @@ def _sources(found: records.Exploration, latest: records.ExplorationRound | None
             ExplorationSource(
                 name=source.name,
                 path=conversation.printable(source.path),
+                age=summaries.get(source.name),
                 files=_count(copy.get("files")),
                 left_out=_count(copy.get("left_out")),
                 given=_length(copy.get("given")),
@@ -222,17 +230,6 @@ def _sources(found: records.Exploration, latest: records.ExplorationRound | None
             ),
         )
     return shown
-
-
-def _snapshot(text: str) -> dict[str, dict[str, object]]:
-    """Return a round's snapshot of its sources, by each source's name; nothing for text that is no snapshot."""
-    try:
-        entries = json.loads(text)
-    except ValueError:
-        return {}
-    if not isinstance(entries, list):
-        return {}
-    return {str(e["name"]): e for e in entries if isinstance(e, dict) and "name" in e}
 
 
 def _count(value: object) -> int | None:

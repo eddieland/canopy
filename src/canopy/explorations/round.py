@@ -23,6 +23,7 @@ from canopy.core import (
     db,
     dead_runs,
     definitions,
+    exploration_age,
     exploration_result,
     exploration_rounds,
     explorations,
@@ -261,7 +262,9 @@ def _work(
     checkout = project_config.enclosing_checkout(desk)
     if checkout is not None:
         raise SetupError(project_config.enclosed_message(desk, checkout, "an exploration's round"))
-    message = _message(prompt, desk, exploration_rounds.given_of(found))
+    dates = exploration_age.files_of(ctx.conn, found)
+    ages = exploration_age.days_by_file(dates, db.parse_time(found.started_at).date())
+    message = _message(prompt, desk, exploration_rounds.given_of(found), ages)
     snapshot = definitions.ensure(ctx.state_dir, ctx.config)
     rendered = render_command(template, message, snapshot, f"{explorations.PREFIX}{found.exploration_id}")
     argv = sandboxing.wrap(runtime, (), "chore", rendered.argv, snapshot)
@@ -333,14 +336,19 @@ def _work(
     return report, "", None
 
 
-def _message(prompt: str, desk: Path, given: Mapping[str, Mapping[str, str]]) -> str:
+def _message(
+    prompt: str,
+    desk: Path,
+    given: Mapping[str, Mapping[str, str]],
+    ages: Mapping[tuple[str, str], int],
+) -> str:
     """Return a round's whole message, `prompt` and then the text of the files `given`, and remove the copies in `desk`.
 
     Raises:
         SetupError: a copy could not be read, or is not what canopy copied.
     """
     try:
-        section = texts.section(desk, given, result=run_result.tool_name(history.SERVER))
+        section = texts.section(desk, given, ages=ages, result=run_result.tool_name(history.SERVER))
     except (OSError, texts.ChangedError) as e:
         # An error of the system names the file, and a file's name in a source is whatever anyone called it.
         why = (e.strerror or type(e).__name__) if isinstance(e, OSError) else str(e)

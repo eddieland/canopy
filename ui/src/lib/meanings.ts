@@ -59,6 +59,7 @@ export const REASON_MEANINGS: Readonly<Record<string, string>> = {
     exploration_changed:
         'An exploration’s brief leads with another idea, or is more or less sure of it, than when you last read it.',
     exploration_stuck: 'An exploration is stuck, and starts no round until you advise it: reply to it, or stop it.',
+    exploration_source_stale: 'A source has files older than the limit you set. Check the claims that cite it.',
     exploration_ended: 'An exploration concluded, or spent its budget, and you have not read its brief since.',
     canopy_unavailable:
         'The server of the overseer’s tools did not answer, so the overseer did not run: fix the install.',

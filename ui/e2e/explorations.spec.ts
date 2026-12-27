@@ -113,3 +113,12 @@ test('a new exploration has no brief yet, and one canopy has no record of says s
     await page.goto('tasks/explorations/99')
     await expect(page.getByText('canopy has no exploration:99')).toBeVisible()
 })
+
+test('a source shows its age and its reminder, and a citation the age of the file', async ({ page }) => {
+    await page.goto('tasks/explorations/2')
+    await settled(page)
+    const sources = page.getByTestId('exploration-sources')
+    await expect(sources).toContainText('oldest 42d')
+    await expect(sources).toContainText('remind after 30d')
+    await expect(page.getByTestId('exploration-brief')).toContainText('export/timings.md, 42d old')
+})

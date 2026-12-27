@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
@@ -56,6 +56,8 @@ class Turns:
     waited_since: Mapping[tuple[str, str], int]
     #: The last round there was, which a file no round saw has waited since; 0 for none.
     last: int
+    #: First observation of these bytes at this path, including files that waited or a round never reported reading.
+    first_seen: Mapping[tuple[str, str, str], tuple[int, str]] = field(default_factory=dict)
 
     def key(self, source: str, path: str, sha: str) -> tuple[int, int]:
         """Return what orders the file: used least as it is first, then waiting longest.
@@ -126,19 +128,26 @@ def turns_of(conn: sqlite3.Connection, exploration_id: int) -> Turns:
     """Return which files exploration `exploration_id`'s rounds were given, which decides whose turn is next (§47)."""
     used: Counter[tuple[str, str, str]] = Counter()
     waited_since: dict[tuple[str, str], int] = {}
+    first_seen: dict[tuple[str, str, str], tuple[int, str]] = {}
     n = 0
-    for found in explorations.rounds_of(conn, exploration_id):
-        given = given_of(found)
-        for source, files in hashes_of(found).items():
-            for path, sha in files.items():
-                if path in given[source]:
+    query = records.select(records.ExplorationRound).where("exploration_id = ?", exploration_id).order_by("n")
+    for found in records.fetch_each(conn, records.ExplorationRound, query):
+        for source, copied in explorations.snapshot_of(found).items():
+            hashes = copied.get("hashes")
+            if not isinstance(hashes, dict):
+                continue
+            paths = copied.get("given")
+            given = set(paths) if isinstance(paths, list) else set()
+            for path, sha in hashes.items():
+                first_seen.setdefault((source, path, sha), (found.n, found.started_at))
+                if path in given:
                     waited_since[source, path] = found.n
                     if found.outcome not in _NOTHING:
                         used[source, path, sha] += 1
                 else:
                     waited_since.setdefault((source, path), n)
         n = found.n
-    return Turns(used, waited_since, n)
+    return Turns(used, waited_since, n, first_seen)
 
 
 def due(conn: sqlite3.Connection, now: datetime) -> list[records.Exploration]:

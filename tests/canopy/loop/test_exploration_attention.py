@@ -6,7 +6,21 @@ from typing import Final
 from canopy.core import exploration_items, explorations
 from canopy.core.vocab import Confidence, ExplorationStatus
 from canopy.loop import attention
-from tests.canopy.exploration_helpers import FLAT, adopted, brief, candidate, opened
+from tests.canopy.exploration_helpers import (
+    FLAT,
+    QUESTION,
+    adopted,
+    brief,
+    candidate,
+    evidence,
+    opened,
+    reads,
+    refutation,
+    report,
+    revised,
+    run_round,
+    sourced,
+)
 from tests.canopy.helpers import context, messages
 from tests.canopy.scenario_helpers import Scenario
 from tests.conftest import CanopyEnv
@@ -95,3 +109,86 @@ def test_status_says_how_many_explorations_stand_where(scenario: Scenario) -> No
     for n in range(1, 5):
         scenario.operator("stop", f"exploration:{n}")
     assert "Explorations" not in scenario.operator("status").out
+
+
+def test_a_source_ages_over_weeks_and_only_the_operator_s_words_reach_a_sink(
+    scenario: Scenario,
+    tmp_path: Path,
+    notified: Path,
+) -> None:
+    ctx = context(scenario.env)
+    path = "planted-name.md"
+    source = sourced(tmp_path, {path: "planted file"})
+    scenario.operator("exploration", "open", QUESTION, "--source", f"docs={source.path}", "--fresh", "docs=30d")
+    cited = evidence("planted evidence", path)
+    ideas = [
+        candidate("first", against=[cited]),
+        candidate("planted", supports=[cited], against=[cited]),
+        candidate("third"),
+    ]
+    first = brief(leading="planted", candidates=ideas)
+    run_round(ctx, 1, revised(first, reads=reads(path)))
+    scenario.operator("exploration", "brief", REF)
+    scenario.time_passes(hours=30 * 24)
+    scenario.tick()
+    assert messages(notified) == []
+
+    scenario.time_passes(hours=24)
+    scenario.tick()
+    [notice] = messages(notified)
+    assert f"+ {REF} exploration_source_stale: {REF} source docs has material 31d old" in notice
+    assert "Brief v1 cites it in claims 2 (leading), 1." in notice
+    assert "planted" not in notice
+    assert source.path not in notice
+    assert QUESTION not in notice
+    scenario.time_passes(hours=4 * 24)
+    scenario.tick()
+    assert messages(notified) == [notice]
+    assert "oldest 35d" in scenario.operator("show", REF).out
+    printed = scenario.operator("exploration", "brief", REF).out
+    assert "Claim 2. The planted idea" in printed
+    assert f"docs: {path}, 35d old" in printed
+    assert listed(scenario.env) == [(REF, exploration_items.STALE)]
+
+    scenario.operator("exploration", "snooze", REF, "docs=7d")
+    assert "snoozed until" in scenario.operator("show", REF).out
+    scenario.tick()
+    assert f"- {REF} exploration_source_stale" in messages(notified)[1]
+    scenario.time_passes(hours=6 * 24)
+    assert listed(scenario.env) == []
+    scenario.time_passes(hours=24)
+    scenario.tick()
+    assert "42d old" in messages(notified)[2]
+    assert len(explorations.rounds_of(ctx.conn, 1)) == 1
+    # Only a usual round can notice a change. It cannot make an older version's citation any younger.
+    sourced(tmp_path, {path: "new research"})
+    run_round(ctx, 1, report("unchanged", reads=reads(path), refutation=refutation("planted")))
+    assert listed(scenario.env) == []
+    assert "oldest 0d" in scenario.operator("show", REF).out
+    assert "42d old" in scenario.operator("exploration", "brief", REF, "--version", "1").out
+
+
+def test_reminders_of_two_sources_are_independent(scenario: Scenario, tmp_path: Path, notified: Path) -> None:
+    ctx = context(scenario.env)
+    docs = sourced(tmp_path, {"one": "notes"})
+    logs = sourced(tmp_path, {"two": "logs"}, name="logs")
+    explorations.open_(ctx.conn, QUESTION, sources=[docs, logs], fresh=["docs=3d", "logs=5d"])
+    run_round(ctx, 1, report("unchanged"))
+    scenario.time_passes(hours=7 * 24)
+    scenario.tick()
+    [notice] = messages(notified)
+    assert "source docs" in notice
+    assert "source logs" in notice
+    # Replacing limits between ticks must not give a new reminder an old one's identity at the sink.
+    scenario.operator("exploration", "fresh", REF, "docs=off", "logs=off")
+    assert listed(scenario.env) == []
+    scenario.operator("exploration", "fresh", REF, "logs=10d", "docs=3d")
+    scenario.tick()
+    assert "source docs" in messages(notified)[1]
+    scenario.operator("exploration", "snooze", REF, "docs=30d")
+    assert listed(scenario.env) == []
+    sourced(tmp_path, {"one": "Fetched: 2001-01-01"})
+    run_round(ctx, 1, report("unchanged"))
+    [item] = exploration_items.items(ctx.conn)
+    assert "source docs" in item.detail
+    assert len(explorations.rounds_of(ctx.conn, 1)) == 2

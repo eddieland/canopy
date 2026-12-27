@@ -6,7 +6,7 @@ anyone wrote there, so the copy is made in code and bounded (TRUST_MODEL T3): re
 through a link, never a hidden file or one the runtime would read as its config or instructions, each file, each
 source, and the round bounded in files and bytes. What is left out is counted, never named to the agent. The copies
 are removed before the agent starts, and again when the round is settled (`clear`): what the journal remembers of a
-file is its hash.
+file is its hash and dates.
 """
 
 from __future__ import annotations
@@ -16,19 +16,23 @@ import hashlib
 import itertools
 import json
 import os
+import re
 import shutil
 import stat
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from canopy.core import exploration_brief, explorations, memory_text
+from canopy.core.exploration_age import Dates, Files
 from canopy.runtime import project_config
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
 
     from canopy.core import records
+    from canopy.core.exploration_rounds import Turns
     from canopy.runtime.implementation import Version
 
 #: The most bytes of one file canopy copies: a larger file is left out, never cut.
@@ -76,6 +80,8 @@ class Copied:
     problem: str | None
     #: The paths of `files` past `MAX_TEXT_BYTES` alone, which were hashed and not copied.
     too_large: Collection[str] = frozenset()
+    #: Modification and claimed fetch dates from the same open file whose bytes were hashed.
+    origins: Mapping[str, tuple[str | None, str | None]] = field(default_factory=dict)
 
     @property
     def digest(self) -> str:
@@ -109,7 +115,28 @@ class Snapshot:
         """Return why each source could not be read, or holds nothing canopy copies, in canopy's words."""
         return "; ".join(f"{s.name}: {s.problem or 'it holds no file canopy copies'}" for s in self.sources)
 
-    def to_json(self, *, given: Collection[tuple[str, str]], too_large: Collection[tuple[str, str]]) -> str:
+    def dates(self, turns: Turns, started_at: str) -> dict[tuple[str, str], Dates]:
+        """Return each file's dates, including files the round has no room to read."""
+        files: dict[tuple[str, str], Dates] = {}
+        for source in self.sources:
+            for path, sha in source.files.items():
+                first, seen = turns.first_seen.get((source.name, path, sha), (turns.last + 1, started_at))
+                modified, fetched = source.origins[path]
+                files[source.name, path] = Dates(
+                    first,
+                    seen,
+                    modified,
+                    fetched if fetched and fetched <= seen[:10] else None,
+                )
+        return files
+
+    def to_json(
+        self,
+        *,
+        dates: Files,
+        given: Collection[tuple[str, str]],
+        too_large: Collection[tuple[str, str]],
+    ) -> str:
         """Write it as the journal keeps a round's snapshot (`exploration_rounds.sources_json`).
 
         `given` is each file whose text the round's message holds, and `too_large` each no message could, as a source's
@@ -117,7 +144,8 @@ class Snapshot:
 
         Returns:
             A JSON array with, for each source, its `name`, `digest`, the count of its `files`, its `bytes`, its
-            `left_out`, its `problem`, `hashes`, each file's sha256 by its path, and the paths `given` and `too_large`.
+            `left_out`, its `problem`, `hashes`, each file's sha256 by its path, and the paths `given` and `too_large`,
+            and the files' dates.
         """
         return json.dumps(
             [
@@ -129,6 +157,7 @@ class Snapshot:
                     "left_out": s.left_out,
                     "problem": s.problem,
                     "hashes": dict(sorted(s.files.items())),
+                    "dates": {path: dates[s.name, path].stored() for path in s.files},
                     "given": sorted(path for path in s.files if (s.name, path) in given),
                     "too_large": sorted(path for path in s.files if (s.name, path) in too_large),
                 }
@@ -253,6 +282,7 @@ class _Taken:
     """What was copied of one source so far."""
 
     files: dict[str, str] = field(default_factory=dict)
+    origins: dict[str, tuple[str | None, str | None]] = field(default_factory=dict)
     too_large: set[str] = field(default_factory=set)
     bytes: int = 0
     left_out: int = 0
@@ -261,7 +291,15 @@ class _Taken:
 def _copy_source(source: explorations.Source, into: Path, budget: _Budget) -> Copied:
     taken = _Taken()
     problem = _copy_root(Path(source.path), into, taken, budget)
-    return Copied(source.name, taken.files, taken.bytes, taken.left_out, problem, frozenset(taken.too_large))
+    return Copied(
+        source.name,
+        taken.files,
+        taken.bytes,
+        taken.left_out,
+        problem,
+        frozenset(taken.too_large),
+        taken.origins,
+    )
 
 
 def _copy_root(path: Path, into: Path, taken: _Taken, budget: _Budget) -> str | None:  # noqa: PLR0911  (a reason each)
@@ -431,7 +469,20 @@ def _read(fd: int, name: str, rel: str, taken: _Taken, budget: _Budget) -> bytes
         raw.decode("utf-8")
     except UnicodeDecodeError:
         return None
+    modified = None
+    with contextlib.suppress(OverflowError, OSError, ValueError):
+        modified = datetime.fromtimestamp(found.st_mtime, UTC).date().isoformat()
+    taken.origins[rel] = modified, _fetched(raw)
     return raw
+
+
+def _fetched(raw: bytes) -> str | None:
+    """Return only a valid date from an exact first line, never any of an untrusted line's other text."""
+    match = re.match(rb"Fetched: ([0-9]{4}-[0-9]{2}-[0-9]{2})(?:\r?\n|\Z)", raw)
+    if match:
+        with contextlib.suppress(ValueError):
+            return date.fromisoformat(match[1].decode("ascii")).isoformat()
+    return None
 
 
 def _citable(rel: str) -> bool:

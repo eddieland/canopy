@@ -66,6 +66,7 @@ def choose(
     desk: Path,
     *,
     turns: Turns,
+    ages: Mapping[tuple[str, str], int],
     advice: str,
 ) -> Chosen:
     """Choose the files of `snapshot`, whose copies `desk` holds, that the round's message is to hold.
@@ -74,6 +75,7 @@ def choose(
         snapshot: The round's sources, as copied.
         desk: Where the copies are.
         turns: What the earlier rounds were given.
+        ages: Each copied file's age in days at the start of the round.
         advice: The operator's advice the round answers: a file it names by its path goes first (`_unnamed`).
 
     Returns:
@@ -96,7 +98,7 @@ def choose(
     given: set[tuple[str, str]] = set()
     too_large = {(source.name, path) for source in snapshot.sources for path in source.too_large}
     for *_, name, path, sha in sorted(order):
-        needs = _size(name, path, _copy(desk, name, path, sha))
+        needs = _size(name, path, _copy(desk, name, path, sha), ages[name, path])
         if needs > sources.MAX_TEXT_BYTES:
             too_large.add((name, path))
         elif needs <= room:
@@ -118,12 +120,19 @@ def _unnamed(name: str, path: str, advice: str) -> int:
     return 0 if re.fullmatch(r"\S*\w[./]\w\S*", path) else 1
 
 
-def section(desk: Path, given: Mapping[str, Mapping[str, str]], *, result: str) -> str:
+def section(
+    desk: Path,
+    given: Mapping[str, Mapping[str, str]],
+    *,
+    ages: Mapping[tuple[str, str], int],
+    result: str,
+) -> str:
     """Return the end of a round's message: the text of the files `given`, read from the copies in `desk`.
 
     Args:
         desk: Where the copies are.
         given: The files the round is given, by source, each path with the sha256 canopy copied it with.
+        ages: The same ages in days that `choose` counted against the bound.
         result: The name of the tool the round reports with.
 
     Raises:
@@ -131,7 +140,7 @@ def section(desk: Path, given: Mapping[str, Mapping[str, str]], *, result: str) 
         ChangedError: a copy is not what canopy copied.
     """
     files = [
-        _marked(name, path, _copy(desk, name, path, sha))
+        _marked(name, path, _copy(desk, name, path, sha), ages[name, path])
         for name, paths in given.items()
         for path, sha in sorted(paths.items())
     ]
@@ -150,19 +159,19 @@ def _copy(desk: Path, name: str, path: str, sha: str) -> bytes:
     return raw
 
 
-def _marked(name: str, path: str, raw: bytes) -> str:
+def _marked(name: str, path: str, raw: bytes, days: int) -> str:
     """Return the file `path` of source `name` as a message holds it: a line that names it, then its marked text."""
-    named = json.dumps({"source": name, "path": path}, ensure_ascii=False)
+    named = json.dumps({"source": name, "path": path, "days": days}, ensure_ascii=False, separators=(",", ":"))
     text = quoted(raw.decode("utf-8").replace("\r\n", "\n"), MARK)
     return f"{named}\n{text}\n"
 
 
-def _size(name: str, path: str, raw: bytes) -> int:
+def _size(name: str, path: str, raw: bytes, days: int) -> int:
     """Return how many bytes of a message the file `path` of source `name` takes, with what stands before the next.
 
     Exactly, for a file sized too small would be told as waiting for a round that never comes. Marking is slow, and most
     of a large source waits, so a file without a character `_marked` changes is counted and not marked.
     """
     if shows_as_written(raw.replace(b"\n", b"").replace(b"\t", b"").decode("utf-8")):
-        return len(_marked(name, path, b"").encode()) + len(raw) + len(MARK) * raw.count(b"\n") + len(_BETWEEN)
-    return len(_marked(name, path, raw).encode()) + len(_BETWEEN)
+        return len(_marked(name, path, b"", days).encode()) + len(raw) + len(MARK) * raw.count(b"\n") + len(_BETWEEN)
+    return len(_marked(name, path, raw, days).encode()) + len(_BETWEEN)

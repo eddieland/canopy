@@ -535,6 +535,13 @@ def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str]) ->
     """Insert the explorations, each one's rounds with their runs, its brief's versions, its reads, and its advice."""
     for exploration in _EXPLORATIONS:
         _seed(conn, state_dir, at, exploration)
+    records.insert(
+        records.ExplorationFreshness,
+        exploration_id=STUCK,
+        source="runbooks",
+        days=30,
+        set_at=at(-10 * _DAY),
+    ).run(conn)
 
 
 def _seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], e: _Exploration) -> None:
@@ -645,7 +652,7 @@ def _round(
     )
     [ran] = run.returned(conn)
     copied = e.copied or {}
-    sources = [
+    sources: list[dict[str, object]] = [
         {
             "name": name,
             "digest": f"{e.id:02x}{n:02x}" * 16,
@@ -659,6 +666,16 @@ def _round(
         }
         for name in e.sources
     ]
+    # The runbooks carry dates. The other explorations have older snapshots with counts alone.
+    if e.id == STUCK:
+        seen = at(e.rounds[0].started)[:10]
+        paths = ["export/timings.md", *(f"file-{i}.md" for i in range(1, 12))]
+        sources[0].update(
+            given=paths,
+            hashes={path: f"{i:02x}" * 32 for i, path in enumerate(paths, 1)},
+            dates={path: {"first": 1, "modified": seen, "fetched": at(-42 * _DAY)[:10]} for path in paths},
+            digest="ab" * 32,
+        )
     insert = records.insert(
         records.ExplorationRound,
         exploration_id=e.id,

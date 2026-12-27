@@ -384,7 +384,8 @@ Controls:
 - An exploration (DESIGN §47, ROADMAP M78) is authorized by its opening, written only through `core/explorations.py`
   by `canopy exploration open` in the operator's shell, refused as `inside_run` when `CANOPY_TICK_ID` or
   `CANOPY_RUN_ID` is set; it names paths on the operator's machine, so no other channel opens one, and the function
-  that records one takes no channel. Its advice, `canopy reply exploration:N`, a change of its budget, `canopy stop
+  that records one takes no channel. Only the operator's shell can set, clear or snooze a source reminder, under
+  the same guard. Its advice, `canopy reply exploration:N`, a change of its budget, `canopy stop
   exploration:N`, and the mark that the operator read its brief, which an agent could otherwise set to hide a change
   of view, are the operator's alone as well, each refused as `inside_run`. Advice, the mark, and a stop also come
   from the web UI behind the listener secret (T8), which opens none and changes no budget. Its question, its stopping
@@ -1163,8 +1164,10 @@ Controls:
   and writes nothing. So what a round read leaves the machine by one way, to the model provider, which is sent its whole
   message (§7); the runtime keeps that message in its session, as it keeps every run's, while canopy keeps the prompt
   without the sources' text. canopy itself sends the brief, its versions, and what was read to no tracker, PR, or sink,
-  and an attention item names the exploration and what canopy counted, never its question or a round's words. A chore
-  the operator lets read canopy's reports reads a round's page as it does any run's.
+  and an item names the exploration and what canopy counted. A reminder can include the operator's source name,
+  age and claim numbers, never a path, question, key, title or words from a file or round. A file's first-line
+  `Fetched: YYYY-MM-DD` can only increase its computed age. It cannot trigger a fetch, tool or round. A chore the
+  operator lets read canopy's reports reads a round's page as it does any run's.
 - Every session's title (DESIGN §13): while the private `sessions.search` is `titles`, the journal keeps the title of
   every session the runtime keeps, as it keeps their spend: private tickets' runs' and the operator's own, in any
   directory, among them. Only the operator reads them: `canopy sessions` refuses inside a tick or a run, the web UI

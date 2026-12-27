@@ -273,13 +273,14 @@ describe('ExplorationSources', () => {
                 sources={[
                     notes,
                     tickets,
-                    { ...notes, name: 'dumps', files: 0, left_out: 0, problem: 'nothing is at the path' },
+                    { ...notes, name: 'dumps', age: null, files: 0, left_out: 0, problem: 'nothing is at the path' },
                 ]}
             />,
         )
         expect(
             screen.getByText('38 files, 2 left out, 21 given to the last round, 1 too large for any round'),
         ).toBeTruthy()
+        expect(screen.getByText(/oldest 42d, first seen .*file says fetched 2026-08-27/u)).toBeTruthy()
         expect(screen.getByText('not copied yet')).toBeTruthy()
         expect(screen.getByText('not read: nothing is at the path')).toBeTruthy()
     })

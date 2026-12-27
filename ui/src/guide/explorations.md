@@ -85,3 +85,9 @@ it left out (hidden files, anything that isn't text, anything past a bound). A r
 with a larger source the line also says how many files the last round was given; the rest take their turn in later
 rounds, and a waiting file you name by its path in your advice goes first. A file too large for any round is counted as
 that: split it if it matters. A source canopy couldn't read says why.
+
+The age beside a source is its oldest file's, in days since canopy first saw those bytes or an earlier first line
+`Fetched: YYYY-MM-DD`. A checkout can reset the modification date. Each citation shows how old the evidence is today.
+Use `canopy exploration fresh exploration:N notes=30d` for a reminder when a file passes 30 days. Put it off with
+`canopy exploration snooze exploration:N notes=7d`, or clear the limit with
+`canopy exploration fresh exploration:N notes=off`.
