@@ -4,14 +4,18 @@ import inspect
 import math
 import sqlite3
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Final
 
 import pytest
 
-from canopy.core import conversation, exploration_budget, explorations, records
+from canopy.core import conversation, db, exploration_budget, exploration_rounds, explorations, records
 from canopy.core.vocab import ExplorationStatus, RoundOutcome
+from canopy.infra import resources
 from tests.canopy.exploration_helpers import FLAT, NOTES, QUESTION, a_round, a_version, advised, answered, opened
-from tests.canopy.helpers import in_run, in_tick, present
+from tests.canopy.helpers import in_run, in_tick, journal_at, present
+from tests.conftest import Journals
 
 REF: Final = conversation.Ref(conversation.EXPLORATION, "1")
 #: A character that hides text from a person who reads it: a zero-width space.
@@ -28,6 +32,7 @@ def rows(conn: sqlite3.Connection) -> int:
     """How many rows the exploration tables hold, the operator's advice among them."""
     tables = (
         records.Exploration,
+        records.ExplorationChange,
         records.ExplorationRound,
         records.ExplorationBrief,
         records.ExplorationRead,
@@ -150,6 +155,12 @@ def test_an_exploration_canopy_cannot_keep_is_refused_and_not_recorded(
     with pytest.raises(conversation.Refused, match=refusal):
         explorations.open_(conn, **asked)
     assert explorations.every(conn) == []
+    if "question" in given or "until" in given:
+        before = opened(conn)
+        with pytest.raises(conversation.Refused, match=refusal):
+            explorations.edit(conn, before.id, **given)
+        assert explorations.every(conn) == [before]
+        assert explorations.changes(before.id).all(conn) == []
 
 
 def test_only_the_operator_opens_an_exploration(conn: sqlite3.Connection) -> None:
@@ -159,6 +170,55 @@ def test_only_the_operator_opens_an_exploration(conn: sqlite3.Connection) -> Non
     with in_tick(conn), pytest.raises(conversation.Refused, match="inside_run"):
         opened(conn)
     assert explorations.every(conn) == []
+
+
+def test_only_the_operator_can_edit_and_a_stop_is_final(conn: sqlite3.Connection) -> None:
+    before = opened(conn)
+    assert "channel" not in inspect.signature(explorations.edit).parameters
+    with in_run(7), pytest.raises(conversation.Refused, match="inside_run"):
+        explorations.edit(conn, 1, question="What else?")
+    with in_tick(conn), pytest.raises(conversation.Refused, match="inside_run"):
+        explorations.edit(conn, 1, until="Now.")
+    assert explorations.every(conn) == [before]
+    stopped = explorations.stop(conn, 1)
+    with pytest.raises(conversation.Refused, match="stopped"):
+        explorations.edit(conn, 1, question="Why?")
+    assert explorations.every(conn) == [stopped.exploration]
+    assert explorations.changes(1).all(conn) == []
+
+
+@pytest.mark.parametrize("status", [ExplorationStatus.STUCK, ExplorationStatus.DONE])
+def test_an_edit_reopens_within_budget_only(conn: sqlite3.Connection, status: ExplorationStatus) -> None:
+    opened(conn, max_cost_usd=1)
+    a_round(conn, 1, cost_usd=0.5)
+    explorations.set_status(conn, 1, status, "ended")
+    changed = explorations.edit(conn, 1, until="A cause is known.")
+    assert (changed.status, changed.status_reason) == (ExplorationStatus.OPEN, None)
+    assert exploration_rounds.due(conn, datetime.now(UTC)) == [changed]
+    a_round(conn, 1, cost_usd=0.5)
+    explorations.set_status(conn, 1, status, "ended")
+    assert explorations.edit(conn, 1, clear_until=True).status is ExplorationStatus.SPENT
+    assert explorations.edit(conn, 1, question="Which cause?").status is ExplorationStatus.SPENT
+    assert exploration_rounds.due(conn, datetime.now(UTC)) == []
+    raised = explorations.set_budget(conn, 1, max_cost_usd=2)
+    assert exploration_rounds.due(conn, datetime.now(UTC)) == [raised.exploration]
+
+
+def test_an_open_exploration_keeps_its_schedule_across_the_upgrade(journals: Journals, tmp_path: Path) -> None:
+    conn = journal_at(journals, tmp_path, 64)
+    before = opened(conn)
+    last = a_round(conn, 1, cost_usd=0.5)
+    a_version(conn, last)
+    rounds = explorations.rounds_of(conn, 1)
+    db.migrate(conn, resources.migrations_dir())
+    assert explorations.every(conn) == [before]
+    assert explorations.rounds_of(conn, 1) == rounds
+    assert explorations.newest_version(conn, 1) == 1
+    assert exploration_rounds.due(conn, datetime.now(UTC)) == []
+    assert explorations.changes(1).all(conn) == []
+    changed = explorations.edit(conn, 1, question="Why now?")
+    assert present(explorations.change_after(conn, 1, 1)).question_was == before.question
+    assert exploration_rounds.due(conn, datetime.now(UTC)) == [changed]
 
 
 @pytest.mark.parametrize(

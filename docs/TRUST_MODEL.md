@@ -384,16 +384,16 @@ Controls:
 - An exploration (DESIGN §47, ROADMAP M78) is authorized by its opening, written only through `core/explorations.py`
   by `canopy exploration open` in the operator's shell, refused as `inside_run` when `CANOPY_TICK_ID` or
   `CANOPY_RUN_ID` is set; it names paths on the operator's machine, so no other channel opens one, and the function
-  that records one takes no channel. Only the operator's shell can set, clear or snooze a source reminder, under
-  the same guard. Its advice, `canopy reply exploration:N`, a change of its budget, `canopy stop
+  that records one takes no channel. Only the operator's shell can edit the question or stopping rule or set, clear
+  or snooze a source reminder under the same guard. Advice, `canopy reply exploration:N`, a budget change, `canopy stop
   exploration:N`, and the mark that the operator read its brief, which an agent could otherwise set to hide a change
   of view, are the operator's alone as well, each refused as `inside_run`. Advice, the mark, and a stop also come
   from the web UI behind the listener secret (T8), which opens none and changes no budget. Its question, its stopping
-  rule, and the advice are the operator's instructions; nothing else about one is. Advice opens again one that is
+  rule, and the advice are the operator's instructions. Old wording is data. Advice or an edit reopens one that is
   stuck or done, and only within its budget: one whose rounds have used the budget up is left spent until the
   operator raises it.
-  The `act` tool (above) reaches the advice and the stop, as it does any reply and stop, and neither the opening nor
-  the budget; its residual holds here too, so an agent the operator lets call it unasked can stop an exploration, or
+  The `act` tool (above) reaches advice and stop only, as it does any reply and stop.
+  Its residual holds here too, so an agent the operator lets call it unasked can stop an exploration, or
   advise one as the operator, which opens it again within its budget. An exploration never reaches the overseer, so
   no tracker or PR text reaches one through it.
   Everything a round reads is data, and its prompt says so: the sources, which hold whatever anyone wrote into the
@@ -658,7 +658,7 @@ Controls in code, not prompts:
   reported before their agent made a tool call or spent anything, on two tickets or more, every dispatch is refused
   until `policy.outage_hold_minutes` after the newest, and until the one run let through after it gets to work, its first
   tool call or cost. It only refuses; `canopy grant` does not lift it. It holds no review, chore, task, epic plan, or
-  exploration's round: three rounds in a row that fail leave the exploration stuck until the operator replies.
+  exploration's round: three rounds in a row that fail leave the exploration stuck until the operator replies or edits.
 - Resumes: one limit per unit, `policy.max_resume_attempts` (6 by default), counts every `resume`, whatever its
   reasons, and every `fix-ci` run from before a resume fixed CI, with their grants (DESIGN §8, D030). The CI cooldown
   holds a `resume` whose only reason is `ci`, so a PR that keeps going red still gets one run per cooldown window; one
@@ -724,13 +724,13 @@ Controls in code, not prompts:
   run; at most `capacity.max_explorations` rounds at once (0 by default, which starts none; the key is private, T7, so
   no repository's file sets it), within `capacity.max_chores`; each with a timeout in code and within
   `runtime.max_run_cost_usd` where the operator set it (unset by default). A round starts no sooner than the
-  exploration's time between rounds after the last one started, which has a floor in code, unless the operator advised
+  time between rounds after the last start, which has a floor in code, unless the operator advised or edited it
   since; and never once its rounds reach its bound in rounds (20 unless the operator says, 500 at most) or their
   recorded cost its bound in dollars, which holds only where the operator gave one. The bounds are checked when a round
   would start, so spend passes the dollar bound by at most one round's; a round that reported no cost still counts as a
   round, so the bound in rounds always holds. Only the operator raises a bound. A run of rounds that bring nothing new,
   a failed or refused round among them, leaves the exploration stuck, and a stuck one starts no round until the operator
-  replies, so a source that makes every round fail costs a few rounds a reply. Before a round canopy copies its sources
+  replies or edits it, so a broken source costs a few rounds per intervention. canopy copies sources
   in code: regular files of UTF-8 text only, never through a link, in a source or on the way to it, never a hidden file
   or one the runtime would read as its config or instructions, each file, each source, and the round bounded in files
   and bytes, and what is left out counted. The text of the copies a round's message holds is bounded in bytes too, a
@@ -1592,7 +1592,7 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
 - Run a chore more often than its `every_minutes`, or more than `capacity.max_chores` chore runs at once, but for a
   try the operator starts from the shell or the web UI (DESIGN §19).
 - Start an exploration's round past its budget, beyond `capacity.max_explorations` rounds at once, or sooner than its
-  time between rounds unless the operator advised since; or open one, take advice for one, reopen one, or raise its
+  time between rounds unless the operator advised or edited it since; or open, edit, advise, reopen, or raise its
   budget on any word but the operator's (DESIGN §47).
 - Listen on a wildcard or public address, or serve journal data or take the operator's input without the operator's
   listener secret (T8). The web UI's own files, which hold no data, are served to sign in.

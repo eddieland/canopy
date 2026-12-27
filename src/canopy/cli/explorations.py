@@ -1,6 +1,6 @@
 """`canopy exploration`: the operator's explorations (DESIGN §47), and how `show`, `reply`, and `stop` treat one.
 
-Opening one and setting its budget write through `canopy.core.explorations`, and advice through
+Opening one, editing it and setting its budget write through `canopy.core.explorations`, and advice through
 `canopy.core.conversation`, each refusing inside canopy's own ticks and runs (`inside_run`): only the operator hands
 canopy a question, its sources, its budget, or their advice on it.
 """
@@ -33,7 +33,7 @@ from canopy.infra import logs
 from canopy.infra.text import one_line, printable
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from canopy.core import records
     from canopy.core.context import Context
@@ -122,6 +122,48 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
     click.echo(f"{_ref(opened.id)} opened: {_pace(opened)}, reading {names}.")
     if ctx.config.capacity.max_explorations == 0:
         click.echo("capacity.max_explorations is 0, so no tick starts a round until you raise it.")
+    return 0
+
+
+@exploration_group.command("edit")
+@click.argument("ref")
+@click.option("--question", metavar="TEXT", help="Replace the question. Use - to read it from stdin.")
+@click.option("--until", metavar="TEXT", help="Replace the stopping rule.")
+@click.option("--clear-until", is_flag=True, help="Remove the stopping rule.")
+@click.pass_context
+def cmd_exploration_edit(
+    click_ctx: click.Context,
+    ref: str,
+    question: str | None,
+    until: str | None,
+    *,
+    clear_until: bool,
+) -> int:
+    """Change the question, stopping rule or both on exploration:N. Show keeps the earlier wording.
+
+    Like advice, this makes a round due within the same budget and reopens stuck or done work. A running
+    round finishes on its old wording. A stop is final.
+    """
+    exploration_id = _exploration(ref, "edit")
+    try:
+        conversation.check_operator()
+        ctx = open_context(click_ctx)
+        found = explorations.edit(
+            ctx.conn,
+            exploration_id,
+            question=sys.stdin.read() if question == "-" else question,
+            until=until,
+            clear_until=clear_until,
+        )
+    except conversation.Refused as r:
+        raise CliError(f"exploration edit refused ({r.guard}): {r.reason}") from None
+    click.echo(f"{_ref(found.id)} edited. Its rounds, brief and budget stay.")
+    if found.status is ExplorationStatus.SPENT:
+        click.echo("Its budget is spent. The new wording waits until you raise the budget.")
+    elif running := explorations.running_round(ctx.conn, found.id):
+        click.echo(f"Round {running.n} finishes on the old wording. The next round is due right after it.")
+    else:
+        click.echo("A round is due now on the new wording.")
     return 0
 
 
@@ -257,7 +299,9 @@ def show(ctx: Context, exploration_id: int) -> None:
     Raises:
         CliError: canopy has no such exploration.
     """
-    found = explorations.get(ctx.conn, exploration_id)
+    with db.read_snapshot(ctx.conn):
+        found = explorations.get(ctx.conn, exploration_id)
+        changes = explorations.changes(exploration_id).all(ctx.conn)
     if found is None:
         raise CliError(f"canopy has no {_ref(exploration_id)}")
     click.echo(f"{_ref(found.id)}: {found.status}, opened {age(found.opened_at)} ago via {found.channel}")
@@ -269,9 +313,7 @@ def show(ctx: Context, exploration_id: int) -> None:
     version = explorations.newest_version(ctx.conn, found.id)
     read = f"you have read version {found.seen_version}" if found.seen_version else "you have read none"
     click.echo(f"  brief at version {version}; {read}" if version else "  no brief yet")
-    _show_text("Question", found.question)
-    if found.until is not None:
-        _show_text("Done when", found.until)
+    _show_wording(found, changes)
     digest = exploration_versions.digest(ctx.conn, found.id)
     if digest.version > digest.since and digest.lines:
         click.echo(f"\nNew since you last read (version {digest.since} -> {digest.version}):")
@@ -425,6 +467,23 @@ def _budget(found: records.Exploration, used: exploration_budget.Spent) -> str:
     if used.priced < used.rounds:
         said += f" ({used.priced} of its rounds reported a cost)"
     return said
+
+
+def _show_wording(found: records.Exploration, changes: Sequence[records.ExplorationChange]) -> None:
+    if changes:
+        click.echo(f"\nCurrent wording since {changes[-1].changed_at}")
+    _show_text("Question", found.question)
+    if found.until is not None:
+        _show_text("Done when", found.until)
+    elif changes:
+        _show_text("Done when", "(no stopping rule)")
+    since = found.opened_at
+    for change in changes:
+        when = f"after round {change.after_round} started" if change.after_round else "before the first round"
+        click.echo(f"\nPrevious wording from {since} to {change.changed_at} (changed {when})")
+        _show_text("Question", change.question_was)
+        _show_text("Done when", change.until_was or "(no stopping rule)")
+        since = change.changed_at
 
 
 def _show_text(heading: str, text: str) -> None:

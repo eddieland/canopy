@@ -46,6 +46,8 @@ Each in its own PRs, in order, and each used before the next is built.
 - **Stage 1, the core loop.** Off by default.
   - `canopy exploration open QUESTION --source NAME=PATH ...`, with `--every`, `--rounds`, `--usd`, and `--until`;
     `list`, `brief`, and `budget`; and `canopy show`, `reply`, and `stop` on `exploration:N`.
+  - Shell-only `edit` changes the question or stopping rule in place. Show dates every wording. Like advice, an
+    edit makes the next round due within budget, with the old wording as context and the same brief rules.
   - A source is a file or a directory of plain text. canopy copies each, bounded, into the exploration's
     directory before a round, puts the copies' text into the round's message, within a bound, marked as somebody
     else's, removes the copies, and keeps what was read by content.
@@ -86,14 +88,14 @@ round counts within it.
 what it lets the loop do: run an agent with no tool but its result, on a prompt canopy writes from the operator's
 question and the text of files the operator named, no more often than they said, and keep what it reports.
 
-- T1: the opening, the advice, a budget, a stop, and the mark that the operator read a brief are the operator's,
+- T1: the opening, an edit, advice, a budget, a stop, and the mark that the operator read a brief are the operator's,
   written only by a channel that authenticated the operator, refused inside a tick or a run; the opening from the
   shell alone, since it names paths on the operator's machine. Sources, the brief, and what earlier rounds reported
   are data, and a round's prompt says so. A source can steer a round, and what a steered round writes into the
   brief is read by later rounds; the rules bound it, the versions show it, and the operator's reading of the brief
   is the gate, since nothing in a brief is acted on without the operator's act.
 - T3: a round starts only from a live tick, in code; one per exploration, at most `capacity.max_explorations` at
-  once, within `capacity.max_chores`; no sooner than its time between rounds unless the operator advised; never
+  once, within `capacity.max_chores`; no sooner than its interval unless the operator advised or edited it; never
   once the bounds in rounds and dollars are reached, which only the operator raises, so spend passes the dollar
   bound by at most one round's. A round's own report can end rounds sooner and nothing more.
 - T6: a round reaches no tool but its result: its definition denies every other by one rule, whatever the operator's

@@ -154,7 +154,7 @@ def due(conn: sqlite3.Connection, now: datetime) -> list[records.Exploration]:
     """Return the explorations a round of is due at `now`, by id (DESIGN §47).
 
     One that is open, with no round running, and either no round yet, its time between rounds gone since the last
-    one started, or advice of the operator's newer than that round saw.
+    one started, or advice or wording newer than that round saw.
 
     Returns:
         The explorations, lowest id first.
@@ -171,7 +171,7 @@ def next_due(conn: sqlite3.Connection, now: datetime) -> datetime | None:
 def asked_after(conn: sqlite3.Connection, since: str) -> bool:
     """Whether the operator's act after `since`, a time the journal wrote, made a round due that has not begun (§47).
 
-    Opening an exploration does, and advising one. A budget that opens one again does when advice waited for it, and
+    Opening, editing or advising one does. A budget that opens one again does when advice or an edit waited for it, and
     else not: its next round is due when the time between rounds has passed. Only the operator opens one again, so
     `status_at` of an open one is their act. A round that began since took what they asked for with it.
 
@@ -185,7 +185,10 @@ def asked_after(conn: sqlite3.Connection, since: str) -> bool:
                 waiting.status_at,
                 *(m.at for m in explorations.pending_advice(conn, waiting.id)),
             ]
-            if any(at > since for at in asked):
+            if any(at > since for at in asked) or explorations.changes(waiting.id).where(
+                "changed_at > ?",
+                since,
+            ).exists(conn):
                 return True
     return False
 
@@ -203,14 +206,14 @@ def begin(
     tick_id: int | None,
     sources_json: str,
     started_at: str,
-) -> records.ExplorationRound:
+) -> tuple[records.Exploration, records.ExplorationRound]:
     """Record the next round of exploration `exploration_id`, run by chore run `run_id`, with the duties it owes.
 
     Its duties are derived here from where the exploration stands: the advice that waits, the idea that leads, and
     whether the brief must shrink. In one transaction with the checks, so the operator's stop and this cannot both win.
 
     Returns:
-        The round, running.
+        The exploration as the round saw it, and the round, running.
 
     Raises:
         NotStarted: the exploration is not open, or a round of it is running.
@@ -235,7 +238,7 @@ def begin(
             duties_json=exploration_result.duties(brief, [m.id for m in advice]).to_json(),
             started_at=started_at,
         ).returned(conn)
-    return made
+    return exploration, made
 
 
 def standing_of(conn: sqlite3.Connection, found: records.ExplorationRound) -> Standing:
@@ -387,11 +390,10 @@ def _waiting(conn: sqlite3.Connection) -> list[records.Exploration]:
 def _due_at(conn: sqlite3.Connection, exploration: records.Exploration) -> datetime | None:
     """Return when the next round of `exploration` is due, or None when one is due whatever the time.
 
-    That is with no round yet, or advice newer than its last round saw; else its time between rounds after that
-    round started.
+    Due at once if no round has started or the operator has advised or edited since the last start.
     """
     last = explorations.latest_round(conn, exploration.id)
-    if last is None:
+    if last is None or explorations.change_after(conn, exploration.id, last.n) is not None:
         return None
     seen = last.message_id or 0
     if any(m.id > seen for m in explorations.pending_advice(conn, exploration.id)):
@@ -491,23 +493,31 @@ def _stand(conn: sqlite3.Connection, found: records.ExplorationRound, outcome: R
     # The operator's stop stays, and so does a standing the operator's budget gave it while the round ran.
     if exploration is None or exploration.status is not ExplorationStatus.OPEN:
         return
-    if outcome is RoundOutcome.DONE:
-        explorations.set_status(
-            conn,
-            exploration_id,
-            ExplorationStatus.DONE,
-            f"round {found.n} reported that it is done",
-        )
-    elif outcome is RoundOutcome.STUCK:
-        explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, f"round {found.n} asks you a question")
-    elif (flat := _flat(conn, exploration)) is not None:
-        explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, flat)
-    elif adopted and (flip := _flip_flop(conn, exploration_id)) is not None:
-        explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, flip)
-    else:
-        over = exploration_budget.over_budget(exploration, exploration_budget.spent(conn, exploration_id))
-        if over is not None:
-            explorations.set_status(conn, exploration_id, ExplorationStatus.SPENT, over)
+    # A round on the old wording keeps its result and costs a round, but cannot end work on the new question.
+    if explorations.change_after(conn, exploration_id, found.n) is None:
+        if outcome is RoundOutcome.DONE:
+            explorations.set_status(
+                conn,
+                exploration_id,
+                ExplorationStatus.DONE,
+                f"round {found.n} reported that it is done",
+            )
+            return
+        if outcome is RoundOutcome.STUCK:
+            explorations.set_status(
+                conn,
+                exploration_id,
+                ExplorationStatus.STUCK,
+                f"round {found.n} asks you a question",
+            )
+            return
+        stuck = _flat(conn, exploration) or (_flip_flop(conn, exploration_id) if adopted else None)
+        if stuck is not None:
+            explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, stuck)
+            return
+    over = exploration_budget.over_budget(exploration, exploration_budget.spent(conn, exploration_id))
+    if over is not None:
+        explorations.set_status(conn, exploration_id, ExplorationStatus.SPENT, over)
 
 
 def _flat(conn: sqlite3.Connection, exploration: records.Exploration) -> str | None:

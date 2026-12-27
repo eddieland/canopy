@@ -82,6 +82,9 @@ def test_what_makes_a_round_due_at_once_wakes_the_loop_and_only_while_rounds_may
     a_round(conn, exploration.id)
     conn.execute("UPDATE exploration_rounds SET message_id = (SELECT max(id) FROM messages) WHERE n = 2")
     assert not moved()
+    explorations.edit(conn, exploration.id, question="What about weekends?")
+    assert moved()
+    assert not moved(), "the same edit does not keep waking the loop"
     explorations.stop(conn, exploration.id)
     assert not moved()
 

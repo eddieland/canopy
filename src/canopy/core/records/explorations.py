@@ -156,3 +156,17 @@ class ExplorationAnswer(Row):
     #: The round's text: shown beneath the advice, and no instruction to anyone.
     answer: str
     answered_at: str
+
+
+@dataclass(frozen=True)
+class ExplorationChange(Row):
+    """The wording an operator replaced, when, and after which round started (0 before the first)."""
+
+    TABLE: ClassVar[LiteralString] = "exploration_changes"
+
+    id: int
+    exploration_id: int
+    after_round: int
+    question_was: str
+    until_was: str | None
+    changed_at: str

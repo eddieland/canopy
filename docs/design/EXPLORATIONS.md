@@ -24,7 +24,7 @@ The operator opens one with its question and its sources, and may set the time b
 and in dollars, and a stopping rule in words; `exploration:N` names it afterwards (D075). The opening is the
 authorization, as a task's submission is: only the operator's channels write it, refused inside a tick or any
 agent's run (TRUST_MODEL T1), and the same holds for advice, a change of budget, a stop, and the mark that the
-operator read the brief. One is opened from the shell alone, since it names paths on the operator's machine. The
+operator read the brief. Only the operator's shell opens one or changes its question or stopping rule. The
 question, the stopping rule, and the advice are the operator's instructions; everything a round reads, and
 everything an earlier round wrote, is data. An exploration never reaches the overseer, so no tracker or PR text
 reaches one through it.
@@ -33,9 +33,9 @@ reaches one through it.
 
 A tick starts a due round in code, as it starts a task (§36); a dry run starts none (D036). A round is due when the
 exploration is open, none of its rounds is running, and either the time between rounds has passed since the last one
-started or the operator has advised since. Guards in code hold it (§4): one round per exploration at a time; at most
-`capacity.max_explorations` rounds at once, 0 by default, which starts none; and the budget, counted from the
-journal when a round would start. An exploration whose rounds have reached their bound, or whose rounds' recorded
+started or the operator has advised or edited it since. Code allows one round per exploration at a time and at most
+`capacity.max_explorations` rounds at once, 0 by default. It checks the budget against the journal at each start.
+An exploration whose rounds have reached their bound, or whose rounds' recorded
 cost has reached its dollar bound, is spent, and starts no round until the operator raises the budget. A round that
 reported no cost still counts as a round, so the bound in rounds is the one that always holds. A round a guard
 holds waits.
@@ -101,19 +101,23 @@ that found nothing new, and how many were which when both. So a broken setup is 
 is **stuck** when it cannot go on without the operator: a round said so, with its question; no source could be read;
 or a rule above stopped it.
 
-### Advice
+### Advice and edits
 
 Advice is a reply to the exploration (§22). It makes a round due at once, and that round answers each piece it has
 not answered, in a sentence canopy keeps beside the advice: what it did with it. A result that leaves advice
 unanswered is refused. Advice reopens an exploration that is stuck or done; one that is spent waits for its budget,
 and one the operator stopped stays stopped.
 
+An edit has the same effect on when work resumes. A running round finishes on the old wording and counts, but
+cannot end work on the new wording. The next round gets both to reconsider the same brief under the same rules.
+canopy keeps every wording with its date.
+
 ### Speaking up
 
 The attention list (§14) carries an exploration's news under `exploration:N`. A change of leading idea or
 confidence since the version last read raises `exploration_changed`. A conclusion or spent budget raises
 `exploration_ended`. Reading the newest version clears either. Only the operator can mark it read.
-An `exploration_stuck` item stays until they reply or stop it. No item quotes the question, a round or a file.
+An `exploration_stuck` item stays until they reply, edit or stop it. No item quotes the question, a round or a file.
 
 For an open or stuck exploration the operator can set a limit per source. Past it, one `exploration_source_stale`
 item names the source and its age and numbers the current claims citing it, leading idea first. It stays until a

@@ -184,6 +184,58 @@ def test_the_list_says_what_each_has_used_and_marks_a_brief_not_read(scenario: S
     assert f"{REF}  stuck  2/5 rounds  $0.75  v1  2h  " in scenario.operator("exploration", "list").out
 
 
+def test_edit_keeps_each_dated_wording_and_the_rest_of_the_exploration(scenario: Scenario, notes: Path) -> None:
+    open_one(scenario, notes, "--rounds", "6", "--usd", "10", "--fresh", "notes=3d")
+    revises(scenario, FIRST)
+    scenario.operator("reply", REF, ADVICE)
+    advice = explorations.pending_advice(scenario.conn, 1)
+    rounds = explorations.rounds_of(scenario.conn, 1)
+    before = present(explorations.get(scenario.conn, 1))
+    scenario.operator("exploration", "edit", REF, "--until", "A fix.")
+    with mock.patch.object(sys, "stdin", io.StringIO(" Why at night?\n")):
+        scenario.operator("exploration", "edit", REF, "--question", "-")
+    said = scenario.operator("exploration", "edit", REF, "--question", "Why now?", "--until", "Two fixes.").out
+    assert "due now" in said
+    current = present(explorations.get(scenario.conn, 1))
+    assert (current.question, current.until) == ("Why now?", "Two fixes.")
+    assert (current.max_rounds, current.max_cost_usd, current.sources_json) == (6, 10, before.sources_json)
+    assert explorations.freshness(scenario.conn, 1)["notes"].days == 3
+    assert explorations.rounds_of(scenario.conn, 1) == rounds
+    assert explorations.pending_advice(scenario.conn, 1) == advice
+    assert explorations.newest_version(scenario.conn, 1) == 1
+    changes = explorations.changes(1).all(scenario.conn)
+    assert [(c.question_was, c.until_was) for c in changes] == [
+        (QUESTION, None),
+        (QUESTION, "A fix."),
+        ("Why at night?", "A fix."),
+    ]
+    shown = scenario.operator("show", REF).out
+    assert f"Current wording since {changes[-1].changed_at}\n\nQuestion:\n    Why now?" in shown
+    assert f"Previous wording from {before.opened_at}" in shown
+    assert all(c.changed_at in shown and c.question_was in shown for c in changes)
+    assert "A fix." in shown
+    assert "Two fixes." in shown
+    assert seen(scenario) == 0
+    scenario.operator("exploration", "edit", REF, "--clear-until")
+    assert present(explorations.get(scenario.conn, 1)).until is None
+
+
+def test_an_invalid_or_empty_edit_changes_nothing(scenario: Scenario, notes: Path) -> None:
+    open_one(scenario, notes)
+    before = explorations.every(scenario.conn)
+    for args, reason in (
+        ((REF,), "unchanged"),
+        ((REF, "--question", f" {QUESTION} "), "unchanged"),
+        ((REF, "--question", "What?", "--until", " "), "bad_until"),
+        ((REF, "--until", "A fix.", "--clear-until"), "bad_until"),
+        (("task:1", "--until", "A fix."), "bad_ref"),
+        (("exploration:2", "--until", "A fix."), "unknown"),
+    ):
+        assert f"edit refused ({reason})" in scenario.operator("exploration", "edit", *args, code=1).err
+    assert explorations.every(scenario.conn) == before
+    assert explorations.changes(1).all(scenario.conn) == []
+
+
 # Showing
 
 
@@ -525,6 +577,7 @@ def test_inside_a_run_every_write_is_refused(scenario: Scenario, notes: Path) ->
     with in_run(7), mock.patch.object(sys, "stdin", autospec=True) as stdin:
         for command, verb in (
             (("exploration", "open", "-", "--source", f"notes={notes}"), "exploration open"),
+            (("exploration", "edit", REF, "--question", "-"), "exploration edit"),
             (("exploration", "budget", REF, "--rounds", "400"), "exploration budget"),
             (("exploration", "fresh", REF, "notes=3d"), "exploration fresh"),
             (("exploration", "snooze", REF, "notes=7d"), "exploration snooze"),

@@ -193,6 +193,81 @@ def test_done_and_stuck_end_the_rounds_with_the_rounds_own_word(
     assert "Which cluster" not in kept
 
 
+@pytest.mark.parametrize("outcome", ["done", "stuck"])
+def test_an_edit_during_a_round_takes_effect_next_round(scenario: Scenario, tmp_path: Path, outcome: str) -> None:
+    """An old result still counts, but cannot close the new question or let a later result drop a candidate."""
+    ctx = context(scenario.env)
+    original = explorations.open_(
+        ctx.conn,
+        QUESTION,
+        sources=[sourced(tmp_path, FILES)],
+        until="One fix.",
+        max_rounds=3,
+    )
+    running = start.prepare(ctx, original, tick_id=None)
+    ref = "exploration:1"
+    said = scenario.operator("exploration", "edit", ref, "--question", "What about weekends?").out
+    assert "Round 1 finishes on the old wording" in said
+    scenario.operator("exploration", "edit", ref, "--until", "Two fixes.")
+    assert start.due(ctx.conn) == []
+    sent = (
+        report("done", rule_met=True, conclusion="It is the cache.", brief=cache(), reads=reads("a.md"))
+        if outcome == "done"
+        else report("stuck", question="Which cluster?", brief=cache(), reads=reads("a.md"))
+    )
+    with round_reports(sent):
+        assert main(["_explore", str(running.round.id)], runner=InlineRunner()) == 0
+    old = agent_runs(scenario.agent_log)[-1]["stdin"]
+    assert QUESTION in old
+    assert "What about weekends?" not in old
+    assert present(explorations.latest_round(ctx.conn, 1)).outcome == outcome
+    assert exploration_rounds.current(ctx.conn, 1) == (1, cache())
+    assert len(start.due(ctx.conn)) == 1
+    # Even a caller holding the exploration from before the edit starts on the latest committed words.
+    next_round = start.prepare(ctx, original, tick_id=None)
+    assert next_round.round.n == 2
+    assert next_round.standing.brief == cache()
+    dropped = revised(brief(candidates=[candidate("disk")]), refutation=refutation("cache"))
+    assert "drops the candidate `cache`" in present(exploration_result.refusal(dropped, next_round.standing))
+    with round_reports(dropped):
+        assert main(["_explore", str(next_round.round.id)], runner=InlineRunner()) == 0
+    instructions, data = agent_runs(scenario.agent_log)[-1]["stdin"].split("## What you are given to check")
+    assert "What about weekends?" in instructions
+    assert "Two fixes." in instructions
+    assert QUESTION not in instructions
+    assert "One fix." not in instructions
+    assert QUESTION in data
+    assert "One fix." in data
+    assert "Check again" in data
+    # The tool refuses the call before the harness receives any report.
+    called = calls_of(ctx.conn, "chore_runs", next_round.run_id)
+    assert [(tool, failed) for tool, failed, _ in called] == [("canopy_chore_result", True)]
+    assert present(explorations.latest_round(ctx.conn, 1)).outcome is RoundOutcome.FAILED
+    assert exploration_rounds.current(ctx.conn, 1) == (1, cache())
+    assert start.due(ctx.conn) == []
+
+
+def test_an_edit_wakes_the_loop_once_and_cannot_extend_the_last_round(ctx: Context, tmp_path: Path) -> None:
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES), max_rounds=2)
+    run_round(ctx, exploration.id, report("unchanged"))
+    assert start.due(ctx.conn) == []
+    since = db.format_time(datetime.now(UTC) - timedelta(seconds=1))
+    changed = explorations.edit(ctx.conn, 1, until="One fix.")
+    assert exploration_rounds.asked_after(ctx.conn, since)
+    assert start.due(ctx.conn) == [changed]
+    last = start.prepare(ctx, changed, tick_id=None)
+    assert "One fix." in last.prompt
+    assert '"until": null' in last.prompt
+    assert not exploration_rounds.asked_after(ctx.conn, since)
+    explorations.edit(ctx.conn, 1, question="What else?")
+    exploration_round.settle(ctx, last.round.id, first())
+    assert standing_now(ctx, 1).status is ExplorationStatus.SPENT
+    assert start.due(ctx.conn) == []
+    explorations.set_budget(ctx.conn, 1, max_rounds=3)
+    [due] = start.due(ctx.conn)
+    assert due.question == "What else?"
+
+
 def test_three_rounds_that_bring_nothing_new_leave_it_stuck(ctx: Context, exploration: records.Exploration) -> None:
     run_round(ctx, exploration.id, first())
     again = report("unchanged", refutation=refutation("cache"), reads=reads("a.md"))

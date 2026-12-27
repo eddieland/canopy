@@ -272,7 +272,7 @@ def check_operator(environ: Mapping[str, str] | None = None) -> None:
             raise Refused(
                 "inside_run",
                 f"{name} is set: this runs inside one of canopy's own ticks or runs, and only the operator starts, "
-                "stops, replies, forgets, grants attempts, plans, submits tasks, opens explorations or sets their "
+                "stops, replies, forgets, grants attempts, plans, submits tasks, edits or opens explorations, sets "
                 "budgets, attaches files, chooses personas or models, dismisses or sends findings, marks reviews seen, "
                 "edits or sends drafts, pauses, resumes, collects garbage, opens or closes a desk, measures every "
                 "session the runtime keeps, or reads the commands agents start with",

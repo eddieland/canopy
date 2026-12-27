@@ -536,6 +536,14 @@ def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str]) ->
     for exploration in _EXPLORATIONS:
         _seed(conn, state_dir, at, exploration)
     records.insert(
+        records.ExplorationChange,
+        exploration_id=OPEN,
+        after_round=1,
+        question_was="Why did checkout conversion drop on phones?",
+        until_was=None,
+        changed_at=at(-20 * _DAY),
+    ).run(conn)
+    records.insert(
         records.ExplorationFreshness,
         exploration_id=STUCK,
         source="runbooks",

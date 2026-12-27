@@ -25,6 +25,10 @@ That's deliberate. Its sources are paths on your machine, and a page that could 
 page somebody would eventually find a creative use for. The shell is also where you set its pace and its budget
 (`--every`, `--rounds`, `--usd`), and where you change the budget later with `canopy exploration budget`.
 
+To change course, run `canopy exploration edit exploration:1 --question "Why only on phones?"`. Give `--until` to
+change the stopping rule too, or on its own. The next round rechecks the same brief. `canopy show exploration:1`
+keeps the earlier wording and dates.
+
 Explorations are off until you turn them on. While `capacity.max_explorations` is 0, opening one records it and no
 round starts; the Explorations page, under [Work](/work) in the rail, says so in the panel at its top.
 
@@ -40,8 +44,8 @@ the brief has a version you haven't read. Where one stands is one of five words:
 
 - **open**: a round starts when one is due.
 - **stuck**: its rounds stopped finding anything new or kept failing, its leading idea went back and forth, its
-  sources couldn't be read, or a round asked you something. No round starts until you advise it.
-- **done**: a round found its stopping rule met. Advice opens it again.
+  sources couldn't be read, or a round asked you something. No round starts until you advise or edit it.
+- **done**: a round found its stopping rule met. Advice or an edit opens it again.
 - **budget spent**: its rounds used what you allowed. A larger budget, from the shell, opens it again.
 - **stopped**: you stopped it. Nothing starts it again; its brief stays to read.
 
