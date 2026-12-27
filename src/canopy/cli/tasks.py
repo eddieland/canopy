@@ -14,6 +14,7 @@ import click
 
 from canopy.cli import attachments as attachments_cli
 from canopy.cli import changes as changes_cli
+from canopy.cli import check_ins as check_ins_cli
 from canopy.cli.common import CliError, open_context
 from canopy.cli.params import REPO
 from canopy.core import cards, checklist_answers, conversation, plans, run_changes, run_inbox
@@ -23,7 +24,7 @@ from canopy.infra import logs
 from canopy.infra.text import one_line, printable
 from canopy.loop.readback import change_lines, checklist_lines
 from canopy.loop.render import result_of, spent
-from canopy.runs import ending, task_run, task_tickets, tasks
+from canopy.runs import check_ins, ending, task_run, task_tickets, tasks
 
 if TYPE_CHECKING:
     from canopy.core import records
@@ -49,8 +50,20 @@ def task_group() -> None:
     metavar="KEY",
     help="The tracker project its tickets may go in. None by default: it files no tickets.",
 )
+@click.option(
+    "--allow-check-in",
+    is_flag=True,
+    help="Allow one timed return within the original budget. Off by default.",
+)
 @click.pass_context
-def cmd_task_submit(click_ctx: click.Context, text: str, repo: str | None, project: str | None) -> int:
+def cmd_task_submit(
+    click_ctx: click.Context,
+    text: str,
+    repo: str | None,
+    project: str | None,
+    *,
+    allow_check_in: bool,
+) -> int:
     """Submit TEXT as a task, or read it from stdin when TEXT is `-`.
 
     The next tick starts it, before the overseer, in a slot of its repository, as capacity allows: at most
@@ -66,8 +79,18 @@ def cmd_task_submit(click_ctx: click.Context, text: str, repo: str | None, proje
         raise CliError(f"task submit refused ({r.guard}): {r.reason}") from None
     body = sys.stdin.read() if text == "-" else text
     ctx = open_context(click_ctx)
+    if allow_check_in and (why := check_ins.unsupported(ctx.config.runtime)):
+        raise CliError(f"--allow-check-in requires runtime 2, its default private command and no run cost cap ({why})")
     try:
-        task = tasks.submit(ctx.conn, ctx.workspace, body, repo=repo, project=project, channel=CLI)
+        task = tasks.submit(
+            ctx.conn,
+            ctx.workspace,
+            body,
+            repo=repo,
+            project=project,
+            channel=CLI,
+            allow_check_in=allow_check_in,
+        )
     except conversation.Refused as r:
         raise CliError(f"task submit refused ({r.guard}): {r.reason}") from None
     logs.for_tick(None).info("task submitted", extra={"task": task.id, "repo": task.repo, "channel": CLI})
@@ -86,10 +109,12 @@ def cmd_task_list(click_ctx: click.Context) -> int:
     found = tasks.every(ctx.conn)
     latest = tasks.latest_runs(ctx.conn)
     waiting = {t.id for t in tasks.queued(ctx.conn)}
+    pending = {r.task_id: r for r in check_ins.pending(ctx.conn)}
     for task in found:
         text = one_line(task.text)
         cut = f"{text[:LIST_TEXT]}..." if len(text) > LIST_TEXT else text
         said = tasks.standing(task, latest.get(task.id), queued=task.id in waiting)
+        said = check_ins_cli.standing(pending.get(task.id), said)
         click.echo(f"task:{task.id}  {said}  {task.repo}  {age(task.submitted_at)}  {cut}")
     if not found:
         click.echo("No tasks yet: `canopy task submit TEXT` hands canopy one.")
@@ -112,11 +137,14 @@ def show(ctx: Context, task_id: int) -> None:
     runs = tasks.runs_of(ctx.conn, task_id)
     waiting = any(t.id == task_id for t in tasks.queued(ctx.conn))
     said = tasks.standing(task, runs[-1] if runs else None, queued=waiting)
+    row = check_ins.get(ctx.conn, task.id)
+    said = check_ins_cli.standing(row, said)
     click.echo(f"task:{task.id}: {said}, in {task.repo}, submitted {age(task.submitted_at)} ago via {task.channel}")
     if task.stopped_at is not None:
         click.echo(f"  stopped {age(task.stopped_at)} ago")
     click.echo(f"  project {task.project}" if task.project else "  no project: it files no tickets")
     click.echo(f"  branch {tasks.branch(ctx.config.trust.branch_prefix, task.id)}")
+    check_ins_cli.show(ctx, row)
     click.echo("\nText:")
     for line in printable(task.text).splitlines():
         click.echo(f"    {line}")

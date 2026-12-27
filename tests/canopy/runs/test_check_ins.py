@@ -21,7 +21,7 @@ from canopy.core.vocab import RunStatus
 from canopy.infra import logs
 from canopy.loop import attention, repeat
 from canopy.runs import check_ins, task_run, task_starts, tasks
-from tests.canopy.helpers import FakeTime, console, in_tick, inline_context, present, private_worker_does
+from tests.canopy.helpers import FakeTime, console, in_tick, inline_context, operator, present, private_worker_does
 from tests.conftest import CanopyEnv, GitPool, Journals
 
 TEXT: Final = "Compare rollout 91 with yesterday's."
@@ -273,3 +273,41 @@ def test_clock_jump_past_due_waits_for_resume_and_the_minimum_gap(job: Context) 
     assert woke == "task"
     assert 3 <= clock.now < 5
     assert not tasks.running(job.conn)
+
+
+def test_the_command_is_off_by_default_and_only_accepts_tasks(job: Context, capsys: pytest.CaptureFixture[str]) -> None:
+    assert operator("--help") == 0
+    assert "--allow-check-in" in capsys.readouterr().out
+    assert operator("task", "submit", "plain") == 0
+    assert check_ins.get(job.conn, 2) is None
+    assert operator("task", "submit", "--allow-check-in", "later") == 0
+    assert present(check_ins.get(job.conn, 3)).status is State.ALLOWED
+    assert operator("check-in", "wake", "run:1") != 0
+    assert operator("check-in", "wake", "task:3") != 0
+
+
+def test_operator_edits_are_local_and_retain_the_deadlines(job: Context, capsys: pytest.CaptureFixture[str]) -> None:
+    row = sleep(job)
+    now = db.now()
+    when = db.format_time(db.parse_time(now) + timedelta(hours=2))
+    with mock.patch.object(db, "now", autospec=True, return_value=now):
+        assert operator("check-in", "postpone", "task:1", "soon") != 0
+        assert operator("check-in", "postpone", "task:1", when) == 0
+        assert state(job).due_at == when
+        assert operator("status") == 0
+        assert "check-in waiting" in capsys.readouterr().out
+        assert operator("check-in", "wake", "task:1") == 0
+        assert state(job).due_at == now
+        assert operator("show", "task:1") == 0
+        shown = capsys.readouterr().out
+        assert "task:1: due" in shown
+        assert "Rollout 91" in shown
+        assert "Compare." in shown
+        assert "1980s active" in shown
+        assert when in shown
+        assert present(row.due_at) in shown
+        assert not tasks.running(job.conn)
+        assert operator("check-in", "cancel", "task:1") == 0
+        assert operator("check-in", "wake", "task:1") != 0
+        assert state(job).status is State.CANCELLED
+        assert not start(job)

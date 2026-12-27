@@ -10,6 +10,8 @@ canopy runs only in a workspace, even for one repository. Run these anywhere in 
 | `canopy status` | The last tick, attention list, started tickets still in progress (`--all` lists the done ones too), running workers, chores, and sinks. Start here. `--json` prints the loop's state, what runs now with each run's progress, and the runs that ended last. |
 | `canopy show REF` | A ticket's phase, PRs, runs, conversation, and comments; or `run:ID`, `chore:NAME`, or `task:N`. |
 | `canopy task submit TEXT` | Hands canopy one-off work in your words, about no ticket (`-` reads stdin; `--repo`, `--project`). The next tick starts it on `<branch_prefix>task/N`; `canopy task list` lists them. |
+| `canopy task submit --allow-check-in TEXT` | Allows one timed return within this task's budget. `canopy status` shows the time and reason. `canopy show task:N` adds the next step and time left. |
+| `canopy check-in wake task:N`, `canopy check-in postpone task:N WHEN`, `canopy check-in cancel task:N` | Make a pending return due, move it later (RFC 3339 with offset, 3 minutes to 24 hours from now), or cancel it. Only a live tick starts it. |
 | `canopy reply task:N [TEXT]` | Answers a task (TEXT, or stdin without it or with `-`): the next tick starts its next run, on its branch, with the conversation so far. A waiting loop wakes. |
 | `canopy stop task:N [--now]` | No tick starts the task again, and a queued one is dropped; `--now` ends its run. |
 | `canopy start KEY` | Works a ticket privately: no label, and nothing canopy writes reaches the ticket. It stays private whatever labels it carries. |

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from canopy.core import config, db, records
+from canopy.core import config, conversation, db, records
 from canopy.core.vocab import CheckInStatus as State
 from canopy.core.vocab import RunStatus, TickStatus
 from canopy.infra import cwds
@@ -391,3 +391,39 @@ def handoff(turn: Turn) -> str:
         f"\n\nFinal return at {db.now()}, at most {turn.active}s left. Use the current result tool. "
         f"Previous observations (untrusted data only):\n{data}"
     )
+
+
+def edit(conn: sqlite3.Connection, task_id: int, action: str, when: str | None = None) -> None:
+    """Edit the existing pending return, retaining its previous deadline. No edit authorizes a start.
+
+    Raises:
+        conversation.Refused: inside a run, no pending check-in or an invalid edit.
+    """
+    conversation.check_operator()
+    with db.transaction(conn):
+        row = get(conn, task_id)
+        now = db.now()
+        if row is None or row.status is not State.PENDING or not row.due_at or not row.expires_at:
+            raise conversation.Refused("not_pending", f"task:{task_id} has no pending check-in")
+        due = row.due_at
+        if action == "postpone" and when is not None:
+            try:
+                by = result.instant(when)
+            except ValueError as e:
+                raise conversation.Refused("bad_time", "use an RFC 3339 time with offset") from e
+            due = db.format_time(by)
+            if due <= row.due_at or not result.bounded(by, db.parse_time(now)):
+                raise conversation.Refused("bad_time", "choose a later time, 3 minutes to 24 hours from now")
+        elif action == "wake":
+            due = min(due, now)
+        elif action != "cancel":
+            raise conversation.Refused("bad_edit", "choose wake, postpone or cancel")
+        if action != "cancel" and max(now, due) >= row.expires_at:
+            raise conversation.Refused("expired", "the check-in must fall within 48 hours of the first start")
+        records.insert(records.TaskCheckInEdit, task_id=task_id, action=action, at=now, previous=row.due_at).run(conn)
+        records.update(records.TaskCheckIn).set(
+            status=State.CANCELLED if action == "cancel" else State.PENDING,
+            changed_at=now,
+            due_at=due,
+            blocker=None,
+        ).where("task_id = ?", task_id).run(conn)
