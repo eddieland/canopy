@@ -317,10 +317,20 @@ describe('ExplorationSources', () => {
         }
         show(
             <ExplorationSources
+                exploration={1}
+                stopped={false}
                 sources={[
                     notes,
                     tickets,
-                    { ...notes, name: 'dumps', age: null, files: 0, left_out: 0, problem: 'nothing is at the path' },
+                    {
+                        ...notes,
+                        id: 3,
+                        name: 'dumps',
+                        age: null,
+                        files: 0,
+                        left_out: 0,
+                        problem: 'nothing is at the path',
+                    },
                 ]}
             />,
         )

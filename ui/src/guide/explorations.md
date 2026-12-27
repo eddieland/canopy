@@ -21,8 +21,15 @@ You open an exploration from your shell, never from this page:
 canopy exploration open "Why did checkout conversion drop?" --source notes=~/notes/checkout
 ```
 
-That's deliberate. Its sources are paths on your machine, and a page that could name files for an agent to read is a
-page somebody would eventually find a creative use for. The shell is also where you set its pace and its budget
+Open the exploration under **Work → Explorations**. In **Sources**, check the path, who proposed it and why.
+**Preview file** shows the size and up to five lines from the first 2 KiB just to you. A directory includes files
+added later. Press **Yes** or **No** for each proposal, including your own. Tab to a button and press Enter or
+Space, or tap it. Each decision is final. The eight places include declined proposals.
+
+The attention list counts the decisions left. Even one holds the next round. A round already running finishes
+with the copy it started with. A new Yes brings the next round forward within budget.
+
+Use the shell to set the pace and budget
 (`--every`, `--rounds`, `--usd`), and where you change the budget later with `canopy exploration budget`.
 
 To change course, run `canopy exploration edit exploration:1 --question "Why only on phones?"`. Give `--until` to

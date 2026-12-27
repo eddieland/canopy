@@ -4,6 +4,7 @@ Advice, the mark that a brief is read, and a stop write through the functions th
 `web`, and its guards refuse them as they refuse the CLI's. No route opens one or changes its budget.
 """
 
+from pathlib import Path
 from typing import Final
 
 from canopy.core import explorations
@@ -170,3 +171,31 @@ def test_no_route_opens_an_exploration_or_changes_its_budget(ctx: Context) -> No
     assert c.put(f"/api/explorations/{found.id}", json={"max_rounds": 500}, headers=headers).status_code == 405
     assert [e.id for e in explorations.every(ctx.conn)] == [found.id]
     assert present(explorations.get(ctx.conn, found.id)).max_rounds == explorations.DEFAULT_ROUNDS
+
+
+def test_only_the_operator_can_preview_and_decide_on_one_source(ctx: Context, tmp_path: Path) -> None:
+    path = tmp_path / "proposal.txt"
+    path.write_text("one\ntwo\nthree\nfour\nfive\nnot shown\n")
+    e = explorations.open_(ctx.conn, "What happened?", sources=[explorations.Source("one", str(path))])
+    [s] = explorations.resources(ctx.conn, e.id)
+    c, headers = signed_in_client(ctx)
+    base = f"/api/explorations/{e.id}/sources/{s.id}"
+    decide = f"{base}/decision"
+    yes = {"answer": "yes"}
+    assert c.post(decide, json=yes).status_code == 403
+    assert c.post(decide, headers=headers, json={"answer": "all"}).status_code == 422
+    with in_run(7):
+        assert refused(c.post(decide, headers=headers, json=yes)).startswith("inside_run")
+    assert c.post(f"{base}/preview", headers=headers).json() == {
+        "size": path.stat().st_size,
+        "lines": "one\ntwo\nthree\nfour\nfive",
+    }
+    assert "not shown" not in c.get(f"/api/explorations/{e.id}").text
+    assert explorations.waiting(ctx.conn, e.id)
+    path.rename(tmp_path / "other")
+    path.symlink_to(tmp_path / "other")
+    assert refused(c.post(f"{base}/preview", headers=headers)).startswith("unavailable")
+    assert c.post(decide, headers=headers, json={"answer": "no"}).status_code == 200
+    assert refused(c.post(decide, headers=headers, json=yes)).startswith("not_proposed")
+    assert refused(c.post(f"{base}/preview", headers=headers)).startswith("not_proposed")
+    assert not explorations.waiting(ctx.conn, e.id)

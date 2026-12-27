@@ -66,6 +66,13 @@ function ExplorationPage() {
 function Exploration({ detail }: { detail: ExplorationDetail }) {
     const { exploration } = detail
     const look = EXPLORATION_LOOK[exploration.standing]
+    const sources = (
+        <ExplorationSources
+            exploration={exploration.id}
+            stopped={exploration.standing === 'stopped'}
+            sources={detail.sources}
+        />
+    )
     // Whether the workspace lets a round start, which the list carries; assumed so until it is read.
     const enabled = useQuery(explorationsQuery).data?.enabled ?? true
     return (
@@ -92,11 +99,17 @@ function Exploration({ detail }: { detail: ExplorationDetail }) {
                         )}
                     </div>
                 </Panel>
+                {exploration.waiting !== null && (
+                    <>
+                        <output className="text-sm text-status-blocked">{exploration.waiting}</output>
+                        {sources}
+                    </>
+                )}
                 <ExplorationNews detail={detail} />
                 <ExplorationBriefPanel detail={detail} />
                 <ExplorationAdvicePanel detail={detail} enabled={enabled} />
                 <ExplorationRounds exploration={exploration.id} rounds={detail.rounds} />
-                <ExplorationSources sources={detail.sources} />
+                {exploration.waiting === null && sources}
             </div>
         </>
     )

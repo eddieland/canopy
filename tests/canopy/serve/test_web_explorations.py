@@ -119,18 +119,14 @@ def test_each_standing_says_why_and_a_new_one_has_no_brief(backend: Backend) -> 
     new = c.get(f"/api/explorations/{mock_explorations.NEW}").json()
     assert (new["brief"], new["versions"], new["rounds"], new["advice"]) == (None, [], [], [])
     assert new["digest"] == {"since": 0, "version": 0, "lines": []}
-    assert new["sources"] == [
-        {
-            "name": "interviews",
-            "path": "/home/mock-operator/notes/onboarding-interviews",
-            "age": None,
-            "files": None,
-            "left_out": None,
-            "given": None,
-            "too_large": None,
-            "problem": None,
-        },
+    assert new["exploration"]["waiting"] == "waiting for 3 source decisions"
+    assert [(s["name"], s["state"]) for s in new["sources"]] == [
+        ("interviews", "proposed"),
+        ("minutes", "proposed"),
+        ("handbook", "proposed"),
+        ("old", "rejected"),
     ]
+    assert new["sources"][2]["host"] == "example.org"
 
 
 def test_an_earlier_version_of_the_brief_is_read_by_its_number(backend: Backend) -> None:
@@ -185,6 +181,13 @@ def test_what_a_round_and_the_operator_wrote_is_sent_as_text_without_control_cha
         {
             "name": "notes",
             "path": "/srv/notes",
+            "id": 1,
+            "kind": "file",
+            "state": "accepted",
+            "origin": "opening",
+            "proposer": "operator",
+            "reason": "Named at opening",
+            "host": None,
             "age": None,
             "files": None,
             "left_out": None,

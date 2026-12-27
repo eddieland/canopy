@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Square } from 'lucide-react'
 import { useState } from 'react'
 
-import { readExploration, refreshExploration, stopExploration } from '@/api/mutations'
+import { decideSource, previewSource, readExploration, refreshExploration, stopExploration } from '@/api/mutations'
 import { explorationBriefQuery, explorationFilesQuery } from '@/api/queries'
 import type {
     ExplorationAdvice,
@@ -455,7 +455,15 @@ function FileList({ label, paths }: { label: string; paths: string[] | null }) {
  * The sources the operator named for an exploration: each one's name, as a round cites it, where it is on their
  * machine, and what the newest round's copy of it held, or why that round could not read it.
  */
-export function ExplorationSources({ sources }: { sources: ExplorationSource[] }) {
+export function ExplorationSources({
+    sources,
+    exploration,
+    stopped,
+}: {
+    sources: ExplorationSource[]
+    exploration: number
+    stopped: boolean
+}) {
     return (
         <Panel data-testid="exploration-sources">
             <PanelHeader label="Sources">
@@ -463,11 +471,21 @@ export function ExplorationSources({ sources }: { sources: ExplorationSource[] }
             </PanelHeader>
             <ul className="flex flex-col divide-y">
                 {sources.map((source) => (
-                    <li key={source.name} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2 text-sm">
+                    <li key={source.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 p-3 text-sm">
+                        <span className={source.state === 'proposed' ? 'text-status-blocked' : 'text-muted-foreground'}>
+                            {source.state}
+                        </span>
+                        <span className="text-xs">{source.kind}</span>
                         <span className="font-mono text-xs">{source.name}</span>
                         <span className="min-w-0 font-mono text-xs break-all text-muted-foreground">{source.path}</span>
-                        <span className="flex-1" />
-                        <span className="text-xs text-muted-foreground">{copiedText(source)}</span>
+                        {source.host !== null && <strong className="break-all">{source.host}</strong>}
+                        {source.state === 'accepted' && (
+                            <span className="text-xs text-muted-foreground">{copiedText(source)}</span>
+                        )}
+                        <span className="basis-full text-xs wrap-anywhere text-muted-foreground">
+                            {source.proposer} · {source.origin} · {source.reason}
+                        </span>
+                        {source.state === 'proposed' && !stopped && <DecideSource id={exploration} source={source} />}
                         {source.age !== null && (
                             <span className="basis-full readout text-xs text-muted-foreground">{source.age}</span>
                         )}
@@ -480,6 +498,58 @@ export function ExplorationSources({ sources }: { sources: ExplorationSource[] }
                 ))}
             </ul>
         </Panel>
+    )
+}
+
+function DecideSource({ id, source }: { id: number; source: ExplorationSource }) {
+    const client = useQueryClient()
+    const preview = useMutation({
+        mutationFn: () => previewSource(id, source.id),
+        gcTime: 0,
+    })
+    const decide = useMutation({
+        mutationFn: (answer: 'yes' | 'no') => decideSource(id, source.id, answer),
+        onSettled: () => refreshExploration(client, id),
+    })
+    return (
+        <div className="flex min-w-0 basis-full flex-col gap-2 pt-1">
+            {preview.data !== undefined && (
+                <div className="rounded-md border bg-surface-raised p-2 text-xs">
+                    <span className="readout">{String(preview.data.size)} bytes · first lines</span>
+                    <pre className="mt-1 break-all whitespace-pre-wrap">{preview.data.lines}</pre>
+                </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+                {source.kind === 'file' && (
+                    <Button
+                        variant="outline"
+                        className="min-h-11"
+                        disabled={preview.isPending || decide.isPending}
+                        onClick={() => preview.mutate()}
+                    >
+                        Preview file
+                    </Button>
+                )}
+                <Button
+                    className="min-h-11 min-w-20"
+                    aria-label={`Yes, use ${source.name}`}
+                    disabled={decide.isPending}
+                    onClick={() => decide.mutate('yes')}
+                >
+                    Yes
+                </Button>
+                <Button
+                    className="min-h-11 min-w-20"
+                    variant="outline"
+                    aria-label={`No, reject ${source.name}`}
+                    disabled={decide.isPending}
+                    onClick={() => decide.mutate('no')}
+                >
+                    No
+                </Button>
+            </div>
+            <Notice error={decide.error ?? preview.error} />
+        </div>
     )
 }
 

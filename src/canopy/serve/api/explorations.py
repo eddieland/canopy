@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING, Annotated, Final
 from fastapi import APIRouter, HTTPException, Path
 
 from canopy.core import conversation, db, exploration_budget, exploration_files, explorations
-from canopy.core.vocab import ExplorationStatus
+from canopy.core.vocab import ExplorationSourceKind, ExplorationStatus, SourceState
+from canopy.explorations import sources
 from canopy.infra import logs
 from canopy.serve import exploration_views
 from canopy.serve.api.deps import BackendDep
@@ -30,6 +31,8 @@ from canopy.serve.schema.exploration import (
     ExplorationRead,
     ExplorationReplied,
     ExplorationStopped,
+    SourceDecision,
+    SourcePreview,
 )
 
 if TYPE_CHECKING:
@@ -175,6 +178,54 @@ def stop(exploration_id: ExplorationId, backend: BackendDep) -> ExplorationStopp
         already=stopped.already,
         running_round=stopped.running.n if stopped.running is not None else None,
     )
+
+
+SourceId = Annotated[int, Path(ge=1, le=2**53 - 1, description="The proposal shown on this exploration.")]
+
+
+@router.post(
+    "/explorations/{exploration_id}/sources/{source_id}/decision",
+    operation_id="decideExplorationSource",
+    summary="Decide on one proposed source",
+    responses=REFUSED,
+)
+def decide(
+    exploration_id: ExplorationId,
+    source_id: SourceId,
+    body: SourceDecision,
+    backend: BackendDep,
+) -> SourceDecision:
+    """Accept or reject exactly one outstanding proposal as the signed-in operator."""
+    with backend.open() as ctx:
+        try:
+            explorations.decide(ctx.conn, exploration_id, source_id, accept=body.answer == "yes")
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+    return body
+
+
+@router.post(
+    "/explorations/{exploration_id}/sources/{source_id}/preview",
+    operation_id="previewExplorationSource",
+    summary="Read the first lines for the operator alone",
+    responses=REFUSED,
+)
+def preview(exploration_id: ExplorationId, source_id: SourceId, backend: BackendDep) -> SourcePreview:
+    """Preview a proposed local file on request. Never take a path from the browser or contact a page."""
+    with backend.open() as ctx:
+        try:
+            conversation.check_operator()
+            row = next((s for s in explorations.resources(ctx.conn, exploration_id) if s.id == source_id), None)
+            if row is None or row.state is not SourceState.PROPOSED or row.kind is not ExplorationSourceKind.FILE:
+                raise RefusedError(conversation.Refused("not_proposed", "choose a proposed file"))
+            if backend.mock:
+                return SourcePreview(size=236, lines="First week interviews\nThree teams asked about setup.")
+            size, lines = sources.preview(row, version=ctx.config.runtime.version)
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+        except (ValueError, OSError):
+            raise RefusedError(conversation.Refused("unavailable", "cannot preview this file safely")) from None
+    return SourcePreview(size=size, lines=lines)
 
 
 def _mark_shown(conn: sqlite3.Connection, exploration_id: int, shown: int) -> int:

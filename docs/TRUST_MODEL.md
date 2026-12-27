@@ -1460,7 +1460,10 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   one, as `canopy attach` and `canopy detach` do (DESIGN §22),
   advise an exploration, mark its brief read, and stop it, as `canopy reply exploration:N`, `canopy exploration
   brief`, and `canopy stop exploration:N` do, never opening one or changing its budget, which name paths and spend
-  and stay the shell's (DESIGN §47),
+  and stay the shell's (DESIGN §47). The signed-in page alone decides each proposal, once, by exploration and
+  proposal id. On explicit request it can preview a proposed regular file, up to five lines of the first 2 KiB,
+  without following links. This read goes only to the browser. The request takes no path. The mock serves fixture
+  text only. The operator can also
   edit a review's draft's body and comments, drop one, add one on a line of its kept diff, note what a revision of it
   should change as `canopy reply review:ID` does, publish or stage the version the page showed, named by its hash,
   as `canopy review edit` and `publish` do, and discard a draft as `canopy review discard` does (DESIGN §34), answer the

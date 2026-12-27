@@ -585,6 +585,31 @@ def _seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], e
             state=SourceState.PROPOSED if e.id == NEW else SourceState.ACCEPTED,
             decided_at=None if e.id == NEW else at(e.opened),
         ).run(conn)
+    if e.id == NEW:
+        for name, kind, path, state, proposer in (
+            (
+                "minutes",
+                ExplorationSourceKind.FILE,
+                "/home/mock-operator/notes/first-week.md",
+                SourceState.PROPOSED,
+                "agent",
+            ),
+            ("handbook", ExplorationSourceKind.PAGE, "https://example.org/start", SourceState.PROPOSED, "canopy"),
+            ("old", ExplorationSourceKind.FILE, "/home/mock-operator/notes/old.md", SourceState.REJECTED, "operator"),
+        ):
+            records.insert(
+                records.ExplorationSource,
+                exploration_id=e.id,
+                name=name,
+                kind=kind,
+                path=path,
+                state=state,
+                proposer=proposer,
+                origin="unverified" if name == "handbook" else "added",
+                reason="Compare setup advice with first week interviews",
+                proposed_at=at(e.opened),
+                decided_at=at(last) if state is SourceState.REJECTED else None,
+            ).run(conn)
     messages = [_advise(conn, at, e, n, entry) for n, entry in enumerate(e.advice)]
     version, read = 0, set[tuple[str, str]]()
     for n, entry in enumerate(e.rounds, start=1):

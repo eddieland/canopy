@@ -9,6 +9,7 @@ model's.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from canopy.core import (
     conversation,
@@ -21,6 +22,7 @@ from canopy.core import (
     explorations,
     records,
 )
+from canopy.core.vocab import ExplorationSourceKind, ExplorationStatus
 from canopy.serve.schema.exploration import (
     ExplorationAdvice,
     ExplorationAnswer,
@@ -122,6 +124,7 @@ def _summary(conn: sqlite3.Connection, found: records.Exploration) -> Exploratio
         id=found.id,
         question=_flat(found.question),
         standing=found.status.value,
+        waiting=explorations.waiting(conn, found.id) if found.status is not ExplorationStatus.STOPPED else None,
         running=explorations.running_round(conn, found.id) is not None,
         rounds=used.rounds,
         max_rounds=found.max_rounds,
@@ -220,7 +223,14 @@ def _sources(
         problem = copy.get("problem")
         shown.append(
             ExplorationSource(
+                id=source.id,
                 name=source.name,
+                kind=source.kind,
+                state=source.state,
+                reason=source.reason,
+                origin=source.origin,
+                proposer=source.proposer,
+                host=urlsplit(source.path).hostname if source.kind is ExplorationSourceKind.PAGE else None,
                 path=conversation.printable(source.path),
                 age=summaries.get(source.name),
                 files=_count(copy.get("files")),

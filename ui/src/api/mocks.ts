@@ -1204,6 +1204,7 @@ export const mockExplorations: ExplorationList = {
         {
             id: 2,
             question: 'What makes the nightly export take an hour, and what would halve it?',
+            waiting: null,
             standing: 'stuck',
             running: false,
             rounds: 4,
@@ -1220,6 +1221,7 @@ export const mockExplorations: ExplorationList = {
         {
             id: 1,
             question: 'Why did checkout conversion drop after the September release?',
+            waiting: null,
             standing: 'open',
             running: false,
             rounds: 3,
@@ -1241,6 +1243,7 @@ export const mockExploration: ExplorationDetail = {
     exploration: {
         id: 1,
         question: 'Why did checkout conversion drop after the September release?',
+        waiting: null,
         standing: 'open',
         running: false,
         rounds: 3,
@@ -1262,6 +1265,13 @@ export const mockExploration: ExplorationDetail = {
         {
             name: 'notes',
             path: '/home/mock-operator/notes/checkout-drop',
+            id: 1,
+            kind: 'directory',
+            state: 'accepted',
+            origin: 'opening',
+            proposer: 'operator',
+            reason: 'Named at opening',
+            host: null,
             files: 38,
             left_out: 2,
             given: 21,
@@ -1272,6 +1282,13 @@ export const mockExploration: ExplorationDetail = {
         {
             name: 'tickets',
             path: '/home/mock-operator/exports/support-tickets',
+            id: 2,
+            kind: 'directory',
+            state: 'accepted',
+            origin: 'opening',
+            proposer: 'operator',
+            reason: 'Named at opening',
+            host: null,
             files: null,
             left_out: null,
             given: null,

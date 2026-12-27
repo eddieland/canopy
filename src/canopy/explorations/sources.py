@@ -229,6 +229,49 @@ def snapshot(proposals: Sequence[records.ExplorationSource], desk: Path, *, vers
     return Snapshot(tuple(copied))
 
 
+def preview(source: records.ExplorationSource, *, version: Version) -> tuple[int, str]:
+    """Read a proposed file only for an explicit operator preview.
+
+    Returns:
+        Its size and up to five lines, never stored or passed to a round.
+
+    Raises:
+        OSError: the path cannot be opened without following a link.
+        ValueError: it is not a proposed regular text file.
+    """
+    path = Path(source.path)
+    if source.kind is not ExplorationSourceKind.FILE or source.state is not SourceState.PROPOSED:
+        raise ValueError("not a proposed file")
+    if (
+        not path.is_absolute()
+        or any(p.startswith(".") for p in path.parts)
+        or project_config.reads(path.name, version=version)
+        or not _citable(path.name)
+    ):
+        raise ValueError("not a previewable path")
+    with contextlib.closing(_Fd(_directory(path.parent))) as parent:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent.fd)
+        with contextlib.closing(_Fd(fd)):
+            found = os.fstat(fd)
+            if not stat.S_ISREG(found.st_mode):
+                raise ValueError("not a file")
+            data = os.read(fd, 2048)
+    if b"\0" in data:
+        raise ValueError("not text")
+    lines = data.decode("utf-8", errors="replace").splitlines()[:5]
+    return found.st_size, "\n".join(memory_text.visible(line) for line in lines)
+
+
+def _directory(path: Path) -> int:
+    # Pin every ancestor as we go. A realpath check alone races a rename to a symlink.
+    flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
+    fd = os.open("/", flags)
+    for part in path.parts[1:]:
+        with contextlib.closing(_Fd(fd)):
+            fd = os.open(part, flags, dir_fd=fd)
+    return fd
+
+
 def clear(desk: Path) -> None:
     """Remove the copies in `desk`, as a settled round leaves it: a desk that is missing has none.
 
@@ -337,7 +380,7 @@ def _copy_root(  # noqa: PLR0911  (a reason each)
         return "the source changed kind"
     if stat.S_ISREG(found.st_mode):
         try:
-            parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            parent = _directory(path.parent)
         except OSError as e:
             return f"it is not readable: {e.strerror}"
         with contextlib.closing(_Fd(parent)):
@@ -346,7 +389,7 @@ def _copy_root(  # noqa: PLR0911  (a reason each)
     if not stat.S_ISDIR(found.st_mode):
         return "it is not a file or a directory"
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = _directory(path)
     except OSError as e:
         return f"it is not readable: {e.strerror}"
     with contextlib.closing(_Fd(fd)):

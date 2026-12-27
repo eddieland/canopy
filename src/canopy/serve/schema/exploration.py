@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
+from canopy.core.vocab import ExplorationSourceKind, SourceState
 from canopy.serve.schema import Model
 
 type ExplorationStanding = Annotated[
@@ -43,6 +44,8 @@ class ExplorationSummary(Model):
     """The exploration's id, as `exploration:N` names it."""
     question: str
     """The operator's question, on one line."""
+    waiting: str | None = None
+    """Why no new round starts until the operator acts."""
     standing: ExplorationStanding
     """Where it stands."""
     running: bool
@@ -81,6 +84,20 @@ class ExplorationList(Model):
 class ExplorationSource(Model):
     """A source the operator named for an exploration, and what its newest round's copy of it held."""
 
+    id: int
+    """The immutable proposal being decided."""
+    kind: ExplorationSourceKind
+    """What accepting this proposal would make available."""
+    state: SourceState
+    """Whether the proposal still needs a decision."""
+    origin: str
+    """Where the proposal came from."""
+    proposer: str
+    """Who asked to use it."""
+    reason: str
+    """Why they asked. Untrusted text."""
+    host: str | None = None
+    """The page's host, without making a request."""
     name: str
     """What a round cites it by."""
     path: str
@@ -284,3 +301,19 @@ class ExplorationStopped(Model):
     """Whether the exploration was already stopped."""
     running_round: int | None = None
     """A round of it still running, by its number, if one is: it finishes."""
+
+
+class SourceDecision(Model):
+    """One explicit decision on the proposal in the URL."""
+
+    answer: Literal["yes", "no"]
+    """Yes permits use of this one resource."""
+
+
+class SourcePreview(Model):
+    """A bounded local preview for the operator alone."""
+
+    size: int
+    """The file size in bytes."""
+    lines: str
+    """Up to five lines from its first 2 KiB."""

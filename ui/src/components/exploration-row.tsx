@@ -42,7 +42,9 @@ export function ExplorationRow({ exploration }: { exploration: ExplorationSummar
                 <Age at={exploration.opened_at} variant="ago" />
             </div>
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                {exploration.version === 0 ? (
+                {exploration.waiting ? (
+                    <span className="text-status-blocked">{exploration.waiting}</span>
+                ) : exploration.version === 0 ? (
                     <span>no brief yet: its first round writes one</span>
                 ) : (
                     <span>
