@@ -146,7 +146,7 @@ not go in the middle of the sequence.
 - [Derisking briefs](BRIEFS.md): ten minutes' reading on a project the operator does not know, written by an agent
   that can only read, each claim held to its source.
   - [49. Derisking briefs](BRIEFS.md#49-derisking-briefs)
-- [Scheduled check-ins](CHECK_INS.md) (proposal) let a run give up its slot until an outside result is due.
+- [Scheduled check-ins](CHECK_INS.md) let an opted-in task give up its slot until an outside result is due.
   - [50. A run waiting for a result](CHECK_INS.md#50-a-run-waiting-for-a-result)
 
 ## 1. Problem

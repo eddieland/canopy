@@ -396,7 +396,7 @@ a PR that did a part never marks the whole ticket done:
 
 Every worker run starts a new session, `resume` included; the branch, its PR, the cursors (§7), and the latest runs'
 reports carry over. A continued session would keep earlier prompts, so a lifted notice or superseded message would
-still read as the operator's (MEASUREMENTS 2026-10-15). [§50](CHECK_INS.md) proposes one exception for an authorized
+still read as the operator's (MEASUREMENTS 2026-10-15). [§50](CHECK_INS.md) allows one exception for a task's verified
 check-in on the same unfinished job. Feedback still starts fresh.
 
 ### Notices to workers

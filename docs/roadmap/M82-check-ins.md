@@ -1,7 +1,7 @@
 # M82. Scheduled check-ins
 
 [Operator's page and contract](../design/CHECK_INS.md)
-· [Proposed trust changes](../TRUST_MODEL.md#scheduled-check-ins-proposal)
+· [Trust](../TRUST_MODEL.md#scheduled-check-ins)
 · [Runtime trial](../MEASUREMENTS.md#2026-12-27-m82-opening-a-session-again)
 · [Cache arithmetic](../MEASUREMENTS.md#2026-12-27-m82-the-cost-of-keeping-a-prefix)
 
@@ -67,7 +67,15 @@ overseer to the next tick. None gets this result. No check-in for a routine retr
 
 ### 1. One timed return for one task
 
-Ship this alone first. An operator submitting a task can allow **one** check-in. Default off. A task waiting for
+**Built.** See [§50](../design/CHECK_INS.md) for the shipped scope. The CLI flag is `--allow-check-in`.
+One task row owns the authorization and the single child. A claim spends it even if spawn fails. The existing
+clock polls absolute deadlines, and the existing export and priced events verify an isolated OpenCode 2.6.7
+session. Other safe launches start fresh and record why. Treehouse assigns its own slot. Dollar caps preclude
+opt-in. Stage 2 and later remain proposals.
+
+Original acceptance criteria follow.
+
+An operator submitting a task can allow **one** check-in. Default off. A task waiting for
 a remote comparison can finish tomorrow without a reply. Use the existing result tool, task launch, report and
 branch, loop, CLI and journal. No event watches, ticket dispatch changes, web writes or new service. Start with
 OpenCode 2 and the supported default command. Limit reuse here to a settled parent with complete priced events
@@ -230,4 +238,4 @@ blocker handling. The timer lets the worker look again without claiming success 
 an early event. One eligible return at most. Compare saved waiting time, extra turns, fallback frequency, actual
 cache reads and total spend to time-only tasks before adding another signal. No keep-alive calls at any stage.
 
-Status: not started.
+Status: in progress. Stage 1 is built.

@@ -2236,6 +2236,18 @@ careful with it. The second failed even with two worktrees of the same commit.
   +1 h pair the tools and system matched across POSTs 2 and 3 and the old messages matched after stripping
   `cache_control`. The markers moved. No cache was emulated.
 
+### Stage 1 task run
+
+Ran the default private command on 2.6.7 against the local Messages stand-in above, using a fresh home, a fixed
+`lab/sonnet` provider and a private database. The stand-in called the real task result server with `waiting` and
+then `done`. Between launches the harness released the slot, read Sessions, made the return due and claimed it
+on another tick. The export's project id matched the repository's one root commit. The third request included
+“Baseline 91 recorded” from the first turn, after moving the closed database and starting a new process.
+Two replies per launch cost $0.00630 each pair. Sessions showed one id, first $0.00630 and then $0.01260.
+No paid calls or cache simulation. The [recorded events and exports](../tests/canopy/runtime/opencode2/recorded/)
+use `/ws/task` for the checkout and shorten the two user prompts. The [replay](../tests/canopy/runs/test_check_ins.py)
+substitutes its own checkout, root commit and full time-stamped task prompts.
+
 ## 2026-12-27: M82, the cost of keeping a prefix
 
 A calculation to go with the runtime trial above. **No live prices or hits measured.** The providers' pricing and

@@ -1,9 +1,9 @@
 # Tasks
 
 A task is work you hand canopy in your own words, about no ticket: find out why the nightly export takes an hour, try
-an approach on a branch, or plan the tickets a feature should become. A worker runs it once, in a worktree of one
-repository, and leaves a report, a branch, and perhaps a draft PR or a few tickets. Treat all of it as a first draft:
-a task's output is where your own pass starts, not where it ends.
+an approach on a branch, or plan the tickets a feature should become. By default a worker runs it once, in a
+worktree of one repository, and leaves a report, a branch, and perhaps a draft PR or a few tickets. Treat it all
+as a first draft for your own review.
 
 ## A task, a ticket, and a chore
 
@@ -15,7 +15,8 @@ The three get confused, so here is the line between them.
   It changes nothing, ever.
 - **A task** is one-off, and it's yours alone. Your text is the instruction, and your submitting it is the whole
   authorization: the overseer never sees it and never decides whether it runs, so nothing a stranger writes in a PR or
-  a ticket can start, steer, or stop one. It runs when you ask, and again only when you reply.
+  a ticket can start, steer, or stop one. It runs when you ask, again if you reply, and once more if you allow a
+  [timed return](#one-timed-return) and the worker requests it.
 
 If you'd file it in the tracker anyway, it's a ticket. If you'd want it every Monday, it's a chore. If you'd otherwise
 open a terminal and an agent session for twenty minutes, it's a task.
@@ -53,6 +54,31 @@ The next tick starts it, before the overseer runs, as capacity allows: tasks sha
 everything else, and `capacity.max_tasks` caps how many of those may be tasks, so your side quests never starve the
 queue. Its worker works on the branch `agent/task/N` (your `trust.branch_prefix`, then `task/N`), and pushes only if it
 changed something. A task that commits nothing has not failed; sometimes the answer is the report.
+
+## One timed return
+
+If the answer depends on something running elsewhere, allow one check-in from the shell. It's off by default.
+This takes OpenCode 2, the default private worker command and no per-run cost cap.
+
+```sh
+canopy task submit --allow-check-in "Compare rollout 91 with yesterday's once it finishes."
+canopy status
+canopy show task:27
+```
+
+The worker can ask to return in three minutes to a day and give back the slot. `status` shows the local time,
+why it's waiting and whether it's due or held. `show` adds the next step, time left and both run ids. The web
+list shows the run that ended. Check the shell for the return.
+
+```sh
+canopy check-in wake task:27
+canopy check-in postpone task:27 2026-12-28T09:40:00-05:00
+canopy check-in cancel task:27
+```
+
+Wake makes it due. Postpone moves it later, three minutes to a day from now. Cancel drops the return.
+A reply replaces the wait. Only a live tick can start it, with the original time left and a free slot.
+Stop also cancels a pending return. After 48 hours from the first start, an unused return expires.
 
 ## The list
 
