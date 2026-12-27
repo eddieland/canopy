@@ -29,6 +29,7 @@ from tests.canopy.helpers import (
     console,
     in_tick,
     inline_context,
+    main_moves,
     operator,
     present,
     private_worker_does,
@@ -418,3 +419,112 @@ def test_a_recorded_task_returns_once_and_a_late_read_cannot_double_charge(
         assert model.replies == 2
         assert model.cost_usd == pytest.approx(0.00630)
         assert model.cost_usd == run.cost_usd
+
+
+@pytest.mark.parametrize("change", ["new_branch", "lost_branch", "base"])
+def test_reauthorization_never_falls_back_to_base(job: Context, git_pool: GitPool, change: str) -> None:
+    branch = tasks.branch(job.config.trust.branch_prefix, 1)
+    if change == "lost_branch":
+        git("push", "origin", f"HEAD:refs/heads/{branch}", cwd=git_pool.slots[1])
+    row = sleep(job)
+    assert row.status is State.PENDING
+    if change == "base":
+        main_moves(git_pool, "base_changed")
+    elif change == "new_branch":
+        git("push", "origin", f"HEAD:refs/heads/{branch}", cwd=git_pool.slots[1])
+    else:
+        git("push", "origin", "--delete", branch, cwd=git_pool.slots[1])
+    with (
+        mock.patch.object(db, "now", autospec=True, return_value=row.due_at),
+        mock.patch.object(task_run, "_run_agent", autospec=True) as launch,
+    ):
+        [child] = start(job)
+        outcome = task_run.execute(job, child.run_id, out=io.StringIO())
+        launch.assert_not_called()
+        assert outcome.status is RunStatus.CRASHED
+        assert state(job).status is State.REFUSED
+        assert not start(job)
+
+
+def test_actual_untracked_work_left_after_a_request_breaks_the_checkpoint(job: Context) -> None:
+    [first] = start(job)
+    slot = Path(present(tasks.get_run(job.conn, first.run_id)).slot_path)
+    dirty = intercept(task_run._run_agent, lambda: (slot / "loose.txt").write_text("loose"))  # noqa: SLF001
+    with (
+        private_worker_does(result=wait()),
+        mock.patch.object(task_run, "_run_agent", autospec=True, side_effect=dirty),
+    ):
+        task_run.execute(job, first.run_id, out=io.StringIO())
+    assert state(job).blocker == "dirty"
+    assert not check_ins.pending(job.conn)
+
+
+def test_a_due_return_waits_for_capacity_and_a_live_tick(job: Context) -> None:
+    row = sleep(job)
+    with mock.patch.object(db, "now", autospec=True, return_value=row.due_at):
+        assert check_ins.wake_needed(job.conn)
+        with in_tick(job.conn, dry_run=True) as tick:
+            assert not task_starts.start_queued(job, tick, logs.for_tick(tick))
+            assert state(job) == row
+            with pytest.raises(conversation.Refused):
+                check_ins.edit(job.conn, 1, "wake")
+        tasks.submit(job.conn, job.workspace, "other work", repo=None, project=None, channel="cli")
+        [other] = start(job)
+        assert other.task_id == 2
+        assert state(job).blocker == "capacity"
+        assert not check_ins.wake_needed(job.conn)
+        with private_worker_does(result={"status": "done", "summary": "Good."}):
+            task_run.execute(job, other.run_id, out=io.StringIO())
+        assert start(job)[0].task_id == 1
+
+
+def test_clock_jump_past_the_minimum_during_cleanup_cannot_arm_a_wait(job: Context) -> None:
+    original = db.now()
+    clock = mock.create_autospec(db.now, return_value=original)
+    due = wait()
+
+    def jump() -> None:
+        clock.return_value = db.format_time(db.parse_time(original) + timedelta(minutes=14))
+
+    with (
+        mock.patch.object(db, "now", clock),
+        private_worker_does(WRITE, result=due),
+        mock.patch.object(task_run, "release", autospec=True, side_effect=intercept(task_run.release, jump)),
+    ):
+        [parent] = start(job)
+        outcome = task_run.execute(job, parent.run_id, out=io.StringIO())
+    assert outcome.status is RunStatus.FAILED
+    assert outcome.status is present(tasks.get_run(job.conn, parent.run_id)).status
+    assert state(job).blocker == "invalid_time"
+    assert state(job).status is State.REFUSED
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [{"version": 1}, {"max_run_cost_usd": 1.25}, {"worker_cmd_prefix": "custom"}],
+)
+def test_opt_in_requires_a_supported_runtime_and_no_dollar_cap(
+    job: Context,
+    canopy_env: CanopyEnv,
+    settings: dict[str, object],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    canopy_env.configure(canopy_env.user_file, {"runtime": settings})
+    assert operator("task", "submit", "--allow-check-in", "later") != 0
+    assert "--allow-check-in requires" in capsys.readouterr().err
+    assert tasks.get(job.conn, 2) is None
+    assert operator("task", "submit", "plain") == 0
+    assert check_ins.get(job.conn, 2) is None
+
+
+def test_a_return_gets_the_smaller_allowance_even_when_a_limit_changes(job: Context) -> None:
+    row = sleep(job)
+    with mock.patch.object(db, "now", autospec=True, return_value=row.due_at):
+        [child] = start(job)
+        run = present(tasks.get_run(job.conn, child.run_id))
+        for minutes, allowed in ((90, 33), (12, 12)):
+            runtime = job.config.runtime.model_copy(update={"worker_timeout_minutes": minutes})
+            with mock.patch.object(check_ins, "_clock", autospec=True, side_effect=[0, 1, 1]):
+                turn = present(check_ins.turn(job, run))
+                assert turn.before_agent(runtime) == allowed * 60
+                assert turn.setup == present(row.setup_seconds) - 1

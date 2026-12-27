@@ -11,6 +11,7 @@ any ticket of canopy's: their rows name the task.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, cast
@@ -519,12 +520,18 @@ def close_run(
     Raises:
         DatabaseError: the run's row is gone, which nothing but a broken journal does.
     """
-    close = (
-        records.update(records.TaskRun)
-        .set(ended_at=db.now(), status=str(status), result_json=result_json, head=head)
-        .where("id = ? AND status = 'running'", run_id)
-    )
     with db.transaction(conn):
+        ended_at = db.now()
+        if turn is not None:
+            turn.final = check_ins.closing(conn, turn, status, ended_at)
+            if turn.final is not status:
+                status = turn.final
+                result_json = json.dumps({"harness": turn.failure or status.value})
+        close = (
+            records.update(records.TaskRun)
+            .set(ended_at=ended_at, status=str(status), result_json=result_json, head=head)
+            .where("id = ? AND status = 'running'", run_id)
+        )
         if close.run(conn).rowcount != 1:
             return False
         db.record_run_files(conn, "task_runs", run_id)

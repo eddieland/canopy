@@ -104,7 +104,7 @@ SAME_SIGNAL_SECONDS: Final = 1.0
 _ACTS_SINCE: Final[dict[Woken, str]] = {
     "starts": "a ticket started or stopped ended the wait",
     "grant": "a grant ended the wait",
-    "task": "a task submitted, replied to, or stopped ended the wait",
+    "task": "a task or its check-in ended the wait",
     "request": "a review requested ended the wait",
     "notice": "a notice to workers set or cleared ended the wait",
     "exploration": "an exploration opened, reopened, or advised ended the wait",
@@ -516,7 +516,18 @@ def _ticks(
     woken_by: WokenBy = "start"
     if defer_seconds:
         woken_by = (
-            _defer(console, settings, stop, defer_seconds, keys=keys, sleep=sleep, clock=clock, log=log) or "start"
+            _defer(
+                console,
+                settings,
+                stop,
+                defer_seconds,
+                keys=keys,
+                sleep=sleep,
+                clock=clock,
+                log=log,
+                live_tasks=not dry_run,
+            )
+            or "start"
         )
     elif pause.paused(ctx.conn) is not None:
         # Paused before the loop started: hold the first tick as a wait already due holds.
@@ -733,6 +744,7 @@ def _defer(
     stop: Stop,
     seconds: float,
     *,
+    live_tasks: bool,
     keys: Callable[[], str] | None,
     sleep: Callable[[float], None],
     clock: Callable[[], float],
@@ -761,6 +773,7 @@ def _defer(
         keys=keys,
         asked=settings.asked.take,
         log=log,
+        live_tasks=live_tasks,
         note="first tick in ",
         each_step=settings.apply,
     )

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from canopy.core import config, conversation, db, records
+from canopy.core import config, conversation, db, hostgit, records
 from canopy.core.vocab import CheckInStatus as State
 from canopy.core.vocab import RunStatus, TickStatus
 from canopy.infra import cwds
@@ -27,6 +27,7 @@ from canopy.runtime.implementation import Version
 
 if TYPE_CHECKING:
     import sqlite3
+    from pathlib import Path
 
     from canopy.core.context import Context
     from canopy.runtime.report import AgentOutput
@@ -80,7 +81,15 @@ def refusal(row: records.TaskCheckIn, runtime: config.Runtime, now: str) -> str 
     """Return a permanent blocker, checked again on the detached side of the spawn."""
     if why := unsupported(runtime):
         return why
-    if row.expires_at is None or (db.parse_time(row.expires_at) - db.parse_time(now)).total_seconds() < MIN_SECONDS:
+    try:
+        expires = db.parse_time(row.expires_at or "")
+        if db.format_time(expires) != row.expires_at or (
+            row.due_at and db.format_time(db.parse_time(row.due_at)) != row.due_at
+        ):
+            return "invalid_time"
+    except (ValueError, OverflowError):
+        return "invalid_time"
+    if (expires - db.parse_time(now)).total_seconds() < MIN_SECONDS:
         return "expired"
     if (row.active_seconds or 0) < MIN_SECONDS or not row.setup_seconds:
         return "budget"
@@ -115,6 +124,18 @@ def claimable(conn: sqlite3.Connection, row: records.TaskCheckIn, tick_id: int, 
     if latest is None or latest.id != row.parent_id or latest.status is not RunStatus.DONE or latest.stop_asked_at:
         refuse(conn, row, "parent_changed")
         return False
+    if (
+        records.select(records.Message)
+        .where(
+            "subject_kind = ? AND subject_id = ? AND id > ?",
+            conversation.TASK,
+            str(row.task_id),
+            latest.message_id or 0,
+        )
+        .exists(conn)
+    ):
+        refuse(conn, row, "instruction_changed")
+        return False
     return records.select(records.Task).where("id = ? AND stopped_at IS NULL", row.task_id).exists(conn)
 
 
@@ -134,6 +155,7 @@ class Turn:
     request: result.Request | None = None
     reason: str = ""
     failure: str | None = None
+    final: RunStatus | None = None
     output: AgentOutput | None = None
     digest: str | None = None
     report: str | None = None
@@ -197,6 +219,8 @@ def turn(ctx: Context, run: records.TaskRun) -> Turn | None:
     row = get(ctx.conn, run.task_id)
     if row is None or run.id not in (row.parent_id, row.child_id):
         return None
+    if row.status is State.STOPPED:
+        return None  # _work finds the stopped task before doing any work
     if row.child_id == run.id and row.status is not State.CLAIMED:
         raise checkpoint.SetupError("the check-in was revoked")
     if row.status not in (State.ALLOWED, State.CLAIMED):
@@ -205,6 +229,26 @@ def turn(ctx: Context, run: records.TaskRun) -> Turn | None:
         refuse(ctx.conn, row, why)
         raise checkpoint.SetupError(f"check-in refused ({why})")
     return Turn(row, _clock())
+
+
+def links_intact(slot: Path, link: bytes | None) -> bool:
+    """Return whether this is the leased worktree, with the same two-way git link, or a standalone clone."""
+    dot = slot / hostgit.LINK
+    if slot.is_symlink() or dot.is_symlink():
+        return False
+    if link is None:
+        return dot.is_dir()
+    return (
+        hostgit.read_link(slot) == link
+        and hostgit.named_by_git_dir(slot, link) == slot
+        and not hostgit.commondir_moved(slot, link)
+    )
+
+
+def origin(git: checkpoint.Git) -> str:
+    """Return a fingerprint of all current fetch and push destinations without storing credentials."""
+    urls = [git.run("remote", "get-url", *flags, "--all", "origin") for flags in ((), ("--push",))]
+    return hashlib.sha256(json.dumps(urls).encode()).hexdigest()
 
 
 def evidence(git: checkpoint.Git, run: records.TaskRun) -> Checkpoint:
@@ -221,8 +265,32 @@ def evidence(git: checkpoint.Git, run: records.TaskRun) -> Checkpoint:
     base = git.run("rev-parse", f"refs/remotes/origin/{run.base_branch}")
     if base != checkpoint.remote_head(git, run.base_branch):
         raise checkpoint.SetupError("task base changed")
-    urls = [git.run("remote", "get-url", *flags, "origin") for flags in ((), ("--push",))]
-    return Checkpoint(origin=hashlib.sha256(json.dumps(urls).encode()).hexdigest(), base=base)
+    return Checkpoint(origin=origin(git), base=base)
+
+
+def _reject_wait(turn: Turn, row: records.TaskCheckIn, now: str) -> str | None:
+    if turn.returning or not turn.request or not turn.saved:
+        return "invalid_request"
+    due = result.instant(turn.request.by)
+    if not result.bounded(due, db.parse_time(now)):
+        return "invalid_time"
+    if turn.active < MIN_SECONDS or not row.expires_at or db.format_time(due) >= row.expires_at:
+        return "budget"
+    return turn.failure
+
+
+def closing(conn: sqlite3.Connection, turn: Turn, status: RunStatus, ended_at: str) -> RunStatus:
+    """Return the terminal status in the close transaction. A rejected wait answers no operator message."""
+    row = get(conn, turn.row.task_id)
+    if row and row.status is State.STOPPED:
+        return RunStatus.STOPPED
+    if status is not RunStatus.DONE or not turn.request:
+        return status
+    if not row or row.status is not State.ALLOWED:
+        turn.failure = "superseded"
+    else:
+        turn.failure = _reject_wait(turn, row, ended_at)
+    return RunStatus.FAILED if turn.failure else status
 
 
 def close(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn | None) -> None:
@@ -236,6 +304,8 @@ def close(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn | None) -> 
         _charges(conn, run, turn)
         change = change.set(active_seconds=turn.active, setup_seconds=max(0, turn.setup))
     if row.status not in (State.ALLOWED, State.CLAIMED):
+        if turn is not None:
+            change.run(conn)
         return
     if run.stop_asked_at or run.status is RunStatus.STOPPED:
         change = change.set(status=State.STOPPED)
@@ -246,11 +316,7 @@ def close(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn | None) -> 
     else:
         due = result.instant(turn.request.by)
         failure = turn.failure
-        if not result.bounded(due, db.parse_time(now)):
-            failure = "invalid_time"
-        if turn.active < MIN_SECONDS or not row.expires_at or db.format_time(due) >= row.expires_at:
-            failure = "budget"
-        if failure or turn.returning or turn.saved is None:
+        if failure or turn.saved is None or turn.returning or run.status is not RunStatus.DONE:
             change = change.set(status=State.REFUSED, blocker=failure or "invalid_request")
         else:
             change = change.set(

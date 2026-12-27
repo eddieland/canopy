@@ -237,6 +237,8 @@ def execute(ctx: Context, run_id: int, *, out: TextIO) -> Outcome:
             )
             if not closed:
                 log.warning("task run was already closed; its outcome is not recorded", extra=fields)
+            elif turn and turn.final and turn.final is not outcome.status:
+                outcome = replace(outcome, status=turn.final, result=None, note=turn.failure or turn.final.value)
             procs.drop_lifelock(Path(run.log_path))
             log.info("task run finished", extra={**fields, "status": outcome.status, "head": outcome.head})
             run_models.read_ended(ctx, "task_runs", run_id, log)
@@ -301,7 +303,8 @@ def _release(
             turn.failure = "release_failed" if not released else "report_failed"
         if turn.failure and outcome.status is RunStatus.DONE:
             outcome = replace(outcome, status=RunStatus.FAILED, note=turn.failure)
-        stored = json.dumps({"status": "waiting", "harness": outcome.note})
+        state = "waiting" if outcome.status is RunStatus.DONE else outcome.status.value
+        stored = json.dumps({"status": state, "harness": outcome.note})
     return outcome, stored
 
 
@@ -438,7 +441,7 @@ def _prepare(
     turn: check_ins.Turn | None,
 ) -> checkpoint.Start:
     slot = git.slot
-    if turn and _rewritten(slot, link):
+    if turn and not check_ins.links_intact(slot, link):
         raise SetupError("the task checkout links changed")
     start = checkpoint.check_out(git, run.base_branch, run.branch, fetched=run.pool is PoolKind.CANOPY)
     if turn is not None:
@@ -486,7 +489,7 @@ def _work(
     reported = _reported(ctx, run, task, done, text, waiting=turn is not None and turn.request is not None)
     status, parsed, note = reported.status, reported.result, reported.note
     tickets, listed = reported.tickets, reported.checklist
-    rewritten = _rewritten(slot, link)
+    rewritten = _rewritten(slot, link, strict=turn is not None)
     if rewritten is not None:
         # The slot's git directory may be one the worker made: canopy runs no git in it.
         crashed = f"the worker rewrote {rewritten}; nothing was checked or pushed"
@@ -499,6 +502,9 @@ def _work(
             git = checkpoint.Git(ctx.runner, slot, run.repo, tidy.reading(ctx.runner, slot, objects))
         except tidy.GitError as e:
             raise SetupError(str(e)) from e
+    if turn and turn.saved and check_ins.origin(git) != turn.saved.origin:
+        turn.failure = "origin_changed"
+        raise SetupError("the task remote changed before checkpoint")
     # Never with force: a task's branch has no base to keep up with, and a ticket may cite its commits (DESIGN §36).
     pushed = checkpoint.ensure_pushed(git, run.branch, start, log, rebase=False)
     if pushed.unpushed:
@@ -755,12 +761,6 @@ def _run_agent(
     snapshot = definitions.ensure(ctx.state_dir, ctx.config, bodies=bodies)
     template, title = runtime.worker_template(runtime.private_worker_cmd), f"task:{task.id}"
     timeout_minutes = runtime.worker_timeout_minutes
-    log.info(
-        "running the task's worker",
-        extra={"task_run_id": run.id, "cmd": template.split()[0], "cwd": str(slot), "timeout_minutes": timeout_minutes},
-    )
-    out.write("--- worker stdout ---\n")
-    out.flush()
     objects = starts.objects_dir(Path(run.log_path))
     # It runs without a prompt or the operator's editor and terminal, as every agent does (TRUST_MODEL T4).
     env = {**agent_env.ENV, conversation.RUN_ID_ENV: f"{RUN_ID_PREFIX}{run.id}", tidy.OBJECTS_ENV: str(objects)}
@@ -792,6 +792,13 @@ def _run_agent(
         )
     command = render_command(template, message, snapshot, title)
     argv = sandboxing.wrap(runtime, [run.repo], "worker", [*command.argv, *options], snapshot)
+
+    log.info(
+        "running the task's worker",
+        extra={"task_run_id": run.id, "cmd": argv[0], "cwd": str(slot), "timeout_minutes": timeout_minutes},
+    )
+    out.write("--- worker stdout ---\n")
+    out.flush()
 
     def started(pid: int) -> None:
         db.set_agent_pid(ctx.conn, "task_runs", run.id, pid)
@@ -826,8 +833,11 @@ def _run_agent(
         return ran
 
     # A run that ends with no result is asked once more for it, in its session (DESIGN §13).
-    version = ctx.config.runtime.version
-    done, reported = ask_again.run(start, reports, server=cards.SERVER, version=version, seconds=seconds)
+    try:
+        done, reported = ask_again.run(start, reports, server=cards.SERVER, version=runtime.version, seconds=seconds)
+    finally:
+        if turn is not None:
+            turn.ended()
     _record(ctx, run, done, turn, reports=reports, reported=reported, snapshot=snapshot)
     return done, reported
 
@@ -883,7 +893,6 @@ def _record(
     # Also after a timeout: whatever it printed before the kill names its session and what it had spent.
     output = stdout.read(done.stdout, version=ctx.config.runtime.version)
     if turn is not None:
-        turn.ended()
         turn.output, turn.digest = output, snapshot.name
         if turn.launch:
             turn.launch.settle(ctx, run, output, done.stdout)
@@ -907,13 +916,15 @@ def _record(
         )
 
 
-def _rewritten(slot: Path, link: bytes | None) -> Path | None:
+def _rewritten(slot: Path, link: bytes | None, *, strict: bool = False) -> Path | None:
     """Return the file that says where the slot's git is, if the worker changed it: `.git`, or `commondir`.
 
     Returns:
         The `.git` file if it no longer holds `link`, else `commondir` if it no longer names the common directory,
         else None. Always None when `.git` was not a file at the start.
     """
+    if strict and not check_ins.links_intact(slot, link):
+        return slot / hostgit.LINK
     if link is None:
         return None
     if hostgit.read_link(slot) != link:

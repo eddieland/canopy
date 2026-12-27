@@ -489,3 +489,22 @@ def a_new_ticket_is_worked(world: World) -> Iterator[str]:
     worked = rows(world, "SELECT id FROM runs WHERE ticket_key = ? AND status = 'done'", world.last_filed)
     if not worked:
         yield f"{world.last_filed}, filed once all was well again, has had no run that ended done"
+
+
+@invariant("DESIGN §50, TRUST_MODEL T3: only the live, unstopped task can own a timed return")
+def a_check_in_belongs_to_its_task(world: World) -> Iterator[str]:
+    for row in rows(
+        world,
+        """
+        SELECT c.task_id FROM task_check_ins c
+        JOIN tasks t ON t.id = c.task_id
+        LEFT JOIN task_runs p ON p.id = c.parent_id
+        LEFT JOIN task_runs r ON r.id = c.child_id
+        LEFT JOIN ticks k ON k.id = r.tick_id
+        WHERE (c.status IN ('allowed','pending','claimed') AND t.stopped_at IS NOT NULL)
+           OR (c.status = 'pending' AND (p.status <> 'done' OR c.active_seconds < 60 OR c.setup_seconds <= 0))
+           OR (p.task_id <> c.task_id OR r.task_id <> c.task_id OR k.dry_run)
+           OR (c.child_id IS NOT NULL AND r.started_at < c.due_at)
+        """,
+    ):
+        yield f"task:{row['task_id']} has a check-in without authority"

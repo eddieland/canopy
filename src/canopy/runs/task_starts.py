@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Final
 
 from canopy.core import agent_models, cards, checklist_answers, checklists, conversation, db, notice, pools, prompts
 from canopy.core.pool import CanopyPool
-from canopy.core.vocab import Decider, RunStatus
+from canopy.core.vocab import Decider, RunStatus, TickStatus
 from canopy.infra import lock, logs, procs
 from canopy.runs import attachments, check_ins, tasks
 
@@ -59,6 +59,9 @@ def start_queued(ctx: Context, tick_id: int, log: logs.TickAdapter) -> list[Star
     """
     started: list[Started] = []
     with lock.hold(ctx.dispatch_lock_path, wait=True):
+        tick = db.get_tick(ctx.conn, tick_id)
+        if tick is None or tick.dry_run or tick.status is not TickStatus.RUNNING:
+            return []
         ready = check_ins.due(ctx)
         queue: list[tuple[records.Task, records.TaskCheckIn | None]] = [(t, None) for t in tasks.queued(ctx.conn)]
         queue.extend((task, row) for row in ready if (task := tasks.get(ctx.conn, row.task_id)) is not None)
