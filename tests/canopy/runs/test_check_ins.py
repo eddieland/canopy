@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -14,15 +15,25 @@ from unittest import mock
 
 import pytest
 
-from canopy.core import conversation, db, pause, records
+from canopy.core import agent_models, config, conversation, db, pause, records, run_models
 from canopy.core.context import Context, db_path
 from canopy.core.vocab import CheckInStatus as State
-from canopy.core.vocab import RunStatus
+from canopy.core.vocab import ModelsRead, RunStatus
 from canopy.infra import logs
 from canopy.loop import attention, repeat
 from canopy.runs import check_ins, task_run, task_starts, tasks
-from tests.canopy.helpers import FakeTime, console, in_tick, inline_context, operator, present, private_worker_does
-from tests.conftest import CanopyEnv, GitPool, Journals
+from canopy.runtime.report import ModelUse
+from canopy.runtime.session_models import private
+from tests.canopy.helpers import (
+    FakeTime,
+    console,
+    in_tick,
+    inline_context,
+    operator,
+    present,
+    private_worker_does,
+)
+from tests.conftest import CanopyEnv, GitPool, Journals, executable, git
 
 TEXT: Final = "Compare rollout 91 with yesterday's."
 WRITE: Final = ["sh", "-c", f"echo baseline > {tasks.REPORT}"]
@@ -311,3 +322,99 @@ def test_operator_edits_are_local_and_retain_the_deadlines(job: Context, capsys:
         assert operator("check-in", "wake", "task:1") != 0
         assert state(job).status is State.CANCELLED
         assert not start(job)
+
+
+RECORDING: Final = Path(__file__).parents[1] / "runtime" / "opencode2" / "recorded"
+
+
+#: Play back a real pair of standalone launches through the result server, including the existing export.
+#: Substitute the test checkout, its root commit and the stdin turns (which include this task's paths and clock).
+REPLAY: Final = """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+root = Path(os.environ["RECORDING"])
+if "--version" in sys.argv:
+    print("2.6.7")
+elif "OPENCODE_DB" not in os.environ:
+    assert not any(arg.startswith("--session") for arg in sys.argv)
+    sys.exit(1)
+else:
+    store = Path(os.environ["OPENCODE_DB"])
+    if sys.argv[1] == "run":
+        launch = 2 if store.exists() else 1
+        data = json.loads((root / f"task{launch}.json").read_text())
+        if launch == 2:
+            assert "--session=" + data["info"]["id"] in sys.argv
+            data["messages"][0] = json.loads(store.read_text())["messages"][0]
+        data["info"]["projectID"] = os.environ["REPLAY_PROJECT"]
+        data["info"]["location"]["directory"] = str(Path.cwd())
+        data["messages"][-4]["text"] = sys.stdin.read()
+        store.write_text(json.dumps(data))
+        print((root / f"task{launch}.jsonl").read_text(), end="")
+    else:
+        assert sys.argv[1:3] == ["session", "export"]
+        print(store.read_text())
+"""
+
+
+@pytest.mark.parametrize("change", ["none", "store", "provider"])
+def test_a_recorded_task_returns_once_and_a_late_read_cannot_double_charge(
+    job: Context,
+    canopy_env: CanopyEnv,
+    tmp_path: Path,
+    git_pool: GitPool,
+    change: str,
+) -> None:
+    canopy_env.configure(canopy_env.user_file, {"runtime": {"models": {"worker": "lab/sonnet"}}})
+    ctx = replace(job, config=config.load(canopy_env.root, canopy_env.user_file))
+    home = tmp_path / "settings"
+    settings = home / "opencode" / "opencode.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(json.dumps({"provider": {"lab": {"options": {"apiKey": "local"}}}}))
+    executable(tmp_path / "opencode", REPLAY)
+    env = {
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "RECORDING": str(RECORDING),
+        "REPLAY_PROJECT": git("rev-list", "--max-parents=0", "HEAD", cwd=git_pool.slots[0]),
+        "XDG_CONFIG_HOME": str(home),
+        "XDG_DATA_HOME": str(tmp_path / "data"),
+    }
+    with (
+        mock.patch.dict(os.environ, env),
+        mock.patch.object(agent_models, "check", autospec=True),
+        mock.patch.object(db, "now", autospec=True, return_value="2026-12-27T22:00:28.000Z") as clock,
+    ):
+        [started] = start(ctx)
+        first = task_run.execute(ctx, started.run_id, out=io.StringIO())
+        row = state(ctx)
+        assert row.status is State.PENDING, (row, first.note)
+        assert row.session_note == "verified", row
+        saved = check_ins.Checkpoint.model_validate_json(present(row.checkpoint_json))
+        evidence = present(saved.session)
+        store = private.path(evidence.name)
+        if change == "store":
+            store.write_bytes(b"an extra turn")
+        if change == "provider":
+            settings.write_text(settings.read_text().replace("local", "different"))
+        clock.return_value = row.due_at
+        [returning] = start(ctx)
+        second = task_run.execute(ctx, returning.run_id, out=io.StringIO())
+        if change != "none":
+            assert present(state(ctx).session_note).startswith("fresh (")
+            assert store.exists()
+            assert not start(ctx)  # Even a failed fresh launch has spent the claim.
+            return
+        assert state(ctx).session_note == "continued"
+        assert not store.exists()
+        assert second.status is RunStatus.DONE
+        assert state(ctx).status is State.FINISHED
+    parent, child = tasks.runs_of(ctx.conn, 1)
+    assert parent.session_id == child.session_id == evidence.session
+    for run in (parent, child):
+        due = run_models.Due("task_runs", run.id, evidence.session, 0)
+        run_models.record(ctx.conn, due, ModelsRead.FOUND, [ModelUse("lab/sonnet", 4, 0.01260)])
+        [model] = run_models.of_run(ctx.conn, "task_runs", run.id)
+        assert model.replies == 2
+        assert model.cost_usd == pytest.approx(0.00630)
+        assert model.cost_usd == run.cost_usd

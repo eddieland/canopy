@@ -62,6 +62,7 @@ from canopy.runs import (
     checkpoint,
     ending,
     follow_ups,
+    task_sessions,
     task_tickets,
     tasks,
     tidy,
@@ -681,6 +682,40 @@ def _forced(git: checkpoint.Git, branch: str, start: checkpoint.Start, head: str
     return f"{branch} no longer holds {start.pushed[:12]}, its head when the run started: pushed with force, or deleted"
 
 
+def _timed_launch(
+    ctx: Context,
+    run: records.TaskRun,
+    turn: check_ins.Turn,
+    *,
+    prompt: str,
+    message: str,
+    snapshot: Path,
+    env: dict[str, str],
+) -> tuple[int, str, list[str]]:
+    turn.launch = task_sessions.prepare(
+        ctx,
+        run,
+        prompt=prompt,
+        snapshot=snapshot,
+        env=env,
+        parent=turn.parent,
+        previous=turn.saved.session if turn.saved else None,
+        reason=turn.row.session_note,
+    )
+    seconds = turn.before_agent(ctx.config.runtime)
+    options = turn.launch.options(env)
+    if turn.returning:
+        if options:
+            message = f"Continue task:{run.task_id} in {run.slot_path}, on {run.branch} against {run.base_branch}."
+        message += check_ins.handoff(turn)
+    else:
+        env[check_in_result.SLOT] = run.slot_path
+        env[check_in_result.WARNING] = str(int(db.parse_time(db.now()).timestamp() + turn.warning))
+        message += f"\n\nIt is {db.now()}. One timed check-in is available in the result tool, within this budget."
+    turn.launch.message = message
+    return seconds, message, options
+
+
 def _run_agent(
     ctx: Context,
     run: records.TaskRun,
@@ -744,16 +779,19 @@ def _run_agent(
     )
 
     seconds = timeout_minutes * 60
+    options: list[str] = []
     if turn is not None:
-        seconds = turn.before_agent(runtime)
-        if not turn.returning:
-            env[check_in_result.SLOT] = str(slot)
-            env[check_in_result.WARNING] = str(int(db.parse_time(db.now()).timestamp() + turn.warning))
-
-        else:
-            message += check_ins.handoff(turn)
+        seconds, message, options = _timed_launch(
+            ctx,
+            run,
+            turn,
+            prompt=prompt,
+            message=message,
+            snapshot=snapshot,
+            env=env,
+        )
     command = render_command(template, message, snapshot, title)
-    argv = sandboxing.wrap(runtime, [run.repo], "worker", command.argv, snapshot)
+    argv = sandboxing.wrap(runtime, [run.repo], "worker", [*command.argv, *options], snapshot)
 
     def started(pid: int) -> None:
         db.set_agent_pid(ctx.conn, "task_runs", run.id, pid)
@@ -847,6 +885,8 @@ def _record(
     if turn is not None:
         turn.ended()
         turn.output, turn.digest = output, snapshot.name
+        if turn.launch:
+            turn.launch.settle(ctx, run, output, done.stdout)
         if output.errors:
             turn.failure = "runtime_error"
         if reported:

@@ -21,7 +21,7 @@ from canopy.core.vocab import CheckInStatus as State
 from canopy.core.vocab import RunStatus, TickStatus
 from canopy.infra import cwds
 from canopy.runs import check_in_result as result
-from canopy.runs import checkpoint
+from canopy.runs import checkpoint, task_sessions
 from canopy.runtime import project_config
 from canopy.runtime.implementation import Version
 
@@ -40,6 +40,7 @@ class Checkpoint(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, defer_build=True)
     origin: str = Field(pattern="^[0-9a-f]{64}$")
+    session: task_sessions.Evidence | None = None
     base: str = Field(pattern="^[0-9a-f]{40,64}$")
 
 
@@ -128,6 +129,7 @@ class Turn:
     row: records.TaskCheckIn
     began: float
     parent: records.TaskRun | None = None
+    launch: task_sessions.Launch | None = None
     saved: Checkpoint | None = None
     request: result.Request | None = None
     reason: str = ""
@@ -256,7 +258,10 @@ def close(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn | None) -> 
                 due_at=db.format_time(due),
                 reason=turn.reason,
                 intent=turn.request.next,
-                checkpoint_json=turn.saved.model_dump_json(),
+                checkpoint_json=turn.saved.model_copy(
+                    update={"session": turn.launch.evidence if turn.launch else None},
+                ).model_dump_json(),
+                session_note=turn.launch.note if turn.launch else None,
             )
     change.run(conn)
 
@@ -269,6 +274,8 @@ def _charges(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn) -> None
     if turn.report:
         records.update(records.TaskRun).set(report_sha256=turn.report).where("id = ?", run.id).run(conn)
     if output := turn.output:
+        if turn.launch:
+            turn.launch.record(conn, run.id, output.session_id)
         db.set_run_report(
             conn,
             "task_runs",
@@ -351,7 +358,7 @@ def authorize(ctx: Context, turn: Turn, run: records.TaskRun, git: checkpoint.Gi
         or parent.task_id != run.task_id
         or parent.status is not RunStatus.DONE
         or (parent.repo, parent.base_branch, parent.branch) != (run.repo, run.base_branch, run.branch)
-        or saved != turn.saved
+        or saved.model_copy(update={"session": None}) != turn.saved
     ):
         turn.failure = "checkpoint_changed"
         raise checkpoint.SetupError("the parent of this check-in changed")
@@ -364,6 +371,7 @@ def authorize(ctx: Context, turn: Turn, run: records.TaskRun, git: checkpoint.Gi
         turn.failure = "checkpoint_changed"
         raise checkpoint.SetupError("the check-in checkout changed")
     turn.parent = parent
+    turn.saved = saved
 
 
 def handoff(turn: Turn) -> str:
