@@ -2168,3 +2168,144 @@ message as long as a round's. Cited by M78.
   secret and the skill were in no request.
 - `canopy agents` under OpenCode 2 lists the `skill` tool for the round's agent, and for the overseer, whose skills are
   all denied too: the runtime adds a rule of its own after canopy's. The tool was in no request.
+
+## 2026-12-27: M82, opening a session again
+
+Two bets behind [check-ins](design/CHECK_INS.md). Does a new process get the old conversation under the **current**
+agent definition? Can it safely do that in whichever slot the pool gives it? The first held, including a reason to be
+careful with it. The second failed even with two worktrees of the same commit.
+
+### How to repeat it
+
+- At `fcc8b25c`, Linux x64, the npm binaries `@opencode/cli-linux-x64` 2.6.7 and `opencode-linux-x64` 1.19.6. Repeated
+  the definition, day and moved-directory tests on 2.1.4 and 1.19.3. No login, paid model or shared server. One
+  disposable home per pair, model fetch and update off, local models file, a new `OPENCODE_CONFIG_DIR` per launch.
+- Use the stand-in of 2026-12-20's kind, here a loopback Anthropic Messages endpoint. Record the JSON of each POST.
+  Stream a tool use of `read` on a relative `sign.txt` (`path` on 2, `filePath` on 1), then text with a unique marker
+  on receiving the tool result. Do this twice with distinct call ids. Give each response 1,000 input and 10 output
+  tokens. Use a primary agent `tester` denying everything except read, a marker in its body and one of two local
+  Sonnet model ids in its header. Put different signs in A and B, a checkout and its detached linked worktree.
+- Run `opencode run --agent tester --format json --thinking --title=lab` in A, adding `--standalone` on 2. Send a
+  unique line on stdin. Wait for exit. In a new process add `--session=ID` from the events and send a different line.
+  Advance **only** that process's wall clock with an `LD_PRELOAD` offset to realtime, `gettimeofday` and `time`,
+  leaving monotonic time alone. Check event timestamps or runtime logs. These were simulated gaps of an hour and a
+  day, seconds apart in real time. No overnight cleanup, eviction, login expiry, sandbox or provider hit was tested.
+- Look at POST 3 for the old history and the new system, model and tools. Look at the **last** tool result in POST 4
+  for the actual second read. The earlier read is in there too. Read both event streams with `runtime.stdout.read`
+  and the id with `runtime.session_models.read` under the corresponding runtime and home.
+
+### What crossed the gap
+
+| Second launch | What reached the stand-in on both majors |
+| --- | --- |
+| Same directory and definition, +1 h | Same id, first user line, read of A and assistant marker, then the new line. A new read got A. |
+| Same directory, +1 h, change body, model and permissions | New body, new model, `glob` in place of `read`. The forced read got a tool error. The **new model still received the old file contents**. |
+| Launch in B, +24 h | The system named A as the working directory. The new read got A. Changing the definition and model as well on 2.6.7 and 1.19.6 still read A. |
+| Recreate a detached worktree at the same path, +24 h (2.6.7 and 1.19.6) | Same id and old sign in history. The new read got the replacement sign. |
+| Rebuild the same desk with `runs.desks.make`, link `repo` first to A then to B, +24 h (same two) | The new relative read of `repo/sign.txt` got B on both. This says nothing about an absolute path to A in an earlier tool call. |
+
+- Also reopened two pilot sessions after a real 20 minutes (1,209 seconds on 2.6.7, 1,212 on 1.19.6 between
+  launches' events, no clock offset). Same ids. Both sent the first user line, tool result and answer to the new
+  model under the new definition. The first tool result on 2 was an argument error in this pilot. I had sent
+  `filePath` as on 1. The paired trials above used `path` on 2 and got the file contents.
+- On moving, both 2s exited successfully. Both 1s made both calls from the old directory and logged the end of the
+  loop, but had printed no events when the driver timed out after 25 seconds. Also reproduced without the clock
+  offset on 1.19.6. Even passing `--dir` with B explicitly on 1.19.6 still read A. A failed launch can already have
+  acted. In place, both majors finished at +24 h. The system date on 1 changed day. On 2 it still said the
+  first day despite the events a day apart. Supply the time in the new turn.
+- Separate control at +1 h with canopy's actual task result server (`cards.SERVER_COMMAND`, `CANOPY_RESULT=task`),
+  `runtime.servers.env`, model unchanged, and canopy's plugin on 2.6.7 and 2.1.4. On both and on 1.19.6 the first
+  call after reopening offered `canopy_run_result` and `glob`, with the changed body and the old history. The stand-in
+  exercised the denied read. With writable config directories on 1.19.6 the plugin trial stalled before the
+  first request (25 seconds). The pairs on 1 above left it out. Repeating the task-server control with both config
+  directories read-only and the shipped plugin present on 1.19.6 finished with the same tool change. Both launches
+  logged `failed to load plugin`, requiring a default export with `server()`. The file exports `setup` for 2.
+  Seeing the tool list is no proof that the clock or other hooks ran.
+- Negative control on the newer pair. Pass the real id to the same version in an **empty** home. 1 said
+  `Session not found`. 2.6.7 printed that very id and made calls with **only the new prompt**. Matching ids alone
+  establish neither continuity nor ownership. 2.6.7's `run --help` explicitly allows creating the requested id.
+- At $3/M in, $15/M out, each launch made two $0.00315 calls. On 2.6.7, 1.19.6 and 1.19.3 the stdout reader priced
+  each launch at $0.00630. On 2.1.4 only the first step finished in stdout and usage was unknown. On all four the
+  session reader after the change found **four** replies, $0.01260, two on each model. Applied unchanged,
+  `core.run_models.record` would credit run two with both models and fill a missing run cost with the whole sum.
+  With run one already priced that gives $0.01890 across two runs. Count by reply id between fixed boundaries even
+  on a delayed read. These prices were supplied by the fixture.
+- For the task-server control with the private provider setting `lab = "1h"`, 2.6.7 sent `cache_control` with
+  `type: ephemeral` and `ttl: 1h` on four blocks, including the last tool and the final user block, on both launches.
+  2.1.4 sent ephemeral markers without that TTL. Without the setting, 2.6.7 also omitted the TTL. In the unchanged
+  +1 h pair the tools and system matched across POSTs 2 and 3 and the old messages matched after stripping
+  `cache_control`. The markers moved. No cache was emulated.
+
+## 2026-12-27: M82, the cost of keeping a prefix
+
+A calculation to go with the runtime trial above. **No live prices or hits measured.** The providers' pricing and
+caching pages returned HTTP 403 here. The linked pages are where to recheck before spending. All dollar rates below
+are **assumptions** for direct, standard text APIs, US dollars per million tokens, no tier, batch or long-context
+surcharge. For a reproducible cross-check, the input, output, read and Sonnet short-write rates agree with the
+corresponding provider entries in `@mariozechner/pi-ai` 0.73.1, `dist/models.generated.js`, a secondary source.
+
+Each pair is **50,000 / 200,000** identical eligible prefix tokens. Count from the last qualifying use to **one**
+real call. Exclude the already paid initial short write, new suffix and real answer common to the options. A
+hypothetical ping is a full prefix hit every four minutes strictly before waking, enough to leave a minute's margin
+on a five-minute sliding cache. Its column includes the real read. It is a lower bound, assuming perfect routing,
+refresh, no missed calls, no extra tokens, no change to history and no rate limit.
+
+### Anthropic
+
+- The provider's [SDK](https://www.npmjs.com/package/@anthropic-ai/sdk/v/1.25.0), `CacheControlEphemeral` in
+  `src/resources/messages/messages.ts`, gives 5 minutes by default and an optional hour. Assume a hit refreshes
+  the lifetime and expiry is a miss. Check [rules](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+  and [prices](https://platform.claude.com/docs/en/about-claude/pricing).
+- Sonnet 4.6 at $3 in and $15 out. Assume 1.25× for writing five minutes ($3.75), 2× for an hour ($6), 0.1× for
+  reading ($0.30). At either size an uncached input without a write costs $0.15 / $0.60. Writing an hour initially
+  costs $0.30 / $1.20. The last column charges its **extra** $0.1125 / $0.45 over the short write, plus a read or,
+  at exactly 60 minutes, another hour write. If already bought, only the read or rewrite remains.
+
+| Minutes | Pings | Default, no calls while away | Pings alone | Pings + wake | 1 h chosen up front, extra + wake |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | 0 | .015 / .060 | 0 / 0 | .015 / .060 | .1275 / .510 |
+| 10 | 2 | .1875 / .750 | .030 / .120 | .045 / .180 | .1275 / .510 |
+| 30 | 7 | .1875 / .750 | .105 / .420 | .120 / .480 | .1275 / .510 |
+| 60 | 14 | .1875 / .750 | .210 / .840 | .225 / .900 | .4125 / 1.650 |
+
+For a short entry that would lapse, `(pings + 1) × .30 < 3.75` buys at most 11 pings, through 48 minutes on this
+cadence. Even 100 extra plain input tokens and one output add $0.000315 per ping. A single miss adds $0.1725 /
+$0.69 over a read. An hour bought in advance pays for itself against one short rewrite if the probability of saving
+that rewrite exceeds `2.25 / (3.75 - .30)`, about 65%, ignoring other writes. A provider-wide setting also pays the
+premium on unrelated runs. Learning of a wait at exit cannot upgrade an old write for free.
+
+### OpenAI and Google
+
+- OpenAI's [SDK](https://www.npmjs.com/package/openai/v/7.82.1), `prompt_cache_retention` in
+  `src/resources/responses/responses.ts`, distinguishes in-memory and up to 24 h, depending on model and data policy.
+  A maximum guarantees no hit. Assume automatic prefix caching, usually 5–10 minutes idle in memory, sometimes up
+  to an hour, no write premium. For GPT-4.1 use $2 / $0.50 / $8 input, cached input and output. Show both outcomes
+  at every age. The four-minute arithmetic is hypothetical here too, with no promise it refreshes anything.
+  Check [rules](https://developers.openai.com/api/docs/guides/prompt-caching/) and
+  [prices](https://developers.openai.com/api/docs/pricing/).
+- Google's [SDK](https://www.npmjs.com/package/@google/genai/v/3.12.0), `CreateCachedContentConfig` and
+  `UpdateCachedContentConfig`, exposes expiry or TTL for explicit content. Assume Gemini 2.5 Flash text at $0.30 /
+  $0.03 / $2.50, implicit hits opportunistic, explicit storage $1 per million token-hours, default one hour.
+  The last column is storage for the wait plus one read, `(minutes / 60 + .03) × tokens / 1M`, before any creation
+  cost or margin past the wake. Pings buy no extension of fixed storage. This would need a named cache and expiry
+  management. Check [rules](https://ai.google.dev/gemini-api/docs/caching) and
+  [prices](https://ai.google.dev/gemini-api/docs/pricing).
+
+| Minutes | GPT hit | GPT miss | GPT pings + wake | Flash implicit hit | Flash miss | Flash explicit + wake |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | .025 / .10 | .10 / .40 | .025 / .10 | .0015 / .006 | .015 / .060 | .0040 / .016 |
+| 10 | .025 / .10 | .10 / .40 | .075 / .30 | .0015 / .006 | .015 / .060 | .0098 / .0393 |
+| 30 | .025 / .10 | .10 / .40 | .200 / .80 | .0015 / .006 | .015 / .060 | .0265 / .106 |
+| 60 | .025 / .10 | .10 / .40 | .375 / 1.50 | .0015 / .006 | .015 / .060 | .0515 / .206 |
+
+**Rule for M82.** Zero keep-alive calls at every duration. A short request like "still there?" without the prefix
+buys nothing. Replaying it is another billable disclosure, may run tools or append a turn, and can fail precisely
+at quota. Under four minutes rely on the ordinary short entry if present. For frequent known 5–50 minute gaps on
+a verified hour-capable route, consider the operator's existing one-hour setting before starting. Leave slack for
+dispatch. Budget cold at every age, especially at 60 minutes. Check actual cache-read and creation counts on the
+next useful turn. A session id, a TTL setting, or 200k tokens of history before compaction guarantee no common prefix.
+
+`core.config.Runtime` keeps `runtime.cache_ttl` private, empty by default, checks duration syntax and rejects a
+nonempty setting on 1. On 2, `runtime.opencode2.servers.env` passes it through per provider in the inline config
+of runs using it. The runtime makes the provider request. No evidence that this switch selects OpenAI retention or
+creates a Google cache. Never change providers, retention policy or the configured lifetime to satisfy a wait.

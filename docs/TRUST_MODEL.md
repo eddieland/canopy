@@ -1566,6 +1566,30 @@ So are the titles of the operator's own sessions, at `titles`, and whoever holds
 sessions in other directories were about, by title; `off`, the default, serves none. Tick now, asked again and again,
 runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at the loop's terminal would.
 
+### Scheduled check-ins (proposal)
+
+[DESIGN §50](design/CHECK_INS.md) would let a live tick start another run without a new operator message. The
+following additions apply only to that proposal. They grant no authority to today's loop.
+
+- **T1 and T7.** Only the operator may authorize bounded returns on a named job, through the operator's channels
+  outside a run or tick. Default off. No repository setting, label, comment, tool output, other agent or earlier
+  session can opt in, renew or widen the job. Its own final result may request one look at the same work. Only
+  known, permitted references can shorten the wait. No arbitrary fetch, instruction, command, subject or session id.
+  A steered worker can invent a delay and waste its allowed returns. The operator bounds that exposure up front.
+- **T3.** One outstanding return per subject. A clean, checkpointed exit alone can arm it. Enforce the time range,
+  expiry, count and shared time and cost allowances in code. Recheck every start guard and charge a new attempt.
+  No slot, process, spending, cursor advance, approval or new work follows from the wait itself. Stop revokes it.
+  A failed run cannot schedule a retry. Ambiguous starts and exhausted bounds go to the operator.
+- **T2 and T4.** Reacquire all leases. Verify the checkout, session provenance, history, working directory, role,
+  effective instructions, sandbox, model and tools before replay. Never revive old permissions or use another
+  lease's files. Recheck authority even for a fresh session. No cache calls, new credentials or retention changes.
+- **T5 and T6.** Record the parent, cause, edits, refusal or start and spend once. Reason and intent are bounded,
+  untrusted data. Keep them local, escaped on display, out of public comments, notifications and instructions.
+  Attention names the subject and reason code only. A stolen or stale conversation can still steer a later turn.
+- **T8.** Web authorization, wake, postponement and cancellation require the same session, Origin, request token,
+  audit and operator checks as a reply, scoped to the current job and revision. A stolen session can delay work,
+  cancel it or spend its authorized remainder. These controls alone cannot lift a limit.
+
 ## 6. What canopy must never do
 
 - Approve, merge, or close a PR, or submit a PR review that approves or requests changes. The one review canopy

@@ -160,9 +160,8 @@ through its permissions or its sandbox, reading one variable; the timeout in cod
 
 A worker or planner the clock stops short reports `failed`, its summary naming what remains, which raises
 `worker_failed` (§14) and waits for a human's reply as any failure does; a review reports `failed` as one it could not
-finish. No status of its own: one that let a `resume` continue a pushed branch without a reply waits for real use to
-ask for it. The overseer is warned as every agent is, in its last 3 minutes by default, to record what it owes first
-(§6 step 5).
+finish. Running short of time never earns a check-in under [§50's proposal](CHECK_INS.md). The overseer is warned
+as every agent is, in its last 3 minutes by default, to record what it owes first (§6 step 5).
 
 ### Open
 

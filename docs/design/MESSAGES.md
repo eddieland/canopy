@@ -47,11 +47,12 @@ so the provider's cache holds (§6).
 
 ### What it does downstream
 
-A message is answered by the run that fetched it once that run ends with its report, `ok` or `blocked`, which says what
-it did with it; the loop then reads it as no `human_replied` and dispatches no `resume` for it (§7). A fetch alone
+A message is answered by the run that fetched it once that run ends with its report, `done` or `blocked`, which says
+what it did with it. The loop then reads it as no `human_replied` and dispatches no `resume` for it (§7). A fetch alone
 answers nothing: a message the run never fetched, or fetched and then failed, timed out, crashed, or was stopped before
 its report, stays an operator message like any other, so the next run's prompt carries it and nothing is lost. A run's
-page and `canopy show` list its messages and when each was fetched; one never fetched shows so.
+page and `canopy show` list its messages and when each was fetched. Under [§50's proposal](CHECK_INS.md) an
+unanswered message takes precedence over a check-in.
 
 ### What holds it (TRUST_MODEL T1, T4)
 
