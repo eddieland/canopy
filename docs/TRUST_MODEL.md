@@ -606,7 +606,8 @@ Controls:
   Worker stdout goes to a log file under the workspace's `.canopy/`, readable only by the
   operator.
 - Listeners follow T8. No outbound calls from the harness except through the
-  configured commands, and one the operator turns on in their own config: `telemetry.traces` or `telemetry.metrics`
+  configured commands, the approved page reader below, and one the operator turns on in their own config:
+  `telemetry.traces` or `telemetry.metrics`
   set to `"otlp"` posts canopy's spans or metrics, which hold its own facts and never text it read, a metric's labels
   only words of its closed vocabularies and configured models (D132), a request's span from a program it ships only
   its method, host, status, resend count, and error's kind, each checked as `procs` reads it back,
@@ -644,6 +645,14 @@ Controls:
   harness (`urllib.request`, `http.client`, `socket`) but for `infra/otlp.py`'s one import of `urllib.request`, and
   `test_layers.py` bans `canopy-http`, httpx2, and any import of these programs, so the process that holds the journal
   and enforces the guards opens no connection but that export, and reads no token or sink's secret.
+- For an accepted exploration page, canopy starts an isolated `canopy_http.page` process (DESIGN §47). It
+  requests robots.txt and one exact HTTPS address, without proxies, cookies, authentication or a referrer. Each
+  request resolves anew, rejects nonpublic results and connects to a checked numeric address with the original TLS
+  name. No redirect is followed. An eligible new target becomes another proposal. The process has 15 seconds,
+  a 512 KiB page limit and a 128 KiB text limit. HTML is parsed without execution. The private journal keeps the
+  latest usable text and an account of attempts. A round receives page text under the same rules as files (T6).
+  This adds no agent web tool (D077). A proposed host, path or query can itself disclose information to a site or
+  DNS resolver if approved. Inspect the entire address, including redirects, and never approve a URL with secrets.
 
 ### T3. Runaway agents (cost, capacity, infinite loops)
 

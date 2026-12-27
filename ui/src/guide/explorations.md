@@ -29,6 +29,16 @@ Space, or tap it. Each decision is final. The eight places include declined prop
 The attention list counts the decisions left. Even one holds the next round. A round already running finishes
 with the copy it started with. A new Yes brings the next round forward within budget.
 
+You can add a source later, for example
+`canopy exploration add exploration:1 manual=https://example.org/manual --why "Check the warranty"`.
+Check the full address before saying Yes. It can carry private information. A Yes lets canopy check the site's
+robots rules and read that exact public HTTPS page. Redirects need their own decision. Only plain text or HTML
+fits, up to 512 KiB and 128 KiB of extracted text. The model sees the text as a file named `page.txt`.
+
+**Refresh page** checks again. **Check daily** asks live ticks to check while the exploration is open.
+The page shows the last successful time and hash, and the latest attempt. Checks of one host are a minute apart.
+A failure keeps the previous copy. An unchanged copy spends no round.
+
 Use the shell to set the pace and budget
 (`--every`, `--rounds`, `--usd`), and where you change the budget later with `canopy exploration budget`.
 

@@ -12,6 +12,7 @@ alone are older than they would be in a real journal.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
@@ -584,6 +585,35 @@ def _seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], e
             proposed_at=at(e.opened),
             state=SourceState.PROPOSED if e.id == NEW else SourceState.ACCEPTED,
             decided_at=None if e.id == NEW else at(e.opened),
+        ).run(conn)
+    if e.id == DONE:
+        text = "Allow two days to move the archive."
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        [page] = records.insert(
+            records.ExplorationSource,
+            exploration_id=e.id,
+            name="manual",
+            kind=ExplorationSourceKind.PAGE,
+            path="https://example.org/migration",
+            state=SourceState.ACCEPTED,
+            proposer="operator",
+            origin="added",
+            reason="Check the vendor's estimate",
+            proposed_at=at(e.opened),
+            decided_at=at(e.opened),
+            fetched_at=at(last),
+            page_text=text,
+            sha256=digest,
+            fetch_note="first copy",
+        ).returned(conn)
+        records.insert(
+            records.ExplorationFetch,
+            source_id=page.id,
+            host="example.org",
+            started_at=at(last),
+            ended_at=at(last),
+            after_sha=digest,
+            note="first copy",
         ).run(conn)
     if e.id == NEW:
         for name, kind, path, state, proposer in (

@@ -66,6 +66,25 @@ class ExplorationSource(Row):
     after_round: int | None
     fetched_at: str | None
     sha256: str | None
+    page_text: str | None
+    fetch_note: str | None
+    refresh_at: str | None
+
+
+@dataclass(frozen=True)
+class ExplorationFetch(Row):
+    """One attempt, reserved before the first request for the host."""
+
+    TABLE: ClassVar[LiteralString] = "exploration_fetches"
+
+    id: int
+    source_id: int
+    host: str
+    started_at: str
+    ended_at: str | None
+    before_sha: str | None
+    after_sha: str | None
+    note: str | None
 
 
 @dataclass(frozen=True)

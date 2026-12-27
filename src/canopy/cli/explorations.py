@@ -28,7 +28,7 @@ from canopy.core import (
     run_spans,
 )
 from canopy.core.items import age
-from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome
+from canopy.core.vocab import ChoreRunStatus, ExplorationSourceKind, ExplorationStatus, RoundOutcome
 from canopy.explorations import round as exploration_round
 from canopy.infra import logs
 from canopy.infra.text import one_line, printable
@@ -57,7 +57,7 @@ def exploration_group() -> None:
     "sources",
     multiple=True,
     metavar="NAME=PATH",
-    help="A file or a directory its rounds read, under the name they cite it by. Give one or more.",
+    help="Propose a file, directory or HTTPS address under the name a round cites it by.",
 )
 @click.option(
     "--fresh",
@@ -128,6 +128,27 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
     if ctx.config.capacity.max_explorations == 0:
         click.echo("capacity.max_explorations is 0, so no tick starts a round until you raise it.")
     return 0
+
+
+@exploration_group.command("add")
+@click.argument("ref")
+@click.argument("source", metavar="NAME=PATH_OR_URL")
+@click.option("--why", required=True, help="Why the exploration needs it.")
+@click.pass_context
+def cmd_exploration_add(click_ctx: click.Context, ref: str, source: str, why: str) -> None:
+    """Propose one more source. Decide on it in the web UI."""
+    try:
+        conversation.check_operator()
+        ctx = open_context(click_ctx)
+        made = explorations.propose(
+            ctx.conn,
+            _exploration(ref, "add"),
+            _resolved(explorations.parse_source(source)),
+            reason=why,
+        )
+    except conversation.Refused as r:
+        raise CliError(f"exploration add refused ({r.guard}): {r.reason}") from None
+    click.echo(f"Proposed {made.name}. Decide in the web UI.")
 
 
 @exploration_group.command("edit")
@@ -380,6 +401,8 @@ def show(ctx: Context, exploration_id: int) -> None:
     for source in sources:
         note = f"  {summaries[source.name]}" if source.name in summaries else ""
         click.echo(f"  {source.name}  {printable(source.path)}{note}  {source.state}")
+        if source.fetch_note:
+            click.echo(f"    {source.fetch_note}  {source.fetched_at or 'never fetched'}  {source.sha256 or ''}")
     click.echo(f"\nRounds ({len(rounds)}):")
     for entry in rounds:
         _show_round(entry)
@@ -484,6 +507,8 @@ def _resolved(source: explorations.Source) -> explorations.Source:
     Raises:
         CliError: nothing is at the path, or it cannot be looked at.
     """
+    if source.kind is ExplorationSourceKind.PAGE:
+        return source
     try:
         path = Path(source.path).expanduser().resolve()
         there = path.exists()

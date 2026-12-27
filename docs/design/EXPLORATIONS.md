@@ -53,6 +53,19 @@ undecided. Earlier openings retain their authorization. One pending proposal hol
 says how many decisions wait and reveals nothing of the sources. A round already started finishes on its own
 snapshot. A Yes counts as an edit for scheduling and a concurrent result cannot conclude the new work.
 
+A **page** is one exact ASCII HTTPS address (up to 1,000 characters, default port, no credentials or fragment).
+Canopy checks it on Yes, on request, or once a day if asked while open. A live tick with capacity checks at most
+one due page before dispatch, including a first copy delayed by the host limit. One host gets one attempt per
+minute per journal, one source at most 1,000 attempts. Each has 15 seconds in a separate process, three seconds
+per socket operation. It reads only the origin's robots.txt (64 KiB, Python's robots rules, wait at least a second,
+decline waits over five) and the approved page (512 KiB, uncompressed UTF-8 text/plain or text/html). It follows
+no redirect. Even a same-host target needs a fresh decision if new and eligible. There is no search provider.
+
+Keep just the latest usable text in the private journal, up to 128 KiB after extracting HTML text. Record each
+attempt with times, before and after SHA-256 of the text and line counts on change. Failure leaves the last good
+copy intact. Only a changed copy brings work forward. A page enters the same rotation as a file called
+`page.txt`, with the same bounds and markings. No round sees an address as a tool it can call.
+
 Before each round canopy copies each accepted local source,
 up to 400 files apiece, 512 KiB each and 16 MiB in all, into that directory, records what it copied by content,
 puts the copies' text into the round's message,

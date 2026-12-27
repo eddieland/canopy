@@ -651,3 +651,12 @@ def test_what_a_stuck_round_asks_is_shown_on_the_round_as_the_rounds_words(scena
     assert "    the round asks: Which cluster? [2J exploration:1: done\n" in shown
     a_round(scenario.conn, 1, outcome=RoundOutcome.DONE, said="It is the cache.")
     assert "    the round concludes: It is the cache.\n" in scenario.operator("show", REF).out
+
+
+def test_operator_can_propose_pages_at_opening_and_later(scenario: Scenario) -> None:
+    scenario.operator("exploration", "open", QUESTION, "--source", "notes=https://example.org/notes")
+    scenario.operator("exploration", "add", REF, "manual=https://example.org/manual", "--why", "Check a claim")
+    first, second = explorations.resources(scenario.conn, 1)
+    assert first.path == "https://example.org/notes"
+    assert second.reason == "Check a claim"
+    assert explorations.waiting(scenario.conn, 1) == "waiting for 2 source decisions"

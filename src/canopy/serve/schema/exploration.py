@@ -96,6 +96,14 @@ class ExplorationSource(Model):
     """Who asked to use it."""
     reason: str
     """Why they asked. Untrusted text."""
+    fetched_at: datetime | None = None
+    """When the latest usable text was fetched."""
+    sha256: str | None = None
+    """The SHA-256 of that text."""
+    fetch_note: str | None = None
+    """The latest outcome, including whether the text changed."""
+    refresh_at: datetime | None = None
+    """The next daily check, if enabled."""
     host: str | None = None
     """The page's host, without making a request."""
     name: str
@@ -308,6 +316,13 @@ class SourceDecision(Model):
 
     answer: Literal["yes", "no"]
     """Yes permits use of this one resource."""
+
+
+class PageAction(Model):
+    """What to do with an already accepted page."""
+
+    action: Literal["refresh", "daily", "manual"]
+    """Check it now, check it each day or stop scheduling checks."""
 
 
 class SourcePreview(Model):

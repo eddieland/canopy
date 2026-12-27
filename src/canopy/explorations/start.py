@@ -36,7 +36,7 @@ from canopy.core import (
 from canopy.core.config import PROMPT
 from canopy.core.memory_text import visible
 from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, SourceState
-from canopy.explorations import sources, texts
+from canopy.explorations import pages, sources, texts
 from canopy.infra import lock, logs, procs
 from canopy.runtime import agents, invocation, project_config
 
@@ -130,6 +130,7 @@ def start_due(ctx: Context, tick_id: int, log: logs.TickAdapter) -> list[Started
     """
     if ctx.config.capacity.max_explorations <= 0:
         return []
+    pages.check_due(ctx)
     started: list[Started] = []
     with lock.hold(ctx.dispatch_lock_path, wait=True):
         waiting = due(ctx.conn)
@@ -259,6 +260,8 @@ def _checked(
     exploration: records.Exploration,
     proposals: Sequence[records.ExplorationSource],
 ) -> tuple[Path, str]:
+    if explorations.awaiting_copy(ctx.conn, exploration.id):
+        raise NotStarted("waiting for the first page check")
     if any(s.state is SourceState.PROPOSED for s in proposals):
         raise NotStarted("waiting for source decisions")
     try:

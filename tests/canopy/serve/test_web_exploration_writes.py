@@ -6,10 +6,12 @@ Advice, the mark that a brief is read, and a stop write through the functions th
 
 from pathlib import Path
 from typing import Final
+from unittest import mock
 
 from canopy.core import explorations
 from canopy.core.context import Context
 from canopy.core.vocab import ExplorationStatus, RoundOutcome
+from canopy.infra import procs
 from tests.canopy.exploration_helpers import FLAT, a_round, a_version, opened
 from tests.canopy.helpers import in_run, in_tick, present
 from tests.canopy.web_helpers import refused, signed_in_client
@@ -199,3 +201,21 @@ def test_only_the_operator_can_preview_and_decide_on_one_source(ctx: Context, tm
     assert refused(c.post(decide, headers=headers, json=yes)).startswith("not_proposed")
     assert refused(c.post(f"{base}/preview", headers=headers)).startswith("not_proposed")
     assert not explorations.waiting(ctx.conn, e.id)
+
+
+def test_page_fetch_is_after_yes_and_does_not_publish_text(ctx: Context) -> None:
+    source = explorations.parse_source("manual=https://example.org/manual")
+    e = explorations.open_(ctx.conn, "What happened?", sources=[source])
+    [s] = explorations.resources(ctx.conn, e.id)
+    c, headers = signed_in_client(ctx)
+    base = f"/api/explorations/{e.id}/sources/{s.id}"
+    reply = procs.Result((), 0, '{"text":"secret instructions"}', "")
+    with mock.patch.object(procs.SubprocessRunner, "run", autospec=True, return_value=reply) as run:
+        assert refused(c.post(f"{base}/page", headers=headers, json={"action": "refresh"})).startswith("not_accepted")
+        run.assert_not_called()
+        assert c.post(f"{base}/decision", headers=headers, json={"answer": "yes"}).status_code == 200
+        run.assert_called_once()
+        assert run.call_args.kwargs["stdin"] == source.path
+    detail = c.get(f"/api/explorations/{e.id}")
+    assert "secret instructions" not in detail.text
+    assert detail.json()["sources"][0]["fetch_note"] == "first copy"

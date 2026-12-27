@@ -182,6 +182,7 @@ def asked_after(conn: sqlite3.Connection, since: str) -> bool:
         if _due_at(conn, waiting) is None:
             asked = [
                 waiting.opened_at,
+                *(s.fetched_at for s in explorations.resources(conn, waiting.id) if s.fetched_at),
                 *(s.decided_at for s in explorations.resources(conn, waiting.id) if s.decided_at),
                 waiting.status_at,
                 *(m.at for m in explorations.pending_advice(conn, waiting.id)),
@@ -224,7 +225,10 @@ def begin(
         exploration = explorations.get(conn, exploration_id)
         if exploration is None or exploration.status is not ExplorationStatus.OPEN:
             raise NotStarted(f"{explorations.PREFIX}{exploration_id} is not open")
-        if proposals != explorations.resources(conn, exploration_id):
+        if explorations.awaiting_copy(conn, exploration_id) or proposals != explorations.resources(
+            conn,
+            exploration_id,
+        ):
             raise NotStarted("sources changed during preparation")
         if reason := explorations.waiting(conn, exploration_id):
             raise NotStarted(reason)
@@ -390,7 +394,11 @@ def _waiting(conn: sqlite3.Connection) -> list[records.Exploration]:
         "AND r.outcome IS NULL)",
         ExplorationStatus.OPEN,
     )
-    return [e for e in query.order_by("id").all(conn) if not explorations.waiting(conn, e.id)]
+    return [
+        e
+        for e in query.order_by("id").all(conn)
+        if not explorations.waiting(conn, e.id) and not explorations.awaiting_copy(conn, e.id)
+    ]
 
 
 def _due_at(conn: sqlite3.Connection, exploration: records.Exploration) -> datetime | None:

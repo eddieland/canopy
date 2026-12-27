@@ -220,7 +220,7 @@ def snapshot(proposals: Sequence[records.ExplorationSource], desk: Path, *, vers
     root.mkdir(mode=0o700)
     budget = _Budget(version, bytes_left=MAX_ROUND_BYTES, hashed_left=MAX_ROUND_BYTES, entries_left=MAX_ENTRIES)
     copied: list[Copied] = []
-    named = [s for s in proposals if s.state is SourceState.ACCEPTED and s.kind is not ExplorationSourceKind.PAGE]
+    named = [s for s in proposals if s.state is SourceState.ACCEPTED]
     for later, source in zip(reversed(range(len(named))), named, strict=True):
         budget.kept = later * (MAX_ROUND_BYTES // _KEPT_FOR_EACH)
         into = root / source.name
@@ -338,7 +338,16 @@ class _Taken:
 
 def _copy_source(source: records.ExplorationSource, into: Path, budget: _Budget) -> Copied:
     taken = _Taken()
-    problem = _copy_root(Path(source.path), into, taken, budget, kind=source.kind)
+    if source.kind is ExplorationSourceKind.PAGE:
+        problem = source.fetch_note or "not fetched yet"
+        if source.page_text is not None and source.fetched_at:
+            raw = source.page_text.encode()
+            problem = _skip(raw, budget)
+            if not problem:
+                taken.origins["page.txt"] = (None, source.fetched_at[:10])
+                _write(raw, "page.txt", into, taken, budget)
+    else:
+        problem = _copy_root(Path(source.path), into, taken, budget, kind=source.kind)
     return Copied(
         source.name,
         taken.files,
@@ -481,6 +490,10 @@ def _copy_file(fd: int, name: str, rel: str, *, into: Path, taken: _Taken, budge
     if isinstance(text, str):
         taken.skipped[text] += 1
         return
+    _write(text, rel, into, taken, budget)
+
+
+def _write(text: bytes, rel: str, into: Path, taken: _Taken, budget: _Budget) -> None:
     taken.files[rel] = hashlib.sha256(text).hexdigest()
     taken.bytes += len(text)
     if len(text) > MAX_TEXT_BYTES:

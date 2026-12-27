@@ -224,6 +224,10 @@ def _sources(
         shown.append(
             ExplorationSource(
                 id=source.id,
+                fetched_at=db.parse_time(source.fetched_at) if source.fetched_at else None,
+                sha256=source.sha256,
+                fetch_note=source.fetch_note,
+                refresh_at=db.parse_time(source.refresh_at) if source.refresh_at else None,
                 name=source.name,
                 kind=source.kind,
                 state=source.state,

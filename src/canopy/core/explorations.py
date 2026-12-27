@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Final
+from urllib.parse import unquote, urlsplit
 
 from canopy.core import conversation, db, exploration_budget, memory_text, records
 from canopy.core.conversation import Refused
@@ -315,6 +316,20 @@ def decide(conn: sqlite3.Connection, exploration_id: int, source_id: int, *, acc
             set_status(conn, exploration_id, ExplorationStatus.SPENT if over else ExplorationStatus.OPEN, over)
 
 
+def awaiting_copy(conn: sqlite3.Connection, exploration_id: int) -> bool:
+    """Return whether the first fetch of an accepted page has yet to finish."""
+    return (
+        records.select(records.ExplorationSource)
+        .where(
+            "exploration_id = ? AND state = ? AND kind = ? AND fetch_note IS NULL",
+            exploration_id,
+            SourceState.ACCEPTED,
+            ExplorationSourceKind.PAGE,
+        )
+        .exists(conn)
+    )
+
+
 def new_input(conn: sqlite3.Connection, exploration_id: int, n: int) -> bool:
     """Return whether the operator supplied new input after round n started."""
     return change_after(conn, exploration_id, n) is not None or records.select(records.ExplorationSource).where(
@@ -411,7 +426,7 @@ def parse_source(text: str) -> Source:
     if not found or not path:
         raise Refused("bad_source", f"{text[:MAX_PATH]!r} is not a source: name one as NAME=PATH")
     _check_name(name)
-    return Source(name, path)
+    return Source(name, path, ExplorationSourceKind.PAGE if path.startswith("https://") else None)
 
 
 def parse_every(text: str) -> int:
@@ -657,10 +672,51 @@ def _check_sources(sources: Sequence[Source]) -> None:
                 f"the path of source {source.name!r} is not plain text of at most {MAX_PATH} characters",
             )
         if source.kind is ExplorationSourceKind.PAGE:
-            if not source.path.startswith("https://"):
-                raise Refused("bad_source", "a page needs an HTTPS address")
+            page_host(source.path)
         elif not PurePath(source.path).is_absolute() or ".." in PurePath(source.path).parts:
             raise Refused("bad_source", f"the path of source {source.name!r} is not absolute: {source.path!r}")
+
+
+def page_host(address: str) -> str:
+    """Return a plain host for an exact HTTPS address, without resolving it.
+
+    Raises:
+        Refused: ambiguous addresses, credentials, nonstandard ports or fragments.
+    """
+    if not address.startswith("https://") or not re.fullmatch(r"[a-zA-Z0-9._~:/?&=+%$(),'!*;-]+", address):
+        raise Refused("bad_source", "give an ASCII HTTPS address without a fragment or credentials")
+    parts = urlsplit(address)
+    host = parts.hostname or ""
+    if (
+        host != parts.netloc.lower()
+        or "." not in host
+        or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in host.split("."))
+        or address.endswith("?")
+        or memory_text.looks_secret(unquote(address))
+    ):
+        raise Refused("bad_source", "give a public HTTPS address with no port or credentials")
+    return host
+
+
+def redirect(conn: sqlite3.Connection, source: records.ExplorationSource, address: str) -> str:
+    """Return what became of a redirect. No target is followed, even on the original host."""
+    prior = resources(conn, source.exploration_id)
+    if any(s.path == address for s in prior):
+        return "redirect to an existing source, not followed"
+    names = {s.name for s in prior}
+    name = next(f"redirect-{n}" for n in range(1, len(names) + 2) if f"redirect-{n}" not in names)
+    try:
+        _record(
+            conn,
+            source.exploration_id,
+            Source(name, address, ExplorationSourceKind.PAGE),
+            origin="redirect",
+            proposer="canopy",
+            reason=f"Redirect proposed by {source.name}",
+        )
+    except Refused:
+        return "redirect refused or source limit reached"
+    return f"redirect proposed as {name}"
 
 
 def _check_name(name: str) -> None:

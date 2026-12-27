@@ -10,13 +10,14 @@ one or changes its budget: an opening names paths on the operator's machine, so 
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING, Annotated, Final
 
 from fastapi import APIRouter, HTTPException, Path
 
 from canopy.core import conversation, db, exploration_budget, exploration_files, explorations
 from canopy.core.vocab import ExplorationSourceKind, ExplorationStatus, SourceState
-from canopy.explorations import sources
+from canopy.explorations import pages, sources
 from canopy.infra import logs
 from canopy.serve import exploration_views
 from canopy.serve.api.deps import BackendDep
@@ -31,6 +32,7 @@ from canopy.serve.schema.exploration import (
     ExplorationRead,
     ExplorationReplied,
     ExplorationStopped,
+    PageAction,
     SourceDecision,
     SourcePreview,
 )
@@ -199,6 +201,33 @@ def decide(
     with backend.open() as ctx:
         try:
             explorations.decide(ctx.conn, exploration_id, source_id, accept=body.answer == "yes")
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+        if body.answer == "yes" and not backend.mock:
+            row = next(s for s in explorations.resources(ctx.conn, exploration_id) if s.id == source_id)
+            if row.kind is ExplorationSourceKind.PAGE:
+                # A concurrent tick may have claimed the first attempt. A rate-limited page stays queued.
+                with contextlib.suppress(conversation.Refused):
+                    pages.refresh(ctx, exploration_id, source_id)
+    return body
+
+
+@router.post(
+    "/explorations/{exploration_id}/sources/{source_id}/page",
+    operation_id="checkExplorationPage",
+    summary="Refresh or schedule an accepted page",
+    responses=REFUSED,
+)
+def page(exploration_id: ExplorationId, source_id: SourceId, body: PageAction, backend: BackendDep) -> PageAction:
+    """Check one accepted address now or change its daily schedule."""
+    with backend.open() as ctx:
+        if backend.mock:
+            raise RefusedError(conversation.Refused("mock", "the mock does not contact sites"))
+        try:
+            if body.action == "refresh":
+                pages.refresh(ctx, exploration_id, source_id)
+            else:
+                pages.schedule(ctx.conn, exploration_id, source_id, daily=body.action == "daily")
         except conversation.Refused as r:
             raise RefusedError(r) from None
     return body

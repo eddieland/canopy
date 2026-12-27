@@ -2,7 +2,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Square } from 'lucide-react'
 import { useState } from 'react'
 
-import { decideSource, previewSource, readExploration, refreshExploration, stopExploration } from '@/api/mutations'
+import {
+    checkPage,
+    decideSource,
+    previewSource,
+    readExploration,
+    refreshExploration,
+    stopExploration,
+} from '@/api/mutations'
 import { explorationBriefQuery, explorationFilesQuery } from '@/api/queries'
 import type {
     ExplorationAdvice,
@@ -486,6 +493,9 @@ export function ExplorationSources({
                             {source.proposer} · {source.origin} · {source.reason}
                         </span>
                         {source.state === 'proposed' && !stopped && <DecideSource id={exploration} source={source} />}
+                        {source.state === 'accepted' && source.kind === 'page' && (
+                            <PageCheck id={exploration} source={source} stopped={stopped} />
+                        )}
                         {source.age !== null && (
                             <span className="basis-full readout text-xs text-muted-foreground">{source.age}</span>
                         )}
@@ -498,6 +508,50 @@ export function ExplorationSources({
                 ))}
             </ul>
         </Panel>
+    )
+}
+
+function PageCheck({ id, source, stopped }: { id: number; source: ExplorationSource; stopped: boolean }) {
+    const client = useQueryClient()
+    const check = useMutation({
+        mutationFn: (action: 'refresh' | 'daily' | 'manual') => checkPage(id, source.id, action),
+        onSettled: () => refreshExploration(client, id),
+    })
+    const daily = source.refresh_at !== null
+    return (
+        <div className="flex min-w-0 basis-full flex-col gap-2 text-xs">
+            <p>
+                {source.fetch_note ?? 'Waiting for first check'}
+                {source.fetched_at !== null && (
+                    <>
+                        {' '}
+                        · fetched <Age at={source.fetched_at} variant="ago" />
+                    </>
+                )}
+            </p>
+            {source.sha256 !== null && <code className="break-all">SHA-256 {source.sha256}</code>}
+            {!stopped && (
+                <div className="flex flex-wrap gap-2">
+                    <Button
+                        variant="outline"
+                        className="min-h-11"
+                        disabled={check.isPending}
+                        onClick={() => check.mutate('refresh')}
+                    >
+                        Refresh page
+                    </Button>
+                    <Button
+                        variant="outline"
+                        className="min-h-11"
+                        disabled={check.isPending}
+                        onClick={() => check.mutate(daily ? 'manual' : 'daily')}
+                    >
+                        {daily ? 'Stop daily checks' : 'Check daily'}
+                    </Button>
+                </div>
+            )}
+            <Notice error={check.error} />
+        </div>
     )
 }
 

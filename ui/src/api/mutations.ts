@@ -1111,3 +1111,13 @@ export async function previewSource(id: number, source: number) {
         }),
     )
 }
+
+/** Check a page whose address already has permission, or change its schedule. */
+export async function checkPage(id: number, source: number, action: 'refresh' | 'manual' | 'daily') {
+    return unwrap(
+        await api.POST('/api/explorations/{exploration_id}/sources/{source_id}/page', {
+            params: { path: { exploration_id: id, source_id: source } },
+            body: { action },
+        }),
+    )
+}
