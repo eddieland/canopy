@@ -84,7 +84,7 @@ def record(ctx: Context, *, tick_id: int, run_id: int) -> int:
         start.Refusal: a guard refused.
     """
     with lock.hold(ctx.dispatch_lock_path, wait=True):
-        target = _guard(ctx, run_id)
+        target = _guard(ctx, run_id, asking_tick=recorded_runs.asking_tick(ctx.conn, tick_id))
         persona = _persona(ctx, target.review)
         return recorded_runs.record(
             ctx.conn,
@@ -143,6 +143,7 @@ def _guard(
     *,
     planned: Collection[records.Decision] | None = None,
     spawning: int | None = None,
+    asking_tick: int | None = None,
 ) -> Target:
     """Refuse unless a revision of review run `run_id`'s draft may start now.
 
@@ -172,8 +173,8 @@ def _guard(
         )
     repo = start.check_repo(ctx, review.repo)
     planned_reviews, planned_runs = start.split_planned(planned or [])
-    held = recorded_runs.holding(ctx.conn, but=spawning)
-    _check_running(ctx, review, planned_reviews, held)
+    held = recorded_runs.holding(ctx.conn, but=spawning, asking_tick=asking_tick)
+    _check_running(ctx, review, planned_reviews, held, asking_tick=asking_tick)
     spent = len(review_runs.revision_runs_of(ctx.conn, draft.id))
     most = review_revisions.limit(ctx.conn, ctx.config, draft.id)
     if spent >= most:
@@ -181,7 +182,7 @@ def _guard(
             "revision_limit",
             f"review run {run_id}'s draft has had {spent} revisions and its limit is {most}",
         )
-    start.check_room(ctx, planned_reviews, planned_runs, held)
+    start.check_room(ctx, planned_reviews, planned_runs, held, asking_tick=asking_tick)
     return Target(review, draft, version, notes, repo, attempt=spent + 1, limit=most)
 
 
@@ -222,6 +223,8 @@ def _check_running(
     review: records.ReviewRun,
     planned_reviews: Collection[records.Decision],
     held: Collection[records.RecordedRun],
+    *,
+    asking_tick: int | None,
 ) -> None:
     """`running`: a review or a revision of the PR is running or recorded, or this dry run already started one.
 
@@ -231,7 +234,10 @@ def _check_running(
     Raises:
         start.Refusal: (`running`) one is.
     """
-    busy = next((r for r in db.running_runs(ctx.conn, "review_runs") if r.pr_url == review.pr_url), None)
+    busy = next(
+        (r for r in db.running_runs(ctx.conn, "review_runs", held_tick=asking_tick) if r.pr_url == review.pr_url),
+        None,
+    )
     if busy is not None:
         raise start.Refusal("running", f"review run {busy.id} of this PR is running")
     waiting = next((r for r in held if r.kind in recorded_runs.HOLDS_REVIEW and r.pr_url == review.pr_url), None)

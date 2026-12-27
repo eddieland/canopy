@@ -403,7 +403,7 @@ def record(
         Refusal: a guard refused.
     """
     with lock.hold(ctx.dispatch_lock_path, wait=True):
-        repo = _guard(ctx, request, reserved=reserved)
+        repo = _guard(ctx, request, reserved=reserved, asking_tick=recorded_runs.asking_tick(ctx.conn, tick_id))
         persona = _persona(ctx, request)
         _check_model(ctx, request)
         asked = {
@@ -785,6 +785,7 @@ def _guard(
     dry_run: bool = False,
     spawning: int | None = None,
     reserved: Reserved = UNRESERVED,
+    asking_tick: int | None = None,
 ) -> str:
     """Refuse unless a review of `request` may start now. Returns the repository it leases in.
 
@@ -808,9 +809,18 @@ def _guard(
     repo = check_repo(ctx, request.repo)
     _check_ours(ctx, request, repo)
     planned_reviews, planned_runs = split_planned(planned or [])
-    held = recorded_runs.holding(ctx.conn, but=spawning)
-    _check_running(ctx, request, planned_reviews, planned_runs, held)
-    _check_limits(ctx, request, planned_reviews, planned_runs, held, record=not dry_run, reserved=reserved)
+    held = recorded_runs.holding(ctx.conn, but=spawning, asking_tick=asking_tick)
+    _check_running(ctx, request, planned_reviews, planned_runs, held, asking_tick=asking_tick)
+    _check_limits(
+        ctx,
+        request,
+        planned_reviews,
+        planned_runs,
+        held,
+        record=not dry_run,
+        reserved=reserved,
+        asking_tick=asking_tick,
+    )
     return repo
 
 
@@ -850,6 +860,8 @@ def _check_running(
     planned_reviews: Iterable[records.Decision],
     planned_runs: Iterable[records.Decision],
     held: Iterable[records.RecordedRun],
+    *,
+    asking_tick: int | None,
 ) -> None:
     """`running`: a review of this PR, or a worker on its ticket, is running, or recorded to start (DESIGN §40).
 
@@ -861,7 +873,7 @@ def _check_running(
     running = next(
         (
             r
-            for r in db.running_runs(ctx.conn, "review_runs")
+            for r in db.running_runs(ctx.conn, "review_runs", held_tick=asking_tick)
             if r.pr_url == request.pr and _blocks(request, r.persona, r.model)
         ),
         None,
@@ -885,7 +897,10 @@ def _check_running(
         raise Refusal("running", "this dry run already reviewed this PR")
     if request.ticket is None:
         return
-    worker = next((r for r in db.running_runs(ctx.conn, "runs") if r.ticket_key == request.ticket), None)
+    worker = next(
+        (r for r in db.running_runs(ctx.conn, "runs", held_tick=asking_tick) if r.ticket_key == request.ticket),
+        None,
+    )
     recorded = any(r.kind is RecordedKind.DISPATCH and r.ticket_key == request.ticket for r in held)
     if worker is not None or recorded or any(d.ticket_key == request.ticket for d in planned_runs):
         # A review must not race the push it is meant to judge.
@@ -923,6 +938,7 @@ def _check_limits(
     *,
     record: bool,
     reserved: Reserved,
+    asking_tick: int | None,
 ) -> None:
     """`reviewed`, `review_limit`, and `settling`, then `check_room`'s, in that order.
 
@@ -962,7 +978,7 @@ def _check_limits(
     if reviewed >= limit:
         raise Refusal("review_limit", f"this PR has had {reviewed} review runs and the limit is {limit}")
     _check_settled(ctx, request, record=record, now=datetime.now(UTC))
-    check_room(ctx, planned_reviews, planned_runs, held, reserved=reserved)
+    check_room(ctx, planned_reviews, planned_runs, held, reserved=reserved, asking_tick=asking_tick)
 
 
 def _check_settled(ctx: Context, request: Request, *, record: bool, now: datetime) -> None:
@@ -994,6 +1010,7 @@ def check_room(
     held: Collection[records.RecordedRun] = (),
     *,
     reserved: Reserved = UNRESERVED,
+    asking_tick: int | None = None,
 ) -> None:
     """`daily_limit`, `review_capacity`, `capacity`, and `reserved`, in that order: what holds a review and a revision.
 
@@ -1011,13 +1028,21 @@ def check_room(
     if today >= cfg.capacity.max_reviews_per_day:
         per_day = cfg.capacity.max_reviews_per_day
         raise Refusal("daily_limit", f"{today} review runs started in the last 24 hours; the limit is {per_day}")
-    busy_reviews = len(db.running_runs(ctx.conn, "review_runs")) + len(planned_reviews) + held_reviews
+    busy_reviews = (
+        len(db.running_runs(ctx.conn, "review_runs", held_tick=asking_tick)) + len(planned_reviews) + held_reviews
+    )
     if busy_reviews >= cfg.capacity.max_reviews:
         raise Refusal("review_capacity", f"{busy_reviews} of {cfg.capacity.max_reviews} review runs are running")
     # A task's run holds a slot too (DESIGN §36), and an epic's plan run one per repository it names (§43).
     slot_runs = len(db.running_runs(ctx.conn, "task_runs")) + len(db.running_runs(ctx.conn, "epic_runs"))
     held_runs = sum(r.kind is RecordedKind.DISPATCH for r in held)
-    busy = len(db.running_runs(ctx.conn, "runs")) + busy_reviews + slot_runs + len(planned_runs) + held_runs
+    busy = (
+        len(db.running_runs(ctx.conn, "runs", held_tick=asking_tick))
+        + busy_reviews
+        + slot_runs
+        + len(planned_runs)
+        + held_runs
+    )
     if busy >= cfg.capacity.max_workers:
         raise Refusal("capacity", f"{busy} of {cfg.capacity.max_workers} workers, reviews, and tasks are running")
     _check_reserved(busy_reviews, cfg.capacity.max_reviews, reserved.reviews, "review runs")

@@ -135,7 +135,7 @@ def record(ctx: Context, *, tick_id: int, name: str, context: str | None) -> int
         Refusal: a guard refused.
     """
     with lock.hold(ctx.dispatch_lock_path, wait=True):
-        chore = _guard(ctx, name)
+        chore = _guard(ctx, name, asking_tick=recorded_runs.asking_tick(ctx.conn, tick_id))
         _check_model(ctx, name, chore)
         return recorded_runs.record(
             ctx.conn,
@@ -258,6 +258,7 @@ def _guard(
     *,
     planned: Collection[str] | None = None,
     spawning: int | None = None,
+    asking_tick: int | None = None,
 ) -> Chore:
     """Refuse unless chore `name` may run now. `planned` holds the chores a dry run already ran this tick.
 
@@ -275,11 +276,15 @@ def _guard(
     chore = configured.get(name)
     if chore is None:
         raise Refusal("unknown_chore", f"no chore named {name!r} is configured for this workspace")
-    running = db.running_runs(ctx.conn, "chore_runs")
+    running = db.running_runs(ctx.conn, "chore_runs", held_tick=asking_tick)
     mine = next((r for r in running if r.chore == name), None)
     if mine is not None:
         raise Refusal("running", f"chore run {mine.id} of {name} is running")
-    held = [r for r in recorded_runs.holding(ctx.conn, but=spawning) if r.kind is RecordedKind.CHORE]
+    held = [
+        r
+        for r in recorded_runs.holding(ctx.conn, but=spawning, asking_tick=asking_tick)
+        if r.kind is RecordedKind.CHORE
+    ]
     waiting = next((r for r in held if r.chore == name), None)
     if waiting is not None:
         raise Refusal("running", f"recorded run {waiting.id} of {name} starts once the overseer's run ends")

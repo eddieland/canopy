@@ -8,6 +8,7 @@ import signal
 import sqlite3
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
@@ -15,10 +16,10 @@ from unittest import mock
 
 import pytest
 
-from canopy.core import conversation, db, pools, records, sql, treehouse
+from canopy.core import conversation, db, overseer_runs, pools, records, sql, treehouse
 from canopy.core.vocab import Decider, RecordedStatus, ResumeReason, RunKind, RunStatus, TickStatus
 from canopy.infra import logs, procs
-from canopy.loop import claims, harness_dispatches, spawns
+from canopy.loop import claims, harness_dispatches, repeat, spawns
 from canopy.runs import dispatch, policy
 from tests.canopy.helpers import (
     KEY,
@@ -34,11 +35,13 @@ from tests.canopy.helpers import (
     in_tick,
     journal_counts,
     last_tick,
+    mcp_session,
     overseer_calls,
     overseer_said,
     present,
     tick_starts,
     ticket_sets,
+    tool_call,
     tracker_holds,
     wait_for_run,
     waits,
@@ -212,6 +215,95 @@ def test_a_recorded_run_holds_its_ticket_and_its_worker_in_every_count(scenario:
         assert "1 of 1 workers are running, counting 1 recorded for the tick to start after the overseer" in full.text
         assert scenario.conn.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
     wait_for_run(scenario.conn, 1)
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_two_simultaneous_asks_record_one_run(scenario: Scenario) -> None:
+    """Two overseer calls contend for the same ticket and only one can reserve it."""
+    tracker_holds(scenario.conn, KEY)
+    request = tool_call("dispatch", **dispatches().arguments)
+    with scenario.ticking() as tick_id, ThreadPoolExecutor(max_workers=2) as callers:
+        first = callers.submit(mcp_session, request)
+        second = callers.submit(mcp_session, request)
+        answers = [first.result().said(), second.result().said()]
+        [refused] = [answer for answer in answers if answer.error]
+        assert "refused (running)" in refused.text
+        [only] = recorded_of(scenario.conn, tick_id)
+        assert only.status is RecordedStatus.RECORDED
+    wait_for_run(scenario.conn, 1)
+    assert records.select(records.Run).where("ticket_key = ?", KEY).count(scenario.conn) == 1
+
+
+@pytest.mark.usefixtures("git_pool")
+@pytest.mark.parametrize("early_result", [RecordedStatus.STARTED, RecordedStatus.REFUSED])
+def test_an_early_finish_or_refusal_does_not_release_the_asks_capacity(
+    scenario: Scenario,
+    early_result: RecordedStatus,
+) -> None:
+    """The overseer cannot spend a worker twice by waiting for an early run to end or be refused."""
+    scenario.configures(capacity={"max_workers": 1})
+    with scenario.ticking() as tick_id:
+        overseer = overseer_runs.start(scenario.conn, tick_id)
+        scenario.overseer(dispatches())
+        ctx = context(scenario.env)
+        [asked] = recorded_of(scenario.conn, tick_id)
+        if early_result is RecordedStatus.REFUSED:
+            refused = dispatch.Refusal("stale", "the observation expired between the ask and the start")
+            with mock.patch.object(claims, "check", autospec=True, side_effect=refused):
+                spawns.start(ctx, asked, slot_later=True)
+        else:
+            spawns.start(ctx, asked, slot_later=True)
+            wait_for_run(scenario.conn, 1)
+        assert recorded_of(scenario.conn, tick_id)[0].status is early_result
+        assert "refused (running)" in scenario.overseer(dispatches(), error=True).text
+        assert "refused (capacity)" in scenario.overseer(dispatches("PROJ-2"), error=True).text
+        overseer_runs.end(scenario.conn, overseer, None)
+    assert len(recorded_of(scenario.conn, tick_id)) == 1
+
+
+@pytest.mark.usefixtures("git_pool")
+@pytest.mark.parametrize("early", [True, False], ids=["already-started", "fallback"])
+def test_the_overseers_failure_preserves_its_accepted_ask(scenario: Scenario, *, early: bool) -> None:
+    """An accepted ask starts exactly once, whether the overseer fails before or after the watch sees it."""
+    with mock.patch.object(spawns, "POLL_SECONDS", 0.25 if early else 3600):
+        ticked = scenario.tick(
+            dispatches(),
+            journal_counts(scenario.env, settled=early),
+            code=1,
+            exit_code=1,
+            hold=True,
+        )
+    [working] = ticked.working
+    [recorded] = recorded_of(scenario.conn, ticked.tick.id)
+    assert ticked.tick.status is TickStatus.OVERSEER_FAILED
+    assert recorded.run_id == working.row.id
+    assert recorded.status is RecordedStatus.STARTED
+    assert procs.alive(present(working.row.pid))
+    assert overseer_said(scenario.agent_log) == ("1 0 0 0" if early else "0 0 0 1")
+    working.finishes()
+
+
+@pytest.mark.usefixtures("git_pool")
+def test_aborting_the_overseer_leaves_its_unstarted_ask_for_recovery(scenario: Scenario) -> None:
+    tracker_holds(scenario.conn, KEY)
+    interrupt = [sys.executable, "-c", f"import os, signal; os.kill({os.getpid()}, signal.SIGINT)"]
+    signal_times = iter((0.0, repeat.SAME_SIGNAL_SECONDS + 1))
+    with (
+        mock.patch.object(spawns, "POLL_SECONDS", 3600),
+        repeat.signals(repeat.Stop(), clock=lambda: next(signal_times)),
+    ):
+        cancelled = scenario.tick(dispatches(), interrupt, interrupt, code=1)
+
+    assert cancelled.tick.status is TickStatus.RUNNING
+    abandoned = cancelled.tick.id
+    [ask] = recorded_of(scenario.conn, abandoned)
+    assert (ask.status, ask.run_id) == (RecordedStatus.RECORDED, None)
+    ticked = scenario.tick(dispatches())
+    assert present(db.get_tick(scenario.conn, abandoned)).status is TickStatus.ABANDONED
+    [ask] = recorded_of(scenario.conn, abandoned)
+    assert (ask.status, ask.run_id) == (RecordedStatus.UNSTARTED, None)
+    assert len(ticked.runs) == 1
+    assert records.select(records.Run).where("ticket_key = ?", KEY).count(scenario.conn) == 1
 
 
 @pytest.mark.usefixtures("git_pool")

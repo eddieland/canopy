@@ -667,7 +667,8 @@ Controls in code, not prompts:
   under every guard, and holds its ticket and its capacity in every guard's count from the ask until the tick starts it,
   from its own process as it is recorded or after the overseer's run, under every guard again. One its tick did not
   start, because the tick ended early or its process died, is closed unstarted as that tick closes or by the next tick,
-  counts toward no limit, and is never started by a later tick. A dry run records none.
+  counts toward no limit, and is never started by a later tick. For later asks in the same tick, an earlier ask still
+  holds its capacity if the run already ended or the start was refused. A dry run records none.
 - Run once per subject (DESIGN §40), a tick makes at most one overseer run per subject, one at a time, each with
   `runtime.overseer_timeout_minutes`; the tick starts the runs they record as each is recorded, or after the last. Once
   no worker is free, a ticket of new work alone gets the harness's `wait` and no run.
