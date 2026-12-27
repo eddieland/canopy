@@ -30,14 +30,14 @@ from canopy.core import (
     sql,
 )
 from canopy.core.conversation import Refused
-from canopy.core.vocab import RunStatus
-from canopy.runs import task_tickets
+from canopy.core.vocab import CheckInStatus, RunStatus
+from canopy.runs import check_ins, task_tickets
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
 
-    from canopy.core.config import Config
+    from canopy.core.config import Config, Runtime
     from canopy.core.vocab import PoolKind
     from canopy.core.workspace import Workspace
 
@@ -80,6 +80,7 @@ def submit(
     repo: str | None,
     project: str | None,
     channel: str,
+    allow_check_in: bool = False,
 ) -> records.Task:
     """Record the operator's task, to run in repository `repo`, queued for the next tick to start (DESIGN §36).
 
@@ -105,7 +106,17 @@ def submit(
     if project is not None and not (len(project) <= MAX_PROJECT and PROJECT_RE.fullmatch(project)):
         raise Refused("bad_project", f"--project must match {PROJECT_RE.pattern}, at most {MAX_PROJECT} characters")
     insert = records.insert(records.Task, text=body, repo=name, project=project, channel=channel, submitted_at=db.now())
-    task_id = insert.run(conn).lastrowid
+    with db.transaction(conn):
+        task_id = insert.run(conn).lastrowid
+        if allow_check_in:
+            if channel != "cli":
+                raise Refused("unsupported", "only CLI submission may allow a check-in")
+            records.insert(
+                records.TaskCheckIn,
+                task_id=task_id,
+                status=CheckInStatus.ALLOWED,
+                changed_at=db.now(),
+            ).run(conn)
     found = get(conn, int(task_id or 0))
     if found is None:
         raise sqlite3.DatabaseError("the task's row was not recorded")
@@ -315,6 +326,14 @@ def stop(conn: sqlite3.Connection, task_id: int) -> Stopped:
         runs = runs_of(conn, task_id)
         waiting = any(t.id == task_id for t in queued(conn))
         if task.stopped_at is None:
+            records.update(records.TaskCheckIn).set(status=CheckInStatus.STOPPED, changed_at=db.now()).where(
+                "task_id = ? AND status IN (?, ?, ?, ?)",
+                task_id,
+                CheckInStatus.ALLOWED,
+                CheckInStatus.PENDING,
+                CheckInStatus.CLAIMED,
+                CheckInStatus.REFUSED,
+            ).run(conn)
             records.update(records.Task).set(stopped_at=db.now()).where("id = ?", task_id).run(conn)
     return Stopped(
         already=task.stopped_at is not None,
@@ -363,6 +382,8 @@ def insert_run(
     pool: PoolKind,
     logs_dir: Path,
     model: str | None = None,
+    runtime: Runtime | None = None,
+    returning: records.TaskCheckIn | None = None,
 ) -> int | None:
     """Record task `task`'s run in the slot `lease` holds, logging to `<logs_dir>/<id>.log`, if the task still waits.
 
@@ -375,7 +396,14 @@ def insert_run(
         The new run's id, or None when the task was stopped or has a run.
     """
     with db.transaction(conn):
-        if all(t.id != task.id for t in queued(conn)):
+        if returning is not None:
+            if (
+                returning.task_id != task.id
+                or runtime is None
+                or not check_ins.claimable(conn, returning, tick_id, runtime)
+            ):
+                return None
+        elif all(t.id != task.id for t in queued(conn)):
             return None
         newest = (
             sql.select("max(id)")
@@ -401,6 +429,17 @@ def insert_run(
         run_id = int(run.run(conn).lastrowid or 0)
         log_path = str(logs_dir / f"{run_id}.log")
         records.update(records.TaskRun).set(log_path=log_path).where("id = ?", run_id).run(conn)
+        if returning is not None:
+            records.update(records.TaskCheckIn).set(
+                status=CheckInStatus.CLAIMED,
+                child_id=run_id,
+                changed_at=db.now(),
+                blocker=None,
+            ).where("task_id = ?", task.id).run(conn)
+        elif runtime is not None and check_ins.get(conn, task.id) is not None:
+            first = get_run(conn, run_id)
+            if first is not None:
+                check_ins.reserve(conn, first, runtime)
     return run_id
 
 
@@ -465,6 +504,7 @@ def close_run(
     tickets: Iterable[str] = (),
     checklist: checklist_answers.Checked | None = None,
     changes: Iterable[run_changes.Change] = (),
+    turn: check_ins.Turn | None = None,
 ) -> bool:
     """Close task run `run_id` as `status`, with its result and the head its branch was at on origin (DESIGN §36).
 
@@ -491,8 +531,10 @@ def close_run(
         run = get_run(conn, run_id)
         if run is None:
             raise sqlite3.DatabaseError(f"task run {run_id} vanished as it closed")
+        check_ins.close(conn, run, turn)
+        waiting = turn is not None and turn.request is not None
         last: int | None = None
-        for kind, body in conversation.run_messages(status, result_json):
+        for kind, body in [] if waiting else conversation.run_messages(status, result_json):
             last = db.insert_message(
                 conn,
                 conversation.TASK,
@@ -506,7 +548,11 @@ def close_run(
         recorded = task_tickets.record(conn, run.task_id, run_id, tickets)
         checklist_answers.record(conn, run_id, checklist, table="task_runs")
         run_changes.record(conn, run_id, changes, table="task_runs")
-        event = outbox.task_ended(config, run, status, result_json, head=head, message=last, tickets=recorded)
+        event = (
+            None
+            if waiting
+            else outbox.task_ended(config, run, status, result_json, head=head, message=last, tickets=recorded)
+        )
         if event is not None:
             db.record_event(conn, event)
     run_metrics.ended(conn, "task_runs", run_id)

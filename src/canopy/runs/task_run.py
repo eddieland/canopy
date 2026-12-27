@@ -57,6 +57,7 @@ from canopy.runs import (
     attachments,
     changes,
     check_in_result,
+    check_ins,
     checklist_pushes,
     checkpoint,
     ending,
@@ -203,10 +204,12 @@ def execute(ctx: Context, run_id: int, *, out: TextIO) -> Outcome:
     fields = {"task_run_id": run_id, "task": run.task_id, "slot": run.slot_path}
     log.info("task run started", extra={**fields, "branch": run.branch})
     outcome = Outcome(RunStatus.CRASHED, None, "the task's run stopped before its worker finished")
+    turn: check_ins.Turn | None = None
     with stopping.StopOnSignal() as stop:
         try:
             tidy.make_objects(starts.objects_dir(Path(run.log_path)))
-            outcome = _work(ctx, run, link, out, log)
+            turn = check_ins.turn(ctx, run)
+            outcome = _work(ctx, run, link, out, log, turn=turn)
         except stopping.Stopped as e:
             outcome = Outcome(RunStatus.CRASHED, None, str(e))
         except SetupError as e:
@@ -218,15 +221,7 @@ def execute(ctx: Context, run_id: int, *, out: TextIO) -> Outcome:
         finally:
             # From here on a signal is ignored: returning the slot and closing the row must not be interrupted.
             stop.armed = False
-            if outcome.status is RunStatus.CRASHED and not outcome.changes:
-                # No git ran in its slot, or none past a step that failed: the journal says it kept nothing (§45).
-                outcome = replace(outcome, changes=run_changes.crashed([run.repo]))
-            # Before the slot goes back, which removes the report from it (DESIGN §36).
-            kept = keep_report(ctx, run, log)
-            if kept:
-                outcome = replace(outcome, note="; ".join(n for n in (outcome.note, kept) if n))
-            release(ctx, run, link, log)
-            stored = outcome.result_json()
+            outcome, stored = _release(ctx, run, outcome, log, link=link, turn=turn)
             closed = tasks.close_run(
                 ctx.conn,
                 ctx.config,
@@ -237,6 +232,7 @@ def execute(ctx: Context, run_id: int, *, out: TextIO) -> Outcome:
                 tickets=outcome.tickets.recorded,
                 checklist=outcome.checklist,
                 changes=outcome.changes,
+                turn=turn,
             )
             if not closed:
                 log.warning("task run was already closed; its outcome is not recorded", extra=fields)
@@ -281,13 +277,46 @@ def stop_now(ctx: Context, run: records.TaskRun, log: logs.TickAdapter) -> endin
     return ending.Ending.ENDED if returned else ending.Ending.KEPT
 
 
+def _release(
+    ctx: Context,
+    run: records.TaskRun,
+    outcome: Outcome,
+    log: logs.TickAdapter,
+    *,
+    link: bytes | None,
+    turn: check_ins.Turn | None,
+) -> tuple[Outcome, str]:
+    if outcome.status is RunStatus.CRASHED and not outcome.changes:
+        # No git ran in its slot, or none past a step that failed: the journal says it kept nothing (§45).
+        outcome = replace(outcome, changes=run_changes.crashed([run.repo]))
+    # Before the slot goes back, which removes the report from it (DESIGN §36).
+    kept = keep_report(ctx, run, log, turn=turn)
+    if kept:
+        outcome = replace(outcome, note="; ".join(n for n in (outcome.note, kept) if n))
+    released = release(ctx, run, link, log)
+    stored = outcome.result_json()
+    if turn is not None and turn.request is not None:
+        if not released or kept:
+            turn.failure = "release_failed" if not released else "report_failed"
+        if turn.failure and outcome.status is RunStatus.DONE:
+            outcome = replace(outcome, status=RunStatus.FAILED, note=turn.failure)
+        stored = json.dumps({"status": "waiting", "harness": outcome.note})
+    return outcome, stored
+
+
 def _kill(pid: int | None) -> None:
     """Kill process group `pid`, if any, but never this process's own, as a `_task` run in-process by tests has."""
     if pid is not None and pid not in (os.getpid(), os.getpgid(0)):
         procs.kill_group(pid)
 
 
-def keep_report(ctx: Context, run: records.TaskRun, log: logs.TickAdapter) -> str:
+def keep_report(
+    ctx: Context,
+    run: records.TaskRun,
+    log: logs.TickAdapter,
+    *,
+    turn: check_ins.Turn | None = None,
+) -> str:
     """Keep the report the run's worker left at its slot's root, `<state_dir>/tasks/<task>/<run>.md` (DESIGN §36).
 
     The report is read bounded and never through a link, as a plan is (§25), and its hash recorded on the run. It is
@@ -308,7 +337,10 @@ def keep_report(ctx: Context, run: records.TaskRun, log: logs.TickAdapter) -> st
     except (plans.PlanFileError, OSError) as e:
         log.error("task's report not kept", extra={**fields, "error": str(e)})  # noqa: TRY400  (no traceback)
         return f"its {tasks.REPORT} was not kept: {e}"
-    tasks.set_report(ctx.conn, run.id, written.sha256)
+    if turn is not None:
+        turn.report = written.sha256
+    else:
+        tasks.set_report(ctx.conn, run.id, written.sha256)
     log.info("task's report kept", extra={**fields, "size": written.size})
     return ""
 
@@ -395,7 +427,15 @@ def _close(ctx: Context, run: records.TaskRun, status: RunStatus, note: str, log
     return returned
 
 
-def _work(ctx: Context, run: records.TaskRun, link: bytes | None, out: TextIO, log: logs.TickAdapter) -> Outcome:
+def _work(
+    ctx: Context,
+    run: records.TaskRun,
+    link: bytes | None,
+    out: TextIO,
+    log: logs.TickAdapter,
+    *,
+    turn: check_ins.Turn | None,
+) -> Outcome:
     """Check the branch out, run the task's worker, and check what it pushed.
 
     Returns:
@@ -415,30 +455,15 @@ def _work(ctx: Context, run: records.TaskRun, link: bytes | None, out: TextIO, l
     slot = Path(run.slot_path)
     git = checkpoint.Git(ctx.runner, slot, run.repo)
     start = checkpoint.check_out(git, run.base_branch, run.branch, fetched=run.pool is PoolKind.CANOPY)
+    if turn is not None:
+        turn.saved = check_ins.evidence(git, run)
     _place_report(ctx, git, run, log)
     _place_attachments(ctx, git, run, log)
     marks = _marks(ctx)
-    done, text = _run_agent(ctx, run, task, out, log, marks=marks)
-    timeout_minutes = ctx.config.runtime.worker_timeout_minutes
-    parsed = contract.last_line(TaskResult, text)
-    # Read only from a valid result, and recorded however the run ends: an item it was given and did not answer is
-    # counted unanswered (DESIGN §42).
-    listed = _check_checklist(run, text if parsed is not None else "")
-    if done.timed_out:
-        stall_minutes = ctx.config.runtime.stall_minutes
-        status = RunStatus.TIMEOUT
-        note = run_result.killed("the worker", done, minutes=timeout_minutes, stall_minutes=stall_minutes)
-    elif parsed is None:
-        status, note = RunStatus.UNKNOWN, f"the worker {run_result.MISSING}"
-    else:
-        status, note = RunStatus(parsed.status), ""
-    # Each entry checked alone, on its text (D003), whatever the rest of the result says.
-    tickets = task_tickets.check(
-        follow_ups.parse(text).created,
-        project=task.project,
-        limit=ctx.config.policy.max_follow_ups,
-    )
-    note = "; ".join(n for n in (note, tickets.note()) if n)
+    done, text = _run_agent(ctx, run, task, out, log, marks=marks, turn=turn)
+    reported = _reported(ctx, run, task, done, text, waiting=turn is not None and turn.request is not None)
+    status, parsed, note = reported.status, reported.result, reported.note
+    tickets, listed = reported.tickets, reported.checklist
     rewritten = _rewritten(slot, link)
     if rewritten is not None:
         # The slot's git directory may be one the worker made: canopy runs no git in it.
@@ -478,7 +503,44 @@ def _work(ctx: Context, run: records.TaskRun, link: bytes | None, out: TextIO, l
     note = "; ".join(n for n in (note, *checkpoint.unmarked(git, run.branch, start, run.base_branch, marks)) if n)
     if listed is not None:
         note = "; ".join(n for n in (note, listed.note()) if n)
+    if turn is not None and turn.request is not None:
+        turn.verify(git, run, head, changed=bool(forced) or pushed.head != (head or ""))
     return Outcome(status, parsed, note, head=head, tickets=tickets, checklist=listed, changes=(changed,))
+
+
+def _reported(
+    ctx: Context,
+    run: records.TaskRun,
+    task: records.Task,
+    done: procs.Result,
+    text: str,
+    *,
+    waiting: bool,
+) -> Outcome:
+    timeout_minutes = ctx.config.runtime.worker_timeout_minutes
+    parsed = contract.last_line(TaskResult, text)
+    # Read only from a valid result, and recorded however the run ends: an item it was given and did not answer is
+    # counted unanswered (DESIGN §42).
+    listed = _check_checklist(run, text if parsed is not None or waiting else "")
+    if done.timed_out:
+        stall_minutes = ctx.config.runtime.stall_minutes
+        status = RunStatus.TIMEOUT
+        note = run_result.killed("the worker", done, minutes=timeout_minutes, stall_minutes=stall_minutes)
+    elif waiting:
+        # The launch ended. Only the separate, guarded close may leave the job pending.
+        status, note = RunStatus.DONE, ""
+    elif parsed is None:
+        status, note = RunStatus.UNKNOWN, f"the worker {run_result.MISSING}"
+    else:
+        status, note = RunStatus(parsed.status), ""
+    # Each entry checked alone, on its text (D003), whatever the rest of the result says.
+    tickets = task_tickets.check(
+        follow_ups.parse(text).created,
+        project=task.project,
+        limit=ctx.config.policy.max_follow_ups,
+    )
+    note = "; ".join(n for n in (note, tickets.note()) if n)
+    return Outcome(status, parsed, note, tickets=tickets, checklist=listed)
 
 
 def _write_checklist(ctx: Context, run: records.TaskRun) -> None:
@@ -606,6 +668,7 @@ def _run_agent(
     log: logs.TickAdapter,
     *,
     marks: commit_hooks.Marks,
+    turn: check_ins.Turn | None,
 ) -> tuple[procs.Result, str]:
     """Run the private worker's command in the slot with the task's prompt, for the worker's timeout.
 
@@ -647,6 +710,77 @@ def _run_agent(
     objects = starts.objects_dir(Path(run.log_path))
     # It runs without a prompt or the operator's editor and terminal, as every agent does (TRUST_MODEL T4).
     env = {**agent_env.ENV, conversation.RUN_ID_ENV: f"{RUN_ID_PREFIX}{run.id}", tidy.OBJECTS_ENV: str(objects)}
+    reports = _tools(ctx, run, task, env, marks=marks, snapshot=snapshot, turn=turn)
+    # One for both starts, so what it has spent is counted from the first.
+    on_line = progress.Progress(
+        ctx.conn,
+        "task_runs",
+        run.id,
+        out,
+        log,
+        agent="task",
+        fields={"task_run_id": run.id},
+        version=ctx.config.runtime.version,
+        max_cost_usd=ctx.config.runtime.max_run_cost_usd,
+    )
+
+    seconds = timeout_minutes * 60
+    if turn is not None:
+        seconds = turn.before_agent(runtime)
+        if not turn.returning:
+            env[check_in_result.SLOT] = str(slot)
+            env[check_in_result.WARNING] = str(int(db.parse_time(db.now()).timestamp() + turn.warning))
+
+    def started(pid: int) -> None:
+        db.set_agent_pid(ctx.conn, "task_runs", run.id, pid)
+        if turn is not None:
+            # Before stdin is sent. A stop racing the claim cannot be lost between the two pids.
+            current = tasks.get(ctx.conn, task.id)
+            if current is None or current.stopped_at:
+                raise SetupError("the operator stopped the task")
+
+    def start(again: ask_again.Again | None) -> procs.Result:
+        words, stdin = argv, command.stdin
+        if again is not None:
+            out.write("--- worker asked again for its result ---\n")
+            resent = again.render(template, snapshot, title)
+            words, stdin = sandboxing.wrap(runtime, [run.repo], "worker", resent.argv, snapshot), resent.stdin
+        ran = ctx.runner.run(
+            words,
+            cwd=slot,
+            env=env,
+            stdin=stdin,
+            timeout=again.seconds if again is not None else seconds,
+            idle_timeout=runtime.stall_seconds,
+            unset=agent_env.unset(os.environ),
+            on_start=started,
+            on_line=on_line,
+        )
+        if turn is not None and not ran.ok:
+            turn.failure = "process_failed"
+        out.write(f"\n--- worker stderr ---\n{ran.stderr}\n")
+        out.write(run_result.exit_lines("worker", ran))
+        out.flush()
+        return ran
+
+    # A run that ends with no result is asked once more for it, in its session (DESIGN §13).
+    version = ctx.config.runtime.version
+    done, reported = ask_again.run(start, reports, server=cards.SERVER, version=version, seconds=seconds)
+    _record(ctx, run, done, turn, reports=reports, reported=reported, snapshot=snapshot)
+    return done, reported
+
+
+def _tools(
+    ctx: Context,
+    run: records.TaskRun,
+    task: records.Task,
+    env: dict[str, str],
+    *,
+    marks: commit_hooks.Marks,
+    snapshot: Path,
+    turn: check_ins.Turn | None,
+) -> run_result.Asked:
+    slot = Path(run.slot_path)
     # It says where its work stands through canopy's `status` tool, which writes nothing, and asks no question there:
     # its question is its final line's, which a reply to the task answers (DESIGN §36, §41).
     served = {cards.SERVER: cards.SERVER_COMMAND}
@@ -663,53 +797,40 @@ def _run_agent(
     # What it reports with canopy's `result` tool: the tickets it may file, and its answers to a list it was given.
     files = task.project is not None and ctx.config.policy.max_follow_ups > 0
     groups = [*([follow_ups.GROUP] if files else []), *([checklist_answers.GROUP] if held else [])]
+    if turn is not None and not turn.returning:
+        groups.append(check_in_result.GROUP)
     reports = CONTRACT.asked(groups)
     env |= reports.env()
     # Where canopy's `pre-push` reads the list, and canopy's plugin and `messages` tool the operator's messages, which
     # a sandboxed run may read and not write (DESIGN §24, §42, §44).
     env[cards.ANSWERS_ENV] = str(answers)
     env |= commit_hooks.env(snapshot, marks, os.environ, held, slots=[slot])
-    # One for both starts, so what it has spent is counted from the first.
-    on_line = progress.Progress(
-        ctx.conn,
-        "task_runs",
-        run.id,
-        out,
-        log,
-        agent="task",
-        fields={"task_run_id": run.id},
-        version=ctx.config.runtime.version,
-        max_cost_usd=ctx.config.runtime.max_run_cost_usd,
-    )
+    return reports
 
-    def start(again: ask_again.Again | None) -> procs.Result:
-        words, stdin = argv, command.stdin
-        if again is not None:
-            out.write("--- worker asked again for its result ---\n")
-            resent = again.render(template, snapshot, title)
-            words, stdin = sandboxing.wrap(runtime, [run.repo], "worker", resent.argv, snapshot), resent.stdin
-        ran = ctx.runner.run(
-            words,
-            cwd=slot,
-            env=env,
-            stdin=stdin,
-            timeout=again.seconds if again is not None else timeout_minutes * 60,
-            idle_timeout=runtime.stall_seconds,
-            unset=agent_env.unset(os.environ),
-            on_start=lambda pid: db.set_agent_pid(ctx.conn, "task_runs", run.id, pid),
-            on_line=on_line,
-        )
-        out.write(f"\n--- worker stderr ---\n{ran.stderr}\n")
-        out.write(run_result.exit_lines("worker", ran))
-        out.flush()
-        return ran
 
-    # A run that ends with no result is asked once more for it, in its session (DESIGN §13).
-    version = ctx.config.runtime.version
-    done, reported = ask_again.run(start, reports, server=cards.SERVER, version=version, seconds=timeout_minutes * 60)
+def _record(
+    ctx: Context,
+    run: records.TaskRun,
+    done: procs.Result,
+    turn: check_ins.Turn | None,
+    *,
+    reports: run_result.Asked,
+    reported: str,
+    snapshot: Path,
+) -> None:
     # Also after a timeout: whatever it printed before the kill names its session and what it had spent.
     output = stdout.read(done.stdout, version=ctx.config.runtime.version)
-    if output.session_id is not None or output.usage is not None:
+    if turn is not None:
+        turn.ended()
+        turn.output, turn.digest = output, snapshot.name
+        if output.errors:
+            turn.failure = "runtime_error"
+        if reported:
+            validated = reports.input().model_validate_json(reported)
+            if isinstance(validated, check_in_result.Group) and validated.check_in is not None:
+                turn.request = validated.check_in
+                turn.reason = validated.model_dump()["summary"]
+    elif output.session_id is not None or output.usage is not None:
         db.set_run_report(
             ctx.conn,
             "task_runs",
@@ -720,7 +841,6 @@ def _run_agent(
             tools=output.tools,
             calls=output.calls,
         )
-    return done, reported
 
 
 def _rewritten(slot: Path, link: bytes | None) -> Path | None:

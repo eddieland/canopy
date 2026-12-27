@@ -1,0 +1,280 @@
+"""The one timed return an operator may give a task (DESIGN §50).
+
+Only the first run can put it to sleep. A claim binds its last run for good, even if the starter dies:
+reconcile will close that very run, never replay a spawn. All changes of ownership share the task transaction.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import time
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import TYPE_CHECKING, Final
+
+from pydantic import BaseModel, ConfigDict
+
+from canopy.core import config, db, records
+from canopy.core.vocab import CheckInStatus as State
+from canopy.core.vocab import RunStatus, TickStatus
+from canopy.infra import cwds
+from canopy.runs import check_in_result as result
+from canopy.runs import checkpoint
+from canopy.runtime import project_config
+from canopy.runtime.implementation import Version
+
+if TYPE_CHECKING:
+    import sqlite3
+
+    from canopy.core.context import Context
+    from canopy.runtime.report import AgentOutput
+
+LIFETIME: Final = timedelta(hours=48)
+MIN_SECONDS: Final = 60
+
+
+class Checkpoint(BaseModel):
+    """What has to be the same even for a fresh start. Never store a remote URL with possible credentials."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, defer_build=True)
+    origin: str
+    base: str
+
+
+def unsupported(runtime: config.Runtime) -> str | None:
+    """Return why the runtime cannot offer a check-in, or None."""
+    if runtime.max_run_cost_usd is not None:
+        return "cost_cap"
+    if (
+        runtime.version != Version.TWO
+        or runtime.worker_template(runtime.private_worker_cmd) != config.Runtime().private_worker_cmd
+    ):
+        return "unsupported_runtime"
+    return None
+
+
+def get(conn: sqlite3.Connection, task_id: int) -> records.TaskCheckIn | None:
+    """Return the task's one authorization, including its history after use."""
+    return records.select(records.TaskCheckIn).where("task_id = ?", task_id).one(conn)
+
+
+def pending(conn: sqlite3.Connection) -> list[records.TaskCheckIn]:
+    """Return pending check-ins in deadline order."""
+    return records.select(records.TaskCheckIn).where("status = ?", State.PENDING).order_by("due_at, task_id").all(conn)
+
+
+def reserve(conn: sqlite3.Connection, run: records.TaskRun, runtime: config.Runtime) -> None:
+    """Reserve the first run's allowances once, in the transaction inserting it."""
+    records.update(records.TaskCheckIn).set(
+        parent_id=run.id,
+        active_seconds=runtime.worker_timeout_minutes * 60,
+        setup_seconds=runtime.setup_timeout_minutes * 60,
+        expires_at=db.format_time(db.parse_time(run.started_at) + LIFETIME),
+    ).where("task_id = ? AND status = ? AND parent_id IS NULL", run.task_id, State.ALLOWED).run(conn)
+
+
+def refusal(row: records.TaskCheckIn, runtime: config.Runtime, now: str) -> str | None:
+    """Return a permanent blocker, checked again on the detached side of the spawn."""
+    if why := unsupported(runtime):
+        return why
+    if row.expires_at is None or (db.parse_time(row.expires_at) - db.parse_time(now)).total_seconds() < MIN_SECONDS:
+        return "expired"
+    if (row.active_seconds or 0) < MIN_SECONDS or not row.setup_seconds:
+        return "budget"
+    return None
+
+
+def refuse(conn: sqlite3.Connection, row: records.TaskCheckIn, why: str) -> None:
+    """Retire a check-in, leaving a reason code for attention. Stop or new input still wins."""
+    records.update(records.TaskCheckIn).set(status=State.REFUSED, blocker=why, changed_at=db.now()).where(
+        "task_id = ? AND status = ?",
+        row.task_id,
+        row.status,
+    ).run(conn)
+
+
+def claimable(conn: sqlite3.Connection, row: records.TaskCheckIn, tick_id: int, runtime: config.Runtime) -> bool:
+    """Check again after leasing, inside the transaction that inserts the returning run.
+
+    Returns:
+        True only for the still due return of the latest run, on a live tick.
+    """
+    tick = db.get_tick(conn, tick_id)
+    if tick is None or tick.dry_run or tick.status is not TickStatus.RUNNING:
+        return False
+    now = db.now()
+    if row.status is not State.PENDING or not row.due_at or row.due_at > now or get(conn, row.task_id) != row:
+        return False
+    if why := refusal(row, runtime, now):
+        refuse(conn, row, why)
+        return False
+    latest = records.select(records.TaskRun).where("task_id = ?", row.task_id).order_by("id DESC").limit(1).one(conn)
+    if latest is None or latest.id != row.parent_id or latest.status is not RunStatus.DONE or latest.stop_asked_at:
+        refuse(conn, row, "parent_changed")
+        return False
+    return records.select(records.Task).where("id = ? AND stopped_at IS NULL", row.task_id).exists(conn)
+
+
+def _clock() -> float:
+    return time.monotonic()
+
+
+@dataclass
+class Turn:
+    """One launch of the pair. Only the first may supply a request. The worker never sees this record."""
+
+    row: records.TaskCheckIn
+    began: float
+    saved: Checkpoint | None = None
+    request: result.Request | None = None
+    reason: str = ""
+    failure: str | None = None
+    output: AgentOutput | None = None
+    digest: str | None = None
+    report: str | None = None
+    active: int = 0
+    setup: int = 0
+    warning: float = 0
+
+    @property
+    def returning(self) -> bool:
+        """Return whether this is the last launch."""
+        return self.row.status is State.CLAIMED
+
+    def before_agent(self, runtime: config.Runtime) -> int:
+        """Charge setup separately and impose any tighter limit before starting the clock.
+
+        Returns:
+            Active seconds left, including a possible request for a missing result.
+
+        Raises:
+            checkpoint.SetupError: setup or the active allowance ran out.
+        """
+        self.setup = min(self.row.setup_seconds or 0, runtime.setup_timeout_minutes * 60) - _elapsed(self.began)
+        expires = db.parse_time(self.row.expires_at or "")
+        wall = int((expires - db.parse_time(db.now())).total_seconds())
+        self.active = min(self.row.active_seconds or 0, runtime.worker_timeout_minutes * 60, wall)
+        if self.setup <= 0 or self.active < MIN_SECONDS:
+            self.failure = "budget"
+            raise checkpoint.SetupError("check-in budget exhausted")
+        self.warning = self.active - min(self.active / 5, 600)
+        self.began = _clock()
+        return self.active
+
+    def ended(self) -> None:
+        """Debit both starts, including any time the agent held a question open."""
+        elapsed = _elapsed(self.began)
+        if elapsed >= self.warning:
+            self.failure = "wind_down"
+        self.active = max(0, self.active - elapsed)
+
+    def verify(self, git: checkpoint.Git, run: records.TaskRun, head: str | None, *, changed: bool) -> None:
+        """Confirm every change reached the expected remote, with no process or loose work left."""
+        if cwds.inside(git.runner, git.slot):
+            self.failure = "process_left"
+        elif not result.clean(git):
+            self.failure = "dirty"
+        elif (
+            changed
+            or not self.saved
+            or self.saved != evidence(git, run)
+            or git.run("rev-parse", "HEAD") != (head or self.saved.base)
+        ):
+            self.failure = "checkpoint_changed"
+
+
+def turn(ctx: Context, run: records.TaskRun) -> Turn | None:
+    """Return the allowance for this run alone, never for a later operator reply.
+
+    Raises:
+        checkpoint.SetupError: a return lost authority, or a new limit precludes the pair.
+    """
+    row = get(ctx.conn, run.task_id)
+    if row is None or run.id not in (row.parent_id, row.child_id):
+        return None
+    if row.child_id == run.id and row.status is not State.CLAIMED:
+        raise checkpoint.SetupError("the check-in was revoked")
+    if row.status not in (State.ALLOWED, State.CLAIMED):
+        return None
+    if why := refusal(row, ctx.config.runtime, db.now()):
+        refuse(ctx.conn, row, why)
+        raise checkpoint.SetupError(f"check-in refused ({why})")
+    return Turn(row, _clock())
+
+
+def evidence(git: checkpoint.Git, run: records.TaskRun) -> Checkpoint:
+    """Bind the return to the remote, base name and fetched base, even before the task has a branch.
+
+    Returns:
+        The checkout facts.
+
+    Raises:
+        checkpoint.SetupError: the lease is not a checkout, or the base has moved.
+    """
+    if project_config.enclosing_checkout(git.slot) != git.slot.absolute():
+        raise checkpoint.SetupError("task slot is not its own checkout")
+    base = git.run("rev-parse", f"refs/remotes/origin/{run.base_branch}")
+    if base != checkpoint.remote_head(git, run.base_branch):
+        raise checkpoint.SetupError("task base changed")
+    urls = [git.run("remote", "get-url", *flags, "origin") for flags in ((), ("--push",))]
+    return Checkpoint(origin=hashlib.sha256(json.dumps(urls).encode()).hexdigest(), base=base)
+
+
+def close(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn | None) -> None:
+    """Settle the authorization with the guarded run close, including a reconcile after a kill."""
+    row = get(conn, run.task_id)
+    if row is None or run.id not in (row.parent_id, row.child_id):
+        return
+    now = db.now()
+    change = records.update(records.TaskCheckIn).set(changed_at=now).where("task_id = ?", row.task_id)
+    if turn is not None:
+        _charges(conn, run, turn)
+        change = change.set(active_seconds=turn.active, setup_seconds=max(0, turn.setup))
+    if row.status not in (State.ALLOWED, State.CLAIMED):
+        return
+    if run.stop_asked_at or run.status is RunStatus.STOPPED:
+        change = change.set(status=State.STOPPED)
+    elif run.status not in (RunStatus.DONE, RunStatus.BLOCKED) or turn is None:
+        change = change.set(status=State.REFUSED, blocker=(turn and turn.failure) or run.status.value)
+    elif turn.request is None:
+        change = change.set(status=State.FINISHED)
+    else:
+        due = result.instant(turn.request.by)
+        failure = turn.failure
+        if not result.bounded(due, db.parse_time(now)):
+            failure = "invalid_time"
+        if turn.active < MIN_SECONDS or not row.expires_at or db.format_time(due) >= row.expires_at:
+            failure = "budget"
+        if failure or turn.returning or turn.saved is None:
+            change = change.set(status=State.REFUSED, blocker=failure or "invalid_request")
+        else:
+            change = change.set(
+                status=State.PENDING,
+                due_at=db.format_time(due),
+                reason=turn.reason,
+                intent=turn.request.next,
+                checkpoint_json=turn.saved.model_dump_json(),
+            )
+    change.run(conn)
+
+
+def _elapsed(start: float) -> int:
+    return math.ceil(max(0, _clock() - start))
+
+
+def _charges(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn) -> None:
+    if turn.report:
+        records.update(records.TaskRun).set(report_sha256=turn.report).where("id = ?", run.id).run(conn)
+    if output := turn.output:
+        db.set_run_report(
+            conn,
+            "task_runs",
+            run.id,
+            output.session_id,
+            output.usage,
+            digest=turn.digest,
+            tools=output.tools,
+            calls=output.calls,
+        )

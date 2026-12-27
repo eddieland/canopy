@@ -170,6 +170,7 @@ def _start(ctx: Context, task: records.Task, tick_id: int, log: logs.TickAdapter
         pool=ctx.config.pools.backend,
         logs_dir=runs_dir(ctx),
         model=model.name if model is not None else None,
+        runtime=ctx.config.runtime,
     )
     if run_id is None:
         _give_back(pool, lease, log, fields)
