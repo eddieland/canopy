@@ -121,8 +121,8 @@ that, labelled as the round's: those words are a model's, not canopy's.
 skipped during copying count by reason where known. A skipped directory counts once. The shell gives a short list
 with `canopy exploration files exploration:1 --round 2`, or every path with `--all`. Neither marks the brief read.
 
-**Sources** lists the files, directories and pages proposed, with how many files the newest round's copy held and how many
-it left out (hidden files, anything that isn't text, anything past a bound). A round holds about 256 KiB of text, so
+**Sources** lists each proposed file, directory and page. It shows how many files the last round copied and how
+many it skipped (hidden files, anything that isn't text, anything past a bound). A round holds 256 KiB of text, so
 with a larger source the line also says how many files the last round was given; the rest take their turn in later
 rounds. After changed pages, files you name by path in advice go first. A file too large for any round is counted as
 that: split it if it matters. A source canopy couldn't read says why.
