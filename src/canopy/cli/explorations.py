@@ -124,7 +124,7 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
         raise CliError(f"exploration open refused ({r.guard}): {r.reason}") from None
     logs.for_tick(None).info("exploration opened", extra={"exploration": opened.id, "channel": opened.channel})
     names = ", ".join(s.name for s in explorations.sources_of(opened))
-    click.echo(f"{_ref(opened.id)} opened: {_pace(opened)}, reading {names}.")
+    click.echo(f"{_ref(opened.id)} opened: {_pace(opened)}, proposed {names}. Decide in the web UI.")
     if ctx.config.capacity.max_explorations == 0:
         click.echo("capacity.max_explorations is 0, so no tick starts a round until you raise it.")
     return 0
@@ -231,9 +231,10 @@ def cmd_exploration_list(click_ctx: click.Context) -> int:
         version = explorations.newest_version(ctx.conn, exploration.id)
         brief = f"v{version}{'*' if version > exploration.seen_version else ''}" if version else "no brief"
         text = one_line(exploration.question)
+        wait = explorations.waiting(ctx.conn, exploration.id)
         cut = f"{text[:LIST_TEXT]}..." if len(text) > LIST_TEXT else text
         click.echo(
-            f"{_ref(exploration.id)}  {exploration.status}  {used.rounds}/{exploration.max_rounds} rounds  "
+            f"{_ref(exploration.id)}  {wait or exploration.status}  {used.rounds}/{exploration.max_rounds} rounds  "
             f"${used.cost_usd:.2f}  {brief}  {age(exploration.opened_at)}  {cut}",
         )
     if not found:
@@ -370,13 +371,15 @@ def show(ctx: Context, exploration_id: int) -> None:
         for line in digest.lines:
             # Titles in a line are the brief's, a model's text.
             click.echo(f"  {one_line(line)}")
-    sources = explorations.sources_of(found)
+    if wait := explorations.waiting(ctx.conn, found.id):
+        click.echo(f"  {wait} in the web UI")
+    sources = explorations.resources(ctx.conn, found.id)
     click.echo(f"\nSources ({len(sources)}):")
     rounds = explorations.rounds_of(ctx.conn, found.id)
     summaries = exploration_age.summaries(ctx.conn, found.id, rounds[-1] if rounds else None, db.parse_time(db.now()))
     for source in sources:
         note = f"  {summaries[source.name]}" if source.name in summaries else ""
-        click.echo(f"  {source.name}  {printable(source.path)}{note}")
+        click.echo(f"  {source.name}  {printable(source.path)}{note}  {source.state}")
     click.echo(f"\nRounds ({len(rounds)}):")
     for entry in rounds:
         _show_round(entry)
@@ -406,6 +409,9 @@ def replied(ctx: Context, exploration_id: int) -> None:
         return
     if found.status is not ExplorationStatus.OPEN:
         # Stuck or done still: a reply opens either again, but for a submission sent again once a round answered it.
+        return
+    if wait := explorations.waiting(ctx.conn, found.id):
+        click.echo(f"Advice saved, {wait} in the web UI.")
         return
     number = f"{used.rounds + 1} of {found.max_rounds}"
     if running is None:

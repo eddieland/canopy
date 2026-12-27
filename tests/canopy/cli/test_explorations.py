@@ -22,6 +22,7 @@ from tests.canopy.exploration_helpers import (
     QUESTION,
     a_round,
     a_version,
+    accept_sources,
     answered,
     brief,
     candidate,
@@ -46,7 +47,9 @@ def notes(tmp_path: Path) -> Path:
 
 def open_one(scenario: Scenario, notes: Path, *args: str) -> str:
     """Open an exploration of QUESTION that reads `notes`, as the operator does; return what they were told."""
-    return scenario.operator("exploration", "open", QUESTION, "--source", f"notes={notes}", *args).out
+    said = scenario.operator("exploration", "open", QUESTION, "--source", f"notes={notes}", *args).out
+    accept_sources(scenario.conn, explorations.every(scenario.conn)[0].id)
+    return said
 
 
 def a_message(scenario: Scenario) -> int:
@@ -74,7 +77,10 @@ def test_an_exploration_is_opened_and_listed(scenario: Scenario, notes: Path) ->
     assert scenario.operator("exploration", "list").out == (
         "No explorations yet: `canopy exploration open QUESTION --source NAME=PATH` opens one.\n"
     )
-    assert open_one(scenario, notes) == f"{REF} opened: a round every 1d, at most 20 rounds, reading notes.\n{OFF}"
+    assert (
+        open_one(scenario, notes)
+        == f"{REF} opened: a round every 1d, at most 20 rounds, proposed notes. Decide in the web UI.\n{OFF}"
+    )
     found = present(explorations.get(scenario.conn, 1))
     assert (found.question, found.channel, found.status) == (QUESTION, "cli", ExplorationStatus.OPEN)
     assert explorations.sources_of(found) == (explorations.Source("notes", str(notes.resolve())),)
@@ -94,7 +100,10 @@ def test_an_exploration_is_opened_with_its_pace_budget_and_stopping_rule(scenari
         *("--source", f"tickets={notes / 'tickets.md'}", "--every", "12h", "--rounds", "8", "--usd", "2.5"),
         *("--until", "A cause we can fix in a week."),
     )
-    assert said == f"{REF} opened: a round every 12h, at most 8 rounds and $2.50, reading notes, tickets.\n"
+    assert (
+        said == f"{REF} opened: a round every 12h, at most 8 rounds and $2.50, "
+        "proposed notes, tickets. Decide in the web UI.\n"
+    )
     found = present(explorations.get(scenario.conn, 1))
     assert (found.every_minutes, found.max_rounds, found.max_cost_usd) == (720, 8, 2.5)
     assert found.until == "A cause we can fix in a week."
@@ -177,7 +186,8 @@ def test_the_list_says_what_each_has_used_and_marks_a_brief_not_read(scenario: S
     explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, FLAT)
     scenario.time_passes(hours=2)
     assert scenario.operator("exploration", "list").out == (
-        "exploration:2  open  0/20 rounds  $0.00  no brief  2h  A second question, on two lines.\n"
+        "exploration:2  waiting for 1 source decision  0/20 rounds  $0.00  no brief  2h  "
+        "A second question, on two lines.\n"
         f"{REF}  stuck  2/5 rounds  $0.75  v1*  2h  {QUESTION}\n"
     )
     explorations.mark_read(scenario.conn, 1)
@@ -266,7 +276,7 @@ def test_an_exploration_is_shown_with_its_rounds_and_its_advice_answered_or_not(
         "\nDone when:\n"
         "    A cause we can fix in a week.\n"
         "\nSources (1):\n"
-        f"  notes  {notes.resolve()}\n"
+        f"  notes  {notes.resolve()}  accepted\n"
         "\nRounds (3):\n"
         "  round 1  revised  ended 2h ago  made version 1\n"
         "    The cache is rebuilt.\n"

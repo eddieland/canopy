@@ -13,7 +13,17 @@ import pytest
 from canopy.core import conversation, db, exploration_budget, exploration_rounds, explorations, records
 from canopy.core.vocab import ExplorationStatus, RoundOutcome
 from canopy.infra import resources
-from tests.canopy.exploration_helpers import FLAT, NOTES, QUESTION, a_round, a_version, advised, answered, opened
+from tests.canopy.exploration_helpers import (
+    FLAT,
+    NOTES,
+    QUESTION,
+    a_round,
+    a_version,
+    advised,
+    answered,
+    legacy_open,
+    opened,
+)
 from tests.canopy.helpers import in_run, in_tick, journal_at, present
 from tests.conftest import Journals
 
@@ -206,12 +216,14 @@ def test_an_edit_reopens_within_budget_only(conn: sqlite3.Connection, status: Ex
 
 def test_an_open_exploration_keeps_its_schedule_across_the_upgrade(journals: Journals, tmp_path: Path) -> None:
     conn = journal_at(journals, tmp_path, 64)
-    before = opened(conn)
+    before = legacy_open(conn, NOTES)
     last = a_round(conn, 1, cost_usd=0.5)
     a_version(conn, last)
     rounds = explorations.rounds_of(conn, 1)
     db.migrate(conn, resources.migrations_dir())
     assert explorations.every(conn) == [before]
+    [accepted] = explorations.resources(conn, 1)
+    assert (accepted.name, accepted.path, accepted.decided_at) == (NOTES.name, NOTES.path, before.opened_at)
     assert explorations.rounds_of(conn, 1) == rounds
     assert explorations.newest_version(conn, 1) == 1
     assert exploration_rounds.due(conn, datetime.now(UTC)) == []

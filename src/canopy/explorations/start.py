@@ -35,7 +35,7 @@ from canopy.core import (
 )
 from canopy.core.config import PROMPT
 from canopy.core.memory_text import visible
-from canopy.core.vocab import ChoreRunStatus, ExplorationStatus
+from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, SourceState
 from canopy.explorations import sources, texts
 from canopy.infra import lock, logs, procs
 from canopy.runtime import agents, invocation, project_config
@@ -189,21 +189,13 @@ def prepare(
             open, or a round of it runs; or the prompt could not be rendered or written, which closes the round
             `failed`.
     """
-    try:
-        template = command(ctx.config)
-    except NotStarted as e:
-        raise NotStarted(_stuck(ctx, exploration, str(e))) from None
-    desk = sources.desk_of(ctx.state_dir, exploration.id)
-    # Before anything is copied: the runtime would take the checkout as the round's project (TRUST_MODEL T4).
-    checkout = project_config.enclosing_checkout(desk)
-    if checkout is not None:
-        refused = project_config.enclosed_message(desk, checkout, "an exploration's round")
-        raise NotStarted(_stuck(ctx, exploration, refused))
+    proposals = explorations.resources(ctx.conn, exploration.id)
+    desk, template = _checked(ctx, exploration, proposals)
     started_at = db.format_time(now) if now is not None else db.now()
     today = db.parse_time(started_at).date()
     turns = exploration_rounds.turns_of(ctx.conn, exploration.id)
     try:
-        snapshot = sources.snapshot(exploration, desk, version=ctx.config.runtime.version)
+        snapshot = sources.snapshot(proposals, desk, version=ctx.config.runtime.version)
         dates = snapshot.dates(turns, started_at)
         chosen = texts.choose(
             snapshot,
@@ -239,6 +231,7 @@ def prepare(
                 exploration.id,
                 run_id=run_id,
                 tick_id=tick_id,
+                proposals=proposals,
                 sources_json=snapshot.to_json(dates=dates, given=chosen.given, too_large=chosen.too_large),
                 started_at=started_at,
             )
@@ -259,6 +252,26 @@ def prepare(
         sources.clear(desk)
         raise NotStarted(note) from e
     return Prepared(made, run_id, prompt, standing, desk, prompt_path, standing_path)
+
+
+def _checked(
+    ctx: Context,
+    exploration: records.Exploration,
+    proposals: Sequence[records.ExplorationSource],
+) -> tuple[Path, str]:
+    if any(s.state is SourceState.PROPOSED for s in proposals):
+        raise NotStarted("waiting for source decisions")
+    try:
+        template = command(ctx.config)
+    except NotStarted as e:
+        raise NotStarted(_stuck(ctx, exploration, str(e))) from None
+    desk = sources.desk_of(ctx.state_dir, exploration.id)
+    # Before anything is copied: the runtime would take the checkout as the round's project (TRUST_MODEL T4).
+    checkout = project_config.enclosing_checkout(desk)
+    if checkout is not None:
+        refused = project_config.enclosed_message(desk, checkout, "an exploration's round")
+        raise NotStarted(_stuck(ctx, exploration, refused))
+    return desk, template
 
 
 def command(cfg: config.Config) -> str:

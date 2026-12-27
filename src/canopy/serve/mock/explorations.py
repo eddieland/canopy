@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Final
 
 from canopy.core import exploration_brief, exploration_budget, records
 from canopy.core.exploration_brief import Brief
-from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome
+from canopy.core.vocab import ChoreRunStatus, ExplorationSourceKind, ExplorationStatus, RoundOutcome, SourceState
 
 if TYPE_CHECKING:
     import sqlite3
@@ -571,6 +571,20 @@ def _seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], e
         seen_version=e.seen_version,
         seen_at=at(last if e.seen_end else e.rounds[0].started + 15) if e.seen_version else None,
     ).run(conn)
+    for name, path in e.sources.items():
+        records.insert(
+            records.ExplorationSource,
+            exploration_id=e.id,
+            name=name,
+            path=path,
+            kind=ExplorationSourceKind.DIRECTORY,
+            origin="opening",
+            proposer="operator",
+            reason="Named at opening",
+            proposed_at=at(e.opened),
+            state=SourceState.PROPOSED if e.id == NEW else SourceState.ACCEPTED,
+            decided_at=None if e.id == NEW else at(e.opened),
+        ).run(conn)
     messages = [_advise(conn, at, e, n, entry) for n, entry in enumerate(e.advice)]
     version, read = 0, set[tuple[str, str]]()
     for n, entry in enumerate(e.rounds, start=1):

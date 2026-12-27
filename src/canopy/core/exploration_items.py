@@ -37,7 +37,8 @@ ENDED: Final = "exploration_ended"
 #: A source the operator asked to hear about has files past their limit.
 STALE: Final = "exploration_source_stale"
 #: Every reason an exploration raises, each the harness's alone.
-REASONS: Final = frozenset({CHANGED, STUCK, ENDED, STALE})
+DECISIONS: Final = "exploration_sources"
+REASONS: Final = frozenset({CHANGED, STUCK, ENDED, STALE, DECISIONS})
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,10 @@ def items(conn: sqlite3.Connection, *, now: datetime | None = None) -> list[Item
     when = now or db.parse_time(db.now())
     found: list[Item] = []
     for exploration in _standing(conn):
+        if wait := explorations.waiting(conn, exploration.id):
+            ref = _ref(exploration)
+            found.append(Item(ref, DECISIONS, f"{ref} is {wait} in the web UI", exploration.opened_at))
+            continue
         if item := _item(conn, exploration):
             found.append(item)
         if exploration.status in {ExplorationStatus.OPEN, ExplorationStatus.STUCK}:

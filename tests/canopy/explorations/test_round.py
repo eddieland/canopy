@@ -25,6 +25,7 @@ from canopy.runtime import agents
 from tests.canopy.exploration_helpers import (
     QUESTION,
     SOURCE,
+    accept_sources,
     advised,
     brief,
     candidate,
@@ -204,6 +205,7 @@ def test_an_edit_during_a_round_takes_effect_next_round(scenario: Scenario, tmp_
         until="One fix.",
         max_rounds=3,
     )
+    accept_sources(ctx.conn)
     running = start.prepare(ctx, original, tick_id=None)
     ref = "exploration:1"
     said = scenario.operator("exploration", "edit", ref, "--question", "What about weekends?").out

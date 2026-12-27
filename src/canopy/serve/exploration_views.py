@@ -77,7 +77,7 @@ def exploration_detail(ctx: Context, exploration_id: int, now: datetime) -> Expl
         until=lines(found.until) if found.until is not None else None,
         cadence=explorations.cadence(found.every_minutes),
         status_reason=_flat(found.status_reason) if found.status_reason else None,
-        sources=_sources(found, latest, exploration_age.summaries(ctx.conn, exploration_id, latest, now)),
+        sources=_sources(ctx.conn, found, latest, exploration_age.summaries(ctx.conn, exploration_id, latest, now)),
         brief=_brief(ctx.conn, versions[-1], now) if versions else None,
         digest=ExplorationDigest(
             since=digest.since,
@@ -207,6 +207,7 @@ def _advice(
 
 
 def _sources(
+    conn: sqlite3.Connection,
     found: records.Exploration,
     latest: records.ExplorationRound | None,
     summaries: Mapping[str, str],
@@ -214,7 +215,7 @@ def _sources(
     """Return the sources the operator named for `found`, each with what `latest`, its newest round, copied."""
     copied = explorations.snapshot_of(latest)
     shown: list[ExplorationSource] = []
-    for source in explorations.sources_of(found):
+    for source in explorations.resources(conn, found.id):
         copy = copied.get(source.name, {})
         problem = copy.get("problem")
         shown.append(

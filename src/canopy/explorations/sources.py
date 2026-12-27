@@ -25,8 +25,9 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import exploration_brief, explorations, memory_text
+from canopy.core import exploration_brief, memory_text
 from canopy.core.exploration_age import Dates, Files
+from canopy.core.vocab import ExplorationSourceKind, SourceState
 from canopy.runtime import project_config
 
 if TYPE_CHECKING:
@@ -191,8 +192,8 @@ def runs_dir(state_dir: Path, exploration_id: int) -> Path:
     return path
 
 
-def snapshot(exploration: records.Exploration, desk: Path, *, version: Version) -> Snapshot:
-    """Replace `desk`'s copies with a fresh copy of each source `exploration` names, bounded, and hash every file.
+def snapshot(proposals: Sequence[records.ExplorationSource], desk: Path, *, version: Version) -> Snapshot:
+    """Replace `desk`'s copies with a fresh copy of each accepted source, bounded, and hash every file.
 
     The desk is emptied first, whatever it held, no link followed, then made mode 0700: it holds nothing but
     `sources/`, each source's files under its name, mode 0600. A source that is a file is copied under its own name.
@@ -200,7 +201,7 @@ def snapshot(exploration: records.Exploration, desk: Path, *, version: Version) 
     with more entries than the round may still look at, where it is whichever the listing gives first.
 
     Args:
-        exploration: The exploration whose sources to copy.
+        proposals: The resources of the exploration, in proposal order.
         desk: Where its round's agent starts, once the copies are gone.
         version: The runtime's version, which names the files it would read as config or instructions.
 
@@ -219,7 +220,7 @@ def snapshot(exploration: records.Exploration, desk: Path, *, version: Version) 
     root.mkdir(mode=0o700)
     budget = _Budget(version, bytes_left=MAX_ROUND_BYTES, hashed_left=MAX_ROUND_BYTES, entries_left=MAX_ENTRIES)
     copied: list[Copied] = []
-    named = explorations.sources_of(exploration)
+    named = [s for s in proposals if s.state is SourceState.ACCEPTED and s.kind is not ExplorationSourceKind.PAGE]
     for later, source in zip(reversed(range(len(named))), named, strict=True):
         budget.kept = later * (MAX_ROUND_BYTES // _KEPT_FOR_EACH)
         into = root / source.name
@@ -292,9 +293,9 @@ class _Taken:
     skipped: Counter[str] = field(default_factory=Counter)
 
 
-def _copy_source(source: explorations.Source, into: Path, budget: _Budget) -> Copied:
+def _copy_source(source: records.ExplorationSource, into: Path, budget: _Budget) -> Copied:
     taken = _Taken()
-    problem = _copy_root(Path(source.path), into, taken, budget)
+    problem = _copy_root(Path(source.path), into, taken, budget, kind=source.kind)
     return Copied(
         source.name,
         taken.files,
@@ -307,7 +308,14 @@ def _copy_source(source: explorations.Source, into: Path, budget: _Budget) -> Co
     )
 
 
-def _copy_root(path: Path, into: Path, taken: _Taken, budget: _Budget) -> str | None:  # noqa: PLR0911  (a reason each)
+def _copy_root(  # noqa: PLR0911  (a reason each)
+    path: Path,
+    into: Path,
+    taken: _Taken,
+    budget: _Budget,
+    *,
+    kind: ExplorationSourceKind,
+) -> str | None:
     """Copy the source at `path`, a file or a directory, into `into`.
 
     Returns:
@@ -325,6 +333,8 @@ def _copy_root(path: Path, into: Path, taken: _Taken, budget: _Budget) -> str | 
     if os.path.realpath(path) != str(path):
         # Likewise a directory on the way to it: a pull can turn one in a clone into a link to anywhere.
         return "a directory on the way to it is a link, which canopy does not follow"
+    if stat.S_ISDIR(found.st_mode) != (kind is ExplorationSourceKind.DIRECTORY):
+        return "the source changed kind"
     if stat.S_ISREG(found.st_mode):
         try:
             parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)

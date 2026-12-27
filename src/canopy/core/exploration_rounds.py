@@ -21,7 +21,7 @@ from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from canopy.core.exploration_brief import Brief
     from canopy.core.exploration_result import Report, Standing
@@ -182,6 +182,7 @@ def asked_after(conn: sqlite3.Connection, since: str) -> bool:
         if _due_at(conn, waiting) is None:
             asked = [
                 waiting.opened_at,
+                *(s.decided_at for s in explorations.resources(conn, waiting.id) if s.decided_at),
                 waiting.status_at,
                 *(m.at for m in explorations.pending_advice(conn, waiting.id)),
             ]
@@ -204,6 +205,7 @@ def begin(
     *,
     run_id: int,
     tick_id: int | None,
+    proposals: Sequence[records.ExplorationSource],
     sources_json: str,
     started_at: str,
 ) -> tuple[records.Exploration, records.ExplorationRound]:
@@ -222,6 +224,10 @@ def begin(
         exploration = explorations.get(conn, exploration_id)
         if exploration is None or exploration.status is not ExplorationStatus.OPEN:
             raise NotStarted(f"{explorations.PREFIX}{exploration_id} is not open")
+        if proposals != explorations.resources(conn, exploration_id):
+            raise NotStarted("sources changed during preparation")
+        if reason := explorations.waiting(conn, exploration_id):
+            raise NotStarted(reason)
         if explorations.running_round(conn, exploration_id) is not None:
             raise NotStarted(f"a round of {explorations.PREFIX}{exploration_id} is running")
         last = explorations.latest_round(conn, exploration_id)
@@ -384,7 +390,7 @@ def _waiting(conn: sqlite3.Connection) -> list[records.Exploration]:
         "AND r.outcome IS NULL)",
         ExplorationStatus.OPEN,
     )
-    return query.order_by("id").all(conn)
+    return [e for e in query.order_by("id").all(conn) if not explorations.waiting(conn, e.id)]
 
 
 def _due_at(conn: sqlite3.Connection, exploration: records.Exploration) -> datetime | None:
@@ -393,7 +399,7 @@ def _due_at(conn: sqlite3.Connection, exploration: records.Exploration) -> datet
     Due at once if no round has started or the operator has advised or edited since the last start.
     """
     last = explorations.latest_round(conn, exploration.id)
-    if last is None or explorations.change_after(conn, exploration.id, last.n) is not None:
+    if last is None or explorations.new_input(conn, exploration.id, last.n):
         return None
     seen = last.message_id or 0
     if any(m.id > seen for m in explorations.pending_advice(conn, exploration.id)):
@@ -494,7 +500,7 @@ def _stand(conn: sqlite3.Connection, found: records.ExplorationRound, outcome: R
     if exploration is None or exploration.status is not ExplorationStatus.OPEN:
         return
     # A round on the old wording keeps its result and costs a round, but cannot end work on the new question.
-    if explorations.change_after(conn, exploration_id, found.n) is None:
+    if not explorations.new_input(conn, exploration_id, found.n):
         if outcome is RoundOutcome.DONE:
             explorations.set_status(
                 conn,

@@ -12,7 +12,7 @@ from typing import ClassVar, LiteralString
 from canopy.core.orm import Row
 
 # Imported for real, not under TYPE_CHECKING: `typing.get_type_hints` resolves a row type's fields when it is read.
-from canopy.core.vocab import Confidence, ExplorationStatus, RoundOutcome
+from canopy.core.vocab import Confidence, ExplorationSourceKind, ExplorationStatus, RoundOutcome, SourceState
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,28 @@ class Exploration(Row):
     seen_version: int
     #: When they last read it, or found there was none to read; None until they looked.
     seen_at: str | None
+
+
+@dataclass(frozen=True)
+class ExplorationSource(Row):
+    """A resource and its one decision, with provenance independent of its round snapshots."""
+
+    TABLE: ClassVar[LiteralString] = "exploration_sources"
+
+    id: int
+    exploration_id: int
+    name: str
+    kind: ExplorationSourceKind
+    path: str
+    origin: str
+    proposer: str
+    reason: str
+    proposed_at: str
+    state: SourceState
+    decided_at: str | None
+    after_round: int | None
+    fetched_at: str | None
+    sha256: str | None
 
 
 @dataclass(frozen=True)

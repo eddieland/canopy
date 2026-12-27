@@ -9,6 +9,7 @@ from canopy.loop import attention
 from tests.canopy.exploration_helpers import (
     FLAT,
     QUESTION,
+    accept_sources,
     adopted,
     brief,
     candidate,
@@ -120,6 +121,7 @@ def test_a_source_ages_over_weeks_and_only_the_operator_s_words_reach_a_sink(
     path = "planted-name.md"
     source = sourced(tmp_path, {path: "planted file"})
     scenario.operator("exploration", "open", QUESTION, "--source", f"docs={source.path}", "--fresh", "docs=30d")
+    accept_sources(scenario.conn)
     cited = evidence("planted evidence", path)
     ideas = [
         candidate("first", against=[cited]),
@@ -173,6 +175,7 @@ def test_reminders_of_two_sources_are_independent(scenario: Scenario, tmp_path: 
     docs = sourced(tmp_path, {"one": "notes"})
     logs = sourced(tmp_path, {"two": "logs"}, name="logs")
     explorations.open_(ctx.conn, QUESTION, sources=[docs, logs], fresh=["docs=3d", "logs=5d"])
+    accept_sources(ctx.conn)
     run_round(ctx, 1, report("unchanged"))
     scenario.time_passes(hours=7 * 24)
     scenario.tick()

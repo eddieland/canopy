@@ -22,12 +22,12 @@ import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import timedelta
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, db, exploration_budget, memory_text, records
 from canopy.core.conversation import Refused
-from canopy.core.vocab import ExplorationStatus
+from canopy.core.vocab import ExplorationSourceKind, ExplorationStatus, SourceState
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -67,6 +67,7 @@ class Source:
     name: str
     #: Where it is on the operator's machine, an absolute path.
     path: str
+    kind: ExplorationSourceKind | None = None
 
 
 def open_(
@@ -136,6 +137,8 @@ def open_(
         found = get(conn, int(insert.run(conn).lastrowid or 0))
         if found is None:
             raise sqlite3.DatabaseError("the exploration's row was not recorded")
+        for source in sources:
+            _record(conn, found.id, source, origin="opening", proposer="operator", reason="Named at opening")
         if fresh:
             set_fresh(conn, found.id, fresh)
     return found
@@ -214,6 +217,113 @@ def sources_of(exploration: records.Exploration) -> tuple[Source, ...]:
     return tuple(Source(str(s["name"]), str(s["path"])) for s in json.loads(exploration.sources_json))
 
 
+def resources(conn: sqlite3.Connection, exploration_id: int) -> list[records.ExplorationSource]:
+    """Return all proposals in order, including those the operator declined."""
+    return (
+        records.select(records.ExplorationSource).where("exploration_id = ?", exploration_id).order_by("id").all(conn)
+    )
+
+
+def waiting(conn: sqlite3.Connection, exploration_id: int) -> str | None:
+    """Return a count safe to show on the attention list while a source needs a decision."""
+    count = (
+        records.select(records.ExplorationSource)
+        .where(
+            "exploration_id = ? AND state = ?",
+            exploration_id,
+            SourceState.PROPOSED,
+        )
+        .count(conn)
+    )
+    if not count:
+        return None
+    return f"waiting for {count} source decision{'s' if count != 1 else ''}"
+
+
+def propose(conn: sqlite3.Connection, exploration_id: int, source: Source, *, reason: str) -> records.ExplorationSource:
+    """Propose one additional resource from the operator's shell.
+
+    Returns:
+        The undecided proposal.
+
+    Raises:
+        Refused: inside a run, for a stopped or missing exploration, or for an invalid proposal.
+    """
+    conversation.check_operator()
+    with db.transaction(conn):
+        return _record(conn, exploration_id, source, origin="added", proposer="operator", reason=reason)
+
+
+def _record(
+    conn: sqlite3.Connection,
+    exploration_id: int,
+    source: Source,
+    *,
+    origin: str,
+    proposer: str,
+    reason: str,
+) -> records.ExplorationSource:
+    if _known(conn, exploration_id).status is ExplorationStatus.STOPPED:
+        raise Refused("stopped", "a stopped exploration takes no sources")
+    prior = resources(conn, exploration_id)
+    _check_sources([source])
+    if len(prior) >= MAX_SOURCES or any(s.name == source.name for s in prior):
+        raise Refused("bad_source", f"give at most {MAX_SOURCES} sources, each with a distinct name")
+    kind = source.kind
+    if kind is None:
+        kind = ExplorationSourceKind.DIRECTORY if Path(source.path).is_dir() else ExplorationSourceKind.FILE
+    [made] = records.insert(
+        records.ExplorationSource,
+        exploration_id=exploration_id,
+        name=source.name,
+        kind=kind,
+        path=source.path,
+        origin=origin,
+        proposer=proposer,
+        reason=_text(reason, 400, "bad_source", "a reason"),
+        proposed_at=db.now(),
+        state=SourceState.PROPOSED,
+    ).returned(conn)
+    return made
+
+
+def decide(conn: sqlite3.Connection, exploration_id: int, source_id: int, *, accept: bool) -> None:
+    """Record the signed-in web operator's decision once. A running round keeps its snapshot.
+
+    Raises:
+        Refused: inside a tick or run, on a stopped exploration or for a stale or unknown proposal.
+    """
+    conversation.check_operator()
+    with db.transaction(conn):
+        found = _known(conn, exploration_id)
+        if found.status is ExplorationStatus.STOPPED:
+            raise Refused("stopped", "a stopped exploration takes no decisions")
+        last = latest_round(conn, exploration_id)
+        changed = (
+            records.update(records.ExplorationSource)
+            .set(
+                state=SourceState.ACCEPTED if accept else SourceState.REJECTED,
+                decided_at=db.now(),
+                after_round=(last.n if last else 0) if accept else None,
+            )
+            .where("id = ? AND exploration_id = ? AND state = ?", source_id, exploration_id, SourceState.PROPOSED)
+        )
+        if not changed.run(conn).rowcount:
+            raise Refused("not_proposed", "this source is no longer waiting for a decision")
+        if accept and found.status in (ExplorationStatus.STUCK, ExplorationStatus.DONE):
+            over = exploration_budget.over_budget(found, exploration_budget.spent(conn, exploration_id))
+            set_status(conn, exploration_id, ExplorationStatus.SPENT if over else ExplorationStatus.OPEN, over)
+
+
+def new_input(conn: sqlite3.Connection, exploration_id: int, n: int) -> bool:
+    """Return whether the operator supplied new input after round n started."""
+    return change_after(conn, exploration_id, n) is not None or records.select(records.ExplorationSource).where(
+        "exploration_id = ? AND after_round = ?",
+        exploration_id,
+        n,
+    ).exists(conn)
+
+
 def set_fresh(
     conn: sqlite3.Connection,
     exploration_id: int,
@@ -230,7 +340,7 @@ def set_fresh(
     conversation.check_operator()
     with db.transaction(conn):
         found = _known(conn, exploration_id)
-        names = {s.name for s in sources_of(found)}
+        names = {s.name for s in resources(conn, found.id)}
         seen: set[str] = set()
         now = db.now()
         for setting in settings:
@@ -546,7 +656,10 @@ def _check_sources(sources: Sequence[Source]) -> None:
                 "bad_source",
                 f"the path of source {source.name!r} is not plain text of at most {MAX_PATH} characters",
             )
-        if not PurePath(source.path).is_absolute():
+        if source.kind is ExplorationSourceKind.PAGE:
+            if not source.path.startswith("https://"):
+                raise Refused("bad_source", "a page needs an HTTPS address")
+        elif not PurePath(source.path).is_absolute() or ".." in PurePath(source.path).parts:
             raise Refused("bad_source", f"the path of source {source.name!r} is not absolute: {source.path!r}")
 
 

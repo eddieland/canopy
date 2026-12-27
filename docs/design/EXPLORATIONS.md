@@ -21,8 +21,8 @@ answer. Like a task it is private (§22): nothing of it touches the tracker.
 ### Opening
 
 The operator opens one with its question and its sources, and may set the time between rounds, a budget in rounds
-and in dollars, and a stopping rule in words; `exploration:N` names it afterwards (D075). The opening is the
-authorization, as a task's submission is: only the operator's channels write it, refused inside a tick or any
+and in dollars, and a stopping rule in words; `exploration:N` names it afterwards (D075). Opening authorizes the work.
+Only the operator's channels write it, refused inside a tick or any
 agent's run (TRUST_MODEL T1), and the same holds for advice, a change of budget, a stop, and the mark that the
 operator read the brief. Only the operator's shell opens one or changes its question or stopping rule. The
 question, the stopping rule, and the advice are the operator's instructions; everything a round reads, and
@@ -47,9 +47,16 @@ and closed by reconcile when its process dies. Its agent is its own, `canopy-exp
 T6). Rejected: a run table of the rounds' own, a member of every closed list of run tables for a lifecycle the chore's
 run already has.
 
-A **source**, in stage 1, is a file or a directory the operator names. Before each round canopy copies each one,
-within bounds, into that directory, records what it copied by content, puts the copies' text into the round's message,
-marked as somebody else's, and removes them before the agent starts. One message holds only so much text, so canopy
+A **source** names a file, directory or HTTPS address, its origin, proposer and reason. There are eight slots,
+including rejected proposals, so a name in a citation always means the same thing. Even opening sources start
+undecided. Earlier openings retain their authorization. One pending proposal holds every new round. Attention
+says how many decisions wait and reveals nothing of the sources. A round already started finishes on its own
+snapshot. A Yes counts as an edit for scheduling and a concurrent result cannot conclude the new work.
+
+Before each round canopy copies each accepted local source,
+up to 400 files apiece, 512 KiB each and 16 MiB in all, into that directory, records what it copied by content,
+puts the copies' text into the round's message,
+marked as somebody else's, and removes them before the agent starts. One message holds 256 KiB of source text, so canopy
 gives a round whole files, those earlier rounds used least and then those that waited longest first, and names or counts
 for it every file it was not given: a cut never reads as the whole, and a source larger than one round is read over
 several. Rejected: a tool that returns the copies by name, a second tool for the agent to be steered through, until one

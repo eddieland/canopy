@@ -396,6 +396,9 @@ Controls:
   Its residual holds here too, so an agent the operator lets call it unasked can stop an exploration, or
   advise one as the operator, which opens it again within its budget. An exploration never reaches the overseer, so
   no tracker or PR text reaches one through it.
+  Every new source, including one named at opening, needs an individual decision. Only accepted sources reach
+  the copier. The scheduler and the transaction starting a round both refuse it while proposals wait. A source
+  accepted during a round is an edit for scheduling. Existing explorations retain their authorized paths.
   Everything a round reads is data, and its prompt says so: the sources, which hold whatever anyone wrote into the
   files the operator named; the brief; and what earlier rounds reported. A source can steer a round, and a steered
   round can write what it likes into the brief, within its rules, where later rounds and the operator read it: the
@@ -1592,7 +1595,8 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
 - Run a chore more often than its `every_minutes`, or more than `capacity.max_chores` chore runs at once, but for a
   try the operator starts from the shell or the web UI (DESIGN §19).
 - Start an exploration's round past its budget, beyond `capacity.max_explorations` rounds at once, or sooner than its
-  time between rounds unless the operator advised or edited it since; or open, edit, advise, reopen, or raise its
+  time between rounds unless the operator advised or edited it since (a source Yes counts as an edit), or
+  open, edit, advise, reopen, or raise its
   budget on any word but the operator's (DESIGN §47).
 - Listen on a wildcard or public address, or serve journal data or take the operator's input without the operator's
   listener secret (T8). The web UI's own files, which hold no data, are served to sign in.
