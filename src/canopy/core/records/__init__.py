@@ -182,6 +182,8 @@ from canopy.core.records.runs import (
 )
 from canopy.core.records.tasks import (
     Task,
+    TaskCheckIn,
+    TaskCheckInEdit,
     TaskRun,
     TaskTicket,
 )
@@ -335,6 +337,8 @@ __all__ = [
     "SplitChild",
     "Start",
     "Task",
+    "TaskCheckIn",
+    "TaskCheckInEdit",
     "TaskRun",
     "TaskTicket",
     "Tick",

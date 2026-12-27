@@ -938,3 +938,16 @@ class Confidence(StrEnum):
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"
+
+
+class CheckInStatus(StrEnum):
+    """A task's one check-in, from submission until it is used or retired (DESIGN §50)."""
+
+    ALLOWED = "allowed"
+    PENDING = "pending"
+    CLAIMED = "claimed"
+    FINISHED = "finished"
+    REFUSED = "refused"
+    CANCELLED = "cancelled"
+    SUPERSEDED = "superseded"
+    STOPPED = "stopped"

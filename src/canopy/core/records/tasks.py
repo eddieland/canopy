@@ -13,6 +13,7 @@ from canopy.core.orm import Row
 # Imported for real, not under TYPE_CHECKING: `typing.get_type_hints` resolves a row type's fields when it is
 # read.
 from canopy.core.vocab import (
+    CheckInStatus,
     PoolKind,
     RunStatus,
 )
@@ -125,3 +126,38 @@ class TaskTicket(Row):
     #: The ticket's key, as the result spelled it: the tracker's, which canopy works only once it is authorized.
     key: str
     at: str
+
+
+@dataclass(frozen=True)
+class TaskCheckIn(Row):
+    """A task's authorization and the remainder of its first run's budget (DESIGN §50)."""
+
+    TABLE: ClassVar[LiteralString] = "task_check_ins"
+
+    task_id: int
+    status: CheckInStatus
+    changed_at: str
+    parent_id: int | None
+    child_id: int | None
+    due_at: str | None
+    expires_at: str | None
+    active_seconds: int | None
+    setup_seconds: int | None
+    reason: str | None
+    intent: str | None
+    checkpoint_json: str | None
+    session_note: str | None
+    blocker: str | None
+
+
+@dataclass(frozen=True)
+class TaskCheckInEdit(Row):
+    """An operator edit and the deadline it replaced (DESIGN §50)."""
+
+    TABLE: ClassVar[LiteralString] = "task_check_in_edits"
+
+    id: int
+    task_id: int
+    action: str
+    at: str
+    previous: str
