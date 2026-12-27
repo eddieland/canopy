@@ -97,6 +97,20 @@ def test_migrate_applies_once_and_records(tmp_path: Path, journals: Journals) ->
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
 
+def test_a_journal_at_0069_without_0066_applies_only_the_missing_migration(tmp_path: Path, journals: Journals) -> None:
+    migrations = shipped_through(tmp_path / "migrations", 69)
+    # The decided-sources release shipped 0067 through 0069 while the independent 0066 was still in review.
+    earlier = [m for m in db.discover(migrations) if m.version != 66]
+    conn = fresh(journals, tmp_path)
+    with mock.patch.object(db, "discover", autospec=True, return_value=earlier):
+        db.migrate(conn, migrations)
+    assert db.schema_version(conn) == 69
+    assert "task_check_ins" not in tables(conn)
+    assert db.migrate(conn, migrations) == [66]
+    assert {"task_check_ins", "task_check_in_edits"} <= set(tables(conn))
+    assert db.migrate(conn, migrations) == []
+
+
 def test_each_migration_keeps_every_row_and_value_it_finds(tmp_path: Path, journals: Journals) -> None:
     """Applied one at a time to a journal with a row in every table, no migration loses a row, a column, or a value.
 
