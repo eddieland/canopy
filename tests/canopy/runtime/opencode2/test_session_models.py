@@ -272,3 +272,43 @@ def test_a_sandboxed_runs_session_is_read_from_its_roles_database(data_home: Pat
         runtime_version="2.1.4",
         compactions=1,
     )
+
+
+def test_two_real_launches_keep_the_same_session_and_only_their_own_priced_replies() -> None:
+    # OpenCode 2.6.7 standalone, a local Messages provider, a normalized directory and shortened user turns.
+    # Reopening through the actual result server, request three included "Baseline 91 recorded".
+    first = (RECORDED.parent / "task1.jsonl").read_text()
+    second = (RECORDED.parent / "task2.jsonl").read_text()
+    history = (RECORDED.parent / "task1.json").read_text()
+    both = (RECORDED.parent / "task2.json").read_text()
+    session = json.loads(history)["info"]["id"]
+    project = json.loads(history)["info"]["projectID"]
+
+    def portion(printed: str, events: str, previous: tuple[str, ...] = ()) -> SessionModels | None:
+        return session_models.segment(
+            runner(printed),
+            cwd=Path("/ws/task"),
+            private={"OPENCODE_DB": "/ws/store/task.db"},
+            session_id=session,
+            project=project,
+            stdout=events,
+            model="lab/sonnet",
+            prompt=json.loads(both if previous else history)["messages"][-4]["text"],
+            previous=previous,
+        )
+
+    parent = portion(history, first)
+    assert parent is not None
+    child = portion(both, second, tuple(parent.replies))
+    assert child is not None
+    assert not set(parent.replies).intersection(child.replies)
+    assert child.models == parent.models == (ModelUse("lab/sonnet", 2, 0.00630),)
+    assert sum(m.cost_usd for m in [*parent.models, *child.models]) == pytest.approx(0.01260)
+    assert portion(both, first) is None
+    assert portion(history, first.rsplit("\n", 2)[0]) is None
+    assert portion(history, first.replace('"cost":0.00315,', "")) is None
+    assert portion(history.replace('"cost": 0.00315,', ""), first) is None
+    assert portion(history.replace(session, "ses_other"), first) is None
+    assert portion(history.replace(project, "other"), first) is None
+    assert portion(history.replace("/ws/task", "/ws/elsewhere"), first) is None
+    assert portion(both, second) is None

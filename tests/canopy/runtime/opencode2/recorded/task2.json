@@ -1,0 +1,266 @@
+{
+  "info": {
+    "id": "ses_d467b11c1ffeFCTGJnQnxehxPb",
+    "projectID": "e4542c06dadb024cb8efdacb3e8ce7816e757971",
+    "agent": "canopy-worker-private",
+    "cost": 0.0126,
+    "tokens": {
+      "input": 4000,
+      "output": 40,
+      "reasoning": 0,
+      "cache": {
+        "read": 0,
+        "write": 0
+      }
+    },
+    "outcome": "succeeded",
+    "time": {
+      "created": 1798408826563,
+      "updated": 1798408838685,
+      "busy": 1798408838187,
+      "idle": 1798408838713
+    },
+    "title": "task:1",
+    "location": {
+      "directory": "/ws/task"
+    }
+  },
+  "messages": [
+    {
+      "id": "msg_2b984ef25001Km73XYBDWxHJX3",
+      "time": {
+        "created": 1798408829567
+      },
+      "text": "Compare rollout 91.",
+      "files": [],
+      "type": "user"
+    },
+    {
+      "id": "msg_2b984fa97001XSyywE7zzVi53f",
+      "time": {
+        "created": 1798408829616,
+        "firstToken": 1798408829825,
+        "streamed": 1798408829850,
+        "completed": 1798408829930
+      },
+      "type": "assistant",
+      "agent": "canopy-worker-private",
+      "model": {
+        "id": "sonnet",
+        "providerID": "lab"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "toolu_1",
+          "name": "canopy_run_result",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "status": "waiting",
+              "summary": "Rollout 91 is running",
+              "check_in": {
+                "by": "2026-12-27T23:00:29.639Z",
+                "next": "Compare."
+              }
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Taken as your result when your run ends; a later call replaces it. End your run now."
+              }
+            ],
+            "metadata": {
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1798408829832,
+            "ran": 1798408829842,
+            "completed": 1798408829882
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        "end": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        "files": []
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_use",
+      "cost": 0.00315,
+      "tokens": {
+        "input": 1000,
+        "output": 10,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2b984fc10001JaMi0nNFU2gztj",
+      "time": {
+        "created": 1798408829982,
+        "firstToken": 1798408830093,
+        "streamed": 1798408830122,
+        "completed": 1798408830162
+      },
+      "type": "assistant",
+      "agent": "canopy-worker-private",
+      "model": {
+        "id": "sonnet",
+        "providerID": "lab"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Baseline 91 recorded"
+        }
+      ],
+      "snapshot": {
+        "start": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        "end": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        "files": []
+      },
+      "finish": "stop",
+      "rawFinish": "end_turn",
+      "cost": 0.00315,
+      "tokens": {
+        "input": 1000,
+        "output": 10,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2b984fcec001BIZZbjYPBb5aOD",
+      "time": {
+        "created": 1798408830188
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "msg_2b9850f9f001CE5727K3Ce0njr",
+      "time": {
+        "created": 1798408838255
+      },
+      "text": "Continue task:1 in /ws/task, on agent/task/1 against main.",
+      "files": [],
+      "type": "user"
+    },
+    {
+      "id": "msg_2b9851c90001ah3p8AChtz3NJS",
+      "time": {
+        "created": 1798408838316,
+        "firstToken": 1798408838444,
+        "streamed": 1798408838462,
+        "completed": 1798408838524
+      },
+      "type": "assistant",
+      "agent": "canopy-worker-private",
+      "model": {
+        "id": "sonnet",
+        "providerID": "lab"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "toolu_3",
+          "name": "canopy_run_result",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "status": "done",
+              "summary": "Compared."
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Taken as your result when your run ends; a later call replaces it. End your run now."
+              }
+            ],
+            "metadata": {
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1798408838449,
+            "ran": 1798408838456,
+            "completed": 1798408838482
+          }
+        }
+      ],
+      "snapshot": {
+        "start": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        "end": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        "files": []
+      },
+      "finish": "tool-calls",
+      "rawFinish": "tool_use",
+      "cost": 0.00315,
+      "tokens": {
+        "input": 1000,
+        "output": 10,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2b9851dac001d7GOwoiYaheBEs",
+      "time": {
+        "created": 1798408838579,
+        "firstToken": 1798408838644,
+        "streamed": 1798408838658,
+        "completed": 1798408838685
+      },
+      "type": "assistant",
+      "agent": "canopy-worker-private",
+      "model": {
+        "id": "sonnet",
+        "providerID": "lab"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Comparison complete"
+        }
+      ],
+      "snapshot": {
+        "start": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        "end": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        "files": []
+      },
+      "finish": "stop",
+      "rawFinish": "end_turn",
+      "cost": 0.00315,
+      "tokens": {
+        "input": 1000,
+        "output": 10,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2b9851e39001971wUSJPxkyxMu",
+      "time": {
+        "created": 1798408838713
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    }
+  ]
+}
