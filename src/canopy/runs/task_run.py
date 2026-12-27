@@ -56,6 +56,7 @@ from canopy.infra import lock, logs, procs, stopping
 from canopy.runs import (
     attachments,
     changes,
+    check_in_result,
     checklist_pushes,
     checkpoint,
     ending,
@@ -142,7 +143,12 @@ CONTRACT: Final = run_result.Contract(
     "task",
     f"Report how the task ended, and what your message from canopy asked you to report with it. {run_result.REPORTING}",
     Report,
-    {follow_ups.GROUP: follow_ups.TaskGroup, checklist_answers.GROUP: checklist_answers.Group},
+    {
+        follow_ups.GROUP: follow_ups.TaskGroup,
+        checklist_answers.GROUP: checklist_answers.Group,
+        check_in_result.GROUP: check_in_result.Group,
+    },
+    check=check_in_result.check,
 )
 
 
