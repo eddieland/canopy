@@ -48,6 +48,7 @@ Each in its own PRs, in order, and each used before the next is built.
     `list`, `brief`, and `budget`; and `canopy show`, `reply`, and `stop` on `exploration:N`.
   - Shell-only `edit` changes the question or stopping rule in place. Show dates every wording. Like advice, an
     edit makes the next round due within budget, with the old wording as context and the same brief rules.
+    The help for `open` explains the cost of advice and `reply` names the round it brings forward.
   - A source is a file or a directory of plain text. canopy copies each, bounded, into the exploration's
     directory before a round, puts the copies' text into the round's message, within a bound, marked as somebody
     else's, removes the copies, and keeps what was read by content.

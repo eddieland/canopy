@@ -74,7 +74,8 @@ revision to a few rules: evidence cites a file a round actually read, a candidat
 with a reason, and a dead end never comes back under its old name. Read it as a model's reading of your files, which
 is what it is. **Earlier versions** fold beneath it; each loads when you open it.
 
-**Advice** is how you steer. Write it in the box and the next round reads it and has to answer it; the answer appears
+**Advice** makes the next round due now or as soon as the running round ends. It skips the interval and counts
+against your budget. Write it in the box and the next round has to answer it. The answer appears
 under your words, and until then it says *not answered yet*. Advice opens a stuck or done exploration again. A stopped
 one takes none. **Stop** is under the box and asks once more, since nothing undoes it; a round that's running
 finishes.

@@ -397,6 +397,27 @@ def test_showing_an_exploration_says_what_changed_since_the_version_last_read(sc
 
 # Advising
 
+COST: Final = "That round skips the 1d interval, answers your advice and counts against the budget.\n"
+
+
+def test_open_explains_what_advice_costs(scenario: Scenario) -> None:
+    help_text = " ".join(scenario.operator("exploration", "open", "--help").out.split())
+    assert "canopy reply exploration:N TEXT" in help_text
+    assert "due now, or after the running round, without waiting for the --every interval" in help_text
+    assert "counts against the budget" in help_text
+
+
+def test_advice_names_the_round_and_the_interval_it_skips(scenario: Scenario, notes: Path) -> None:
+    open_one(scenario, notes, "--every", "12h", "--rounds", "8")
+    a_round(scenario.conn, 1)
+    a_round(scenario.conn, 1)
+    said = scenario.operator("reply", REF, ADVICE).out
+    assert said.endswith(
+        "Round 3 of 8 is due now.\n"
+        f"That round skips the 12h interval, answers your advice and counts against the budget.\n{OFF}",
+    )
+    assert len(explorations.rounds_of(scenario.conn, 1)) == 2
+
 
 def _advise(scenario: Scenario, text: str = ADVICE) -> int:
     scenario.operator("reply", REF, text)
@@ -410,12 +431,12 @@ def test_a_reply_is_advice_the_next_round_reads(scenario: Scenario, notes: Path)
     explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, FLAT)
     said = scenario.operator("reply", REF, ADVICE).out
     message = a_message(scenario)
-    assert said == f"Recorded message {message} on {REF}.\nIts next round reads and answers it.\n"
+    assert said == f"Recorded message {message} on {REF}.\nRound 1 of 20 is due now.\n{COST}"
     assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.OPEN
     assert [m.body for m in explorations.pending_advice(scenario.conn, 1)] == [ADVICE]
     again = scenario.operator("reply", REF, ADVICE).out
     assert again == (
-        f"Message {message} on {REF} already says this; nothing new recorded.\nIts next round reads and answers it.\n"
+        f"Message {message} on {REF} already says this; nothing new recorded.\nRound 1 of 20 is due now.\n{COST}"
     )
     assert [m.id for m in explorations.pending_advice(scenario.conn, 1)] == [message]
 
@@ -433,7 +454,7 @@ def test_the_same_reply_after_a_round_is_new_advice_and_opens_a_stuck_exploratio
     said = scenario.operator("reply", REF, "Keep going.").out
     second = a_message(scenario)
     assert second != first
-    assert said == f"Recorded message {second} on {REF}.\nIts next round reads and answers it.\n"
+    assert said == f"Recorded message {second} on {REF}.\nRound 2 of 20 is due now.\n{COST}"
     assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.OPEN
     assert [m.id for m in explorations.pending_advice(scenario.conn, 1)] == [second]
 
@@ -447,7 +468,8 @@ def test_a_reply_to_a_stuck_exploration_past_its_budget_promises_no_round(scenar
     said = scenario.operator("reply", REF, ADVICE).out
     assert said == (
         f"Recorded message {a_message(scenario)} on {REF}.\n"
-        f"Its budget is spent, so your advice waits: `canopy exploration budget {REF}` gives it more.\n"
+        "Budget spent — 1 of 1 rounds, $0.00 (0 of its rounds reported a cost). "
+        f"Your advice waits until you raise it with `canopy exploration budget {REF}`.\n"
     )
     found = present(explorations.get(scenario.conn, 1))
     assert (found.status, found.status_reason) == (
@@ -460,7 +482,23 @@ def test_a_reply_while_a_round_runs_waits_for_the_round_after_it(scenario: Scena
     open_one(scenario, notes)
     a_round(scenario.conn, 1, outcome=None)
     said = scenario.operator("reply", REF, ADVICE).out
-    assert said.endswith(f"Round 1 is running and started without it; the round after it reads and answers it.\n{OFF}")
+    assert said.endswith(
+        f"Round 1 is running. If the exploration stays open, round 2 of 20 is due when it finishes.\n{COST}{OFF}",
+    )
+
+
+def test_advice_during_the_last_round_or_at_the_dollar_limit_promises_no_more(scenario: Scenario, notes: Path) -> None:
+    open_one(scenario, notes, "--rounds", "1")
+    a_round(scenario.conn, 1, outcome=None)
+    said = scenario.operator("reply", REF, ADVICE).out
+    assert "Budget spent — 1 of 1 rounds" in said
+    assert "is due" not in said
+    open_one(scenario, notes, "--usd", "1")
+    a_round(scenario.conn, 2, cost_usd=1.25)
+    dollars = scenario.operator("reply", "exploration:2", ADVICE).out
+    assert "$1.25 of $1.00" in dollars
+    assert "is due" not in dollars
+    assert "Your advice waits" in dollars
 
 
 def test_a_reply_to_a_spent_exploration_says_the_advice_waits_for_a_budget(scenario: Scenario, notes: Path) -> None:
@@ -469,7 +507,8 @@ def test_a_reply_to_a_spent_exploration_says_the_advice_waits_for_a_budget(scena
     explorations.set_status(scenario.conn, 1, ExplorationStatus.SPENT, "it has run 1 of the 1 rounds its budget allows")
     said = scenario.operator("reply", REF, ADVICE).out
     assert said.endswith(
-        f"Its budget is spent, so your advice waits: `canopy exploration budget {REF}` gives it more.\n",
+        "Budget spent — 1 of 1 rounds, $0.00 (0 of its rounds reported a cost). "
+        f"Your advice waits until you raise it with `canopy exploration budget {REF}`.\n",
     )
     assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.SPENT
 

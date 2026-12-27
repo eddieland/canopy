@@ -94,8 +94,10 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
 
     Each round reads the sources as data, tries to refute its own leading idea, and revises a brief: what it thinks
     now, the candidates with the evidence for and against each, the open questions, and the dead ends. It writes
-    nothing but that brief. `canopy reply exploration:N TEXT` is your advice, which the next round answers; `canopy
-    show exploration:N` shows where it stands, and `canopy stop exploration:N` ends it.
+    nothing but that brief. `canopy show exploration:N` shows where it stands, and `canopy stop exploration:N` ends it.
+
+    Advice (`canopy reply exploration:N TEXT`) makes the next round due now, or after the running round,
+    without waiting for the --every interval. That round answers your advice and counts against the budget.
     """
     try:
         # Before stdin is read: inside a run, it would wait on whatever the agent left open.
@@ -340,23 +342,32 @@ def replied(ctx: Context, exploration_id: int) -> None:
 
     It promises a round only to one that is open and within its budget, whatever the reply recorded.
     """
-    found = explorations.get(ctx.conn, exploration_id)
-    if found is None:
-        return
-    used = exploration_budget.spent(ctx.conn, found.id)
+    with db.read_snapshot(ctx.conn):
+        found = explorations.get(ctx.conn, exploration_id)
+        if found is None:
+            return
+        used = exploration_budget.spent(ctx.conn, found.id)
+        running = explorations.running_round(ctx.conn, found.id)
     if found.status is ExplorationStatus.SPENT or exploration_budget.over_budget(found, used) is not None:
         click.echo(
-            f"Its budget is spent, so your advice waits: `canopy exploration budget {_ref(found.id)}` gives it more.",
+            f"Budget spent — {_budget(found, used)}. Your advice waits until you raise it with "
+            f"`canopy exploration budget {_ref(found.id)}`.",
         )
         return
     if found.status is not ExplorationStatus.OPEN:
         # Stuck or done still: a reply opens either again, but for a submission sent again once a round answered it.
         return
-    running = explorations.running_round(ctx.conn, found.id)
-    if running is not None:
-        click.echo(f"Round {running.n} is running and started without it; the round after it reads and answers it.")
+    number = f"{used.rounds + 1} of {found.max_rounds}"
+    if running is None:
+        click.echo(f"Round {number} is due now.")
     else:
-        click.echo("Its next round reads and answers it.")
+        click.echo(
+            f"Round {running.n} is running. If the exploration stays open, round {number} is due when it finishes.",
+        )
+    click.echo(
+        f"That round skips the {explorations.cadence(found.every_minutes)} interval, answers your advice "
+        "and counts against the budget.",
+    )
     if ctx.config.capacity.max_explorations == 0:
         click.echo("capacity.max_explorations is 0, so no tick starts a round until you raise it.")
 

@@ -103,7 +103,8 @@ or a rule above stopped it.
 
 ### Advice and edits
 
-Advice is a reply to the exploration (§22). It makes a round due at once, and that round answers each piece it has
+Advice is a reply to the exploration (§22). It makes the next round due at once within the same budget.
+The reply says when and which round of the budget it will use. That round answers each piece it has
 not answered, in a sentence canopy keeps beside the advice: what it did with it. A result that leaves advice
 unanswered is refused. Advice reopens an exploration that is stuck or done; one that is spent waits for its budget,
 and one the operator stopped stays stopped.

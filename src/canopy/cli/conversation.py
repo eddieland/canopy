@@ -504,8 +504,8 @@ def cmd_reply(click_ctx: click.Context, ref: str, text: str | None) -> int:
     On `chore:NAME` it is a note the chore's next runs read, such as a finding to leave out until a date; the loop does
     not wake for it. On `review:ID` it says what to change in that review's draft: the next tick revises it with an
     agent, which reads the PR and the draft and makes a new version, posting nothing, unless you change the draft first.
-    On `exploration:N` it is your advice: its next round reads it and answers it, and one that was stuck or done is
-    open again, if its budget allows a round.
+    On `exploration:N` your advice makes the next round due without waiting for the interval. That round answers it
+    and counts against the budget. Advice reopens stuck or done work if the budget allows.
 
     On a running run, `run:ID` for a worker or a planner and `review:ID` for a review, a lone letter is one of the
     options its question offers: the agent hears it on its next tool call, and has worked around the question
