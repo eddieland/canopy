@@ -484,7 +484,12 @@ export function ExplorationSources({
                         </span>
                         <span className="text-xs">{source.kind}</span>
                         <span className="font-mono text-xs">{source.name}</span>
-                        <span className="min-w-0 font-mono text-xs break-all text-muted-foreground">{source.path}</span>
+                        <bdi
+                            dir="ltr"
+                            className="min-w-0 font-mono text-xs break-all whitespace-pre-wrap text-muted-foreground"
+                        >
+                            {source.path}
+                        </bdi>
                         {source.host !== null && <strong className="break-all">{source.host}</strong>}
                         {source.state === 'accepted' && (
                             <span className="text-xs text-muted-foreground">{copiedText(source)}</span>

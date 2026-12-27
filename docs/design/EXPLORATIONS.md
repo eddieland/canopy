@@ -33,10 +33,10 @@ With only a prompt, or with `--scope` and any opening sources, the first round i
 the usual cost and has the usual single result tool. It may start with no text. It gets the prompt, advice and
 the same selection of accepted files as any round, and the number of places left. It returns no brief. A structured
 draft holds a question, stopping rule, gaps and zero or more specific proposals with reasons. Remembered addresses
-are unverified. Reject an invalid set together. A failed attempt needs fresh input to retry. An accepted report
-waits indefinitely for the signed-in operator to accept the wording, edited or unchanged. Advice, budget and edits
-cannot release that hold. Source decisions are independent. A CLI question with sources goes straight to research unless
-asked to scope it. MCP openings default to scoping. With sources, the operator can specify `scope: false`.
+are unverified. Reject an invalid set together. A draft counts as progress. A failed attempt needs fresh input to retry.
+An accepted report waits indefinitely for the signed-in operator to accept the wording, edited or unchanged.
+Advice, budget and edits cannot release that hold. Source decisions are independent. A CLI question with sources goes straight
+to research unless asked to scope it. MCP openings default to scoping. With sources, the operator can specify `scope: false`.
 Existing explorations have no draft to approve.
 
 ### A round

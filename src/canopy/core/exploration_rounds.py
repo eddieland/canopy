@@ -365,7 +365,7 @@ def dead(conn: sqlite3.Connection) -> list[records.ExplorationRound]:
 def brought_new(conn: sqlite3.Connection, found: records.ExplorationRound) -> bool:
     """Whether the ended round `found` brought something new (DESIGN §47).
 
-    A round that failed or was refused brought nothing. Any other did when it read a file no round had read as it is
+    A round that failed or was refused brought nothing. A draft counts, as does reading a file no round read as it is
     now, or made a version of the brief that differs in more than its wording: its leading idea, its confidence, a
     candidate added or ruled out, evidence added, or a question opened or closed.
 
@@ -375,7 +375,7 @@ def brought_new(conn: sqlite3.Connection, found: records.ExplorationRound) -> bo
     if found.outcome is None or found.outcome in _NOTHING:
         return False
     fresh = records.select(records.ExplorationRead).where("round_id = ? AND repeat = 0", found.id)
-    if fresh.exists(conn):
+    if fresh.exists(conn) or records.select(records.ExplorationScope).where("round_id = ?", found.id).exists(conn):
         return True
     if found.version is None:
         return False

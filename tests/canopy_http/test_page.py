@@ -22,12 +22,16 @@ class _Site(BaseHTTPRequestHandler):
     heard: ClassVar[list[str]] = []
     policy: ClassVar[bytes] = b"User-agent: *\nCrawl-delay: 2"
     location: ClassVar[str | None] = None
+    kind: ClassVar[str] = "text/html"
+    encoding: ClassVar[str] = "identity"
 
     def do_GET(self) -> None:
         self.heard.append(self.path)
         robots = self.path == "/robots.txt"
         self.send_response(302 if self.location and not robots else 200)
-        self.send_header("Content-Type", "text/plain" if robots else "text/html")
+        self.send_header("Content-Type", "text/plain" if robots else self.kind)
+        if not robots:
+            self.send_header("Content-Encoding", self.encoding)
         self.send_header("Set-Cookie", "id=untrusted")
         if self.location:
             self.send_header("Location", self.location)
@@ -144,3 +148,28 @@ def test_an_endless_body_stops_at_the_byte_bound() -> None:
         pytest.raises(page.PageError, match="too large"),
     ):
         page.fetch(ADDRESS)
+
+
+@pytest.mark.parametrize(
+    ("kind", "encoding"),
+    [("image/png", "identity"), ("text/html", "gzip"), ("application/json", "identity")],
+)
+def test_non_text_and_compression_are_refused(kind: str, encoding: str) -> None:
+    with (
+        mock.patch.object(_Site, "kind", kind),
+        mock.patch.object(_Site, "encoding", encoding),
+        _site(),
+        pytest.raises(page.PageError, match="uncompressed"),
+    ):
+        page.fetch(ADDRESS)
+
+
+def test_no_request_even_for_robots_if_any_dns_answer_is_private() -> None:
+    answers = [(0, 0, 0, "", (ip, 443)) for ip in ("93.184.216.34", "192.168.0.1")]
+    with (
+        mock.patch.object(page.socket, "getaddrinfo", autospec=True, return_value=answers),
+        mock.patch.object(httpx2.HTTPTransport, "handle_request", autospec=True) as wire,
+        pytest.raises(page.PageError, match="not public"),
+    ):
+        page.fetch(ADDRESS)
+    wire.assert_not_called()

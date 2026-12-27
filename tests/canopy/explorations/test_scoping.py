@@ -4,12 +4,15 @@ from pathlib import Path
 
 import pytest
 
+from canopy.chores import history
+from canopy.cli.main import main
 from canopy.core import conversation, exploration_items, exploration_rounds, explorations
 from canopy.core.context import Context
 from canopy.core.vocab import ExplorationStatus, RoundOutcome, SourceState
 from canopy.explorations import start
-from tests.canopy.exploration_helpers import advised, report, sourced
-from tests.canopy.helpers import in_run, present
+from tests.canopy.exploration_helpers import advised, report, round_reports, sourced
+from tests.canopy.helpers import InlineRunner, agent_runs, context, in_run, inline_servers, present
+from tests.canopy.scenario_helpers import Scenario
 from tests.canopy.web_helpers import refused, signed_in_client
 
 
@@ -112,3 +115,21 @@ def test_invalid_draft_is_atomic_and_never_falls_through_to_research(ctx: Contex
         explorations.accept_draft(ctx.conn, e.id, ready.round.id, question="go", until="end")
     advised(ctx.conn, e.id, "Try again")
     assert start.prepare(ctx, e, tick_id=None).standing.scoping
+
+
+def test_a_prompt_alone_uses_the_existing_round_and_result_tool(scenario: Scenario) -> None:
+    ctx = context(scenario.env)
+    e = explorations.open_(ctx.conn, "Look into checkout", max_rounds=1)
+    ready = start.prepare(ctx, e, tick_id=None)
+    with round_reports(report("unchanged", draft=_draft("https://example.org/timings"))):
+        assert main(["_explore", str(ready.round.id)], runner=InlineRunner()) == 0
+    [ran] = agent_runs(scenario.agent_log)
+    assert list(inline_servers(ran)) == [history.SERVER]
+    assert "Scoping round" in ran["stdin"]
+    [s] = explorations.resources(ctx.conn, e.id)
+    assert s.state is SourceState.PROPOSED
+    assert present(explorations.pending_scope(ctx.conn, e.id)).round_id == ready.round.id
+    assert present(explorations.get(ctx.conn, e.id)).status is ExplorationStatus.SPENT
+    explorations.accept_draft(ctx.conn, e.id, ready.round.id, question="Why slow?", until="Measure it.")
+    explorations.decide(ctx.conn, e.id, s.id, accept=False)
+    assert not start.due(ctx.conn)

@@ -1,5 +1,6 @@
 """Only a decided set of sources can start a round, including when a writer races the tick."""
 
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -8,10 +9,11 @@ from unittest import mock
 
 import pytest
 
-from canopy.core import conversation, exploration_items, exploration_rounds, explorations
+from canopy.core import conversation, exploration_items, exploration_rounds, explorations, records
 from canopy.core.context import Context
 from canopy.core.vocab import SourceState
 from canopy.explorations import sources, start
+from canopy.runtime.implementation import Version
 from tests.canopy.exploration_helpers import QUESTION, advised, opened, report, sourced
 from tests.conftest import Journals
 
@@ -89,3 +91,27 @@ def test_two_decisions_have_one_winner(ctx: Context) -> None:
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(decide, [1, 0])) == ["not_proposed", "ok"]
     assert not explorations.waiting(ctx.conn, e.id)
+
+
+def test_a_yes_during_a_failed_copy_keeps_work_open(ctx: Context, tmp_path: Path) -> None:
+    e = opened(ctx.conn, QUESTION, sourced(tmp_path, {}))
+    copy = sources.snapshot
+
+    def decide_while_copying(
+        proposals: Sequence[records.ExplorationSource],
+        desk: Path,
+        *,
+        version: Version,
+    ) -> sources.Snapshot:
+        result = copy(proposals, desk, version=version)
+        s = explorations.propose(ctx.conn, e.id, sourced(tmp_path, {"file": "text"}, "new"), reason="first data")
+        explorations.decide(ctx.conn, e.id, s.id, accept=True)
+        return result
+
+    with (
+        mock.patch.object(sources, "snapshot", autospec=True, side_effect=decide_while_copying),
+        pytest.raises(start.NotStarted),
+    ):
+        start.prepare(ctx, e, tick_id=None)
+    assert start.due(ctx.conn) == [e]
+    assert start.prepare(ctx, e, tick_id=None).standing.sources["new"]

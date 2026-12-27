@@ -202,4 +202,5 @@ def _store(
     if source.page_text is None:
         return "first copy"
     before, after = Counter(source.page_text.splitlines()), Counter(text.splitlines())
-    return f"changed · {(after - before).total()} lines added, {(before - after).total()} removed"
+    added, removed = (after - before).total(), (before - after).total()
+    return f"changed · {added} line{'s' if added != 1 else ''} added, {removed} removed"

@@ -801,11 +801,22 @@ def page_host(address: str) -> str:
         raise Refused("bad_source", "give an ASCII HTTPS address without a fragment or credentials")
     parts = urlsplit(address)
     host = parts.hostname or ""
+    query = unquote(parts.query)
     if (
         host != parts.netloc.lower()
         or "." not in host
         or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in host.split("."))
-        or address.endswith("?")
+    ):
+        raise Refused("bad_source", "give a public HTTPS host with no port or credentials")
+    if (
+        address.endswith("?")
+        or re.search(r"%(?![a-fA-F0-9]{2})", address)
+        or not unquote(address).isprintable()
+        or re.search(
+            r"(?i)(?:^|[&;])(?:password|passwd|api[_-]?key|key|secret|token|access[_-]?token|"
+            r"auth(?:orization)?|signature|sig|x-amz-(?:signature|credential))=",
+            query,
+        )
         or memory_text.looks_secret(unquote(address))
     ):
         raise Refused("bad_source", "give a public HTTPS address with no port or credentials")

@@ -82,7 +82,45 @@ def test_changed_copy_only_and_the_agent_gets_it_marked_as_untrusted(ctx: Contex
         [updated] = explorations.resources(ctx.conn, e.id)
         assert updated.sha256 != copy.sha256
         assert updated.fetched_at == clock.return_value
-        assert updated.fetch_note == "changed · 1 lines added, 2 removed"
+        assert updated.fetch_note == "changed · 1 line added, 2 removed"
         assert explorations.new_input(ctx.conn, e.id, 1)
         history = records.select(records.ExplorationFetch).order_by("id").all(ctx.conn)
         assert [r.after_sha for r in history] == [copy.sha256, copy.sha256, updated.sha256]
+
+
+def test_timeout_keeps_last_copy_and_refuses_early_retry(ctx: Context) -> None:
+    e = explorations.open_(ctx.conn, QUESTION, sources=[explorations.parse_source("manual=" + ADDRESS)])
+    [page] = explorations.resources(ctx.conn, e.id)
+    explorations.decide(ctx.conn, e.id, page.id, accept=True)
+    with (
+        mock.patch.object(procs.SubprocessRunner, "run", autospec=True, return_value=_result(text="last good")) as run,
+        mock.patch.object(db, "now", autospec=True, return_value="2026-12-27T13:00:00.000Z") as clock,
+    ):
+        pages.refresh(ctx, e.id, page.id)
+        [old] = explorations.resources(ctx.conn, e.id)
+        clock.return_value = "2026-12-27T13:02:00.000Z"
+        run.return_value = procs.Result((), -9, "", "", timed_out=True)
+        assert "timed out" in pages.refresh(ctx, e.id, page.id)
+        with pytest.raises(conversation.Refused, match="rate_limit"):
+            pages.refresh(ctx, e.id, page.id)
+        [new] = explorations.resources(ctx.conn, e.id)
+        assert (new.sha256, new.fetched_at, new.page_text) == (old.sha256, old.fetched_at, "last good")
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://example.org/manual",
+        "https://user:password@example.org/path",
+        "https://example.org:8080/",
+        "https://example.org/guide#section",
+        "https://example.org/?access_token=abc",
+        "https://example.org/?api%5Fkey=a",
+        "https://example.org/bad%",
+        "https://example.org/%0a",
+    ],
+)
+def test_unsafe_or_ambiguous_address_is_refused_before_a_fetch(ctx: Context, address: str) -> None:
+    with pytest.raises(conversation.Refused):
+        explorations.open_(ctx.conn, QUESTION, sources=[explorations.parse_source("manual=" + address)])
+    assert explorations.every(ctx.conn) == []

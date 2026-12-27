@@ -90,7 +90,8 @@ def _robots(transport: httpx2.HTTPTransport, host: str, address: str) -> None:
 def _rules(text: str, address: str) -> list[str]:
     # RobotFileParser understands prefix matches alone. Reduce wildcard and end matches to this one target.
     # Ignore Allow exceptions conservatively, including an Allow before a more specific Disallow.
-    target = unquote(address.partition("://")[2].partition("/")[2])
+    parts = urlsplit(address)
+    target = unquote((parts.path or "/") + (f"?{parts.query}" if parts.query else ""))
     rules: list[str] = []
     for line in text.splitlines():
         key, _, value = line.partition("#")[0].partition(":")
@@ -100,7 +101,7 @@ def _rules(text: str, address: str) -> list[str]:
         if directive == "disallow" and value.strip():
             path = unquote(value.strip())
             pattern = path.removesuffix("$").replace("[", "[[]").replace("?", "[?]")
-            if fnmatchcase("/" + target, pattern if path.endswith("$") else pattern + "*"):
+            if fnmatchcase(target, pattern if path.endswith("$") else pattern + "*"):
                 rules.append("Disallow: /")
                 continue
         rules.append(line)

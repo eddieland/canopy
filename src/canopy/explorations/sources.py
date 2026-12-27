@@ -250,11 +250,15 @@ def preview(source: records.ExplorationSource, *, version: Version) -> tuple[int
     ):
         raise ValueError("not a previewable path")
     with contextlib.closing(_Fd(_directory(path.parent))) as parent:
-        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent.fd)
+        # Do not even open a device, socket or pipe just to check its kind.
+        before = os.stat(path.name, dir_fd=parent.fd, follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("not a regular file")
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=parent.fd)
         with contextlib.closing(_Fd(fd)):
             found = os.fstat(fd)
-            if not stat.S_ISREG(found.st_mode):
-                raise ValueError("not a file")
+            if not stat.S_ISREG(found.st_mode) or not os.path.samestat(before, found):
+                raise ValueError("not the same file")
             data = os.read(fd, 2048)
     if b"\0" in data:
         raise ValueError("not text")

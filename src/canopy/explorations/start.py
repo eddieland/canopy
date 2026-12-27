@@ -209,14 +209,14 @@ def prepare(
         sources.clear(desk)
         # The error's own text, never its file's name: a name in a source is whatever anyone called a file.
         why = (e.strerror or type(e).__name__) if isinstance(e, OSError) else str(e)
-        raise NotStarted(_stuck(ctx, exploration, f"its sources could not be copied: {why}")) from None
+        raise NotStarted(_stuck(ctx, exploration, proposals, f"its sources could not be copied: {why}")) from None
     scoping = explorations.pending_scope(ctx.conn, exploration.id) is not None
     if not scoping and not snapshot.readable:
         sources.clear(desk)
-        raise NotStarted(_stuck(ctx, exploration, f"no source could be read: {snapshot.problems()}"))
+        raise NotStarted(_stuck(ctx, exploration, proposals, f"no source could be read: {snapshot.problems()}"))
     if not scoping and not chosen.given:
         sources.clear(desk)
-        raise NotStarted(_stuck(ctx, exploration, f"no file canopy could read of its sources {TOO_LARGE}"))
+        raise NotStarted(_stuck(ctx, exploration, proposals, f"no file canopy could read of its sources {TOO_LARGE}"))
     model = agent_models.of_template(ctx.config.runtime.models, template)
     try:
         with db.transaction(ctx.conn):
@@ -261,6 +261,9 @@ def _checked(
     exploration: records.Exploration,
     proposals: Sequence[records.ExplorationSource],
 ) -> tuple[Path, str]:
+    # A stale dispatch list can still name an exploration whose scoping round just settled.
+    if wait := explorations.waiting(ctx.conn, exploration.id):
+        raise NotStarted(wait)
     if explorations.awaiting_copy(ctx.conn, exploration.id):
         raise NotStarted("waiting for the first page check")
     if any(s.state is SourceState.PROPOSED for s in proposals):
@@ -268,13 +271,13 @@ def _checked(
     try:
         template = command(ctx.config)
     except NotStarted as e:
-        raise NotStarted(_stuck(ctx, exploration, str(e))) from None
+        raise NotStarted(_stuck(ctx, exploration, proposals, str(e))) from None
     desk = sources.desk_of(ctx.state_dir, exploration.id)
     # Before anything is copied: the runtime would take the checkout as the round's project (TRUST_MODEL T4).
     checkout = project_config.enclosing_checkout(desk)
     if checkout is not None:
         refused = project_config.enclosed_message(desk, checkout, "an exploration's round")
-        raise NotStarted(_stuck(ctx, exploration, refused))
+        raise NotStarted(_stuck(ctx, exploration, proposals, refused))
     return desk, template
 
 
@@ -446,13 +449,25 @@ def _sources(
     return shown
 
 
-def _stuck(ctx: Context, exploration: records.Exploration, reason: str) -> str:
+def _stuck(
+    ctx: Context,
+    exploration: records.Exploration,
+    proposals: Sequence[records.ExplorationSource],
+    reason: str,
+) -> str:
     """Leave `exploration` stuck for `reason`, canopy's words, until the operator replies.
 
     Returns:
         The reason, as given.
     """
-    explorations.set_status(ctx.conn, exploration.id, ExplorationStatus.STUCK, reason)
+    # A Yes while an empty source was being copied must not leave that new input stuck.
+    with db.transaction(ctx.conn):
+        if (
+            explorations.get(ctx.conn, exploration.id) == exploration
+            and explorations.resources(ctx.conn, exploration.id) == proposals
+            and not explorations.waiting(ctx.conn, exploration.id)
+        ):
+            explorations.set_status(ctx.conn, exploration.id, ExplorationStatus.STUCK, reason)
     return reason
 
 

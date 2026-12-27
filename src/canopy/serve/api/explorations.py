@@ -13,14 +13,14 @@ from __future__ import annotations
 import contextlib
 from typing import TYPE_CHECKING, Annotated, Final
 
-from fastapi import APIRouter, HTTPException, Path
+from fastapi import APIRouter, Depends, HTTPException, Path
 
 from canopy.core import conversation, db, exploration_budget, exploration_files, explorations
 from canopy.core.vocab import ExplorationSourceKind, ExplorationStatus, SourceState
 from canopy.explorations import pages, sources
 from canopy.infra import logs
 from canopy.serve import exploration_views
-from canopy.serve.api.deps import BackendDep
+from canopy.serve.api.deps import BackendDep, SessionsDep
 from canopy.serve.api.refs import REFUSED, WEB, ExplorationId, RefusedError, not_found
 from canopy.serve.schema import ReplyRequest
 from canopy.serve.schema.exploration import (
@@ -183,9 +183,16 @@ def stop(exploration_id: ExplorationId, backend: BackendDep) -> ExplorationStopp
     )
 
 
+def _review_session(backend: BackendDep, sessions: SessionsDep) -> None:
+    # The common signed_in dependency checks cookie, Origin and token. Its open mode is for fixtures alone.
+    if sessions.open and not backend.mock:
+        raise HTTPException(401, "sign in to review an exploration")
+
+
 @router.post(
     "/explorations/{exploration_id}/draft",
     operation_id="acceptExplorationDraft",
+    dependencies=[Depends(_review_session)],
     summary="Accept one scoping draft with the operator's wording",
     responses=REFUSED,
 )
@@ -205,6 +212,7 @@ SourceId = Annotated[int, Path(ge=1, le=2**53 - 1, description="The proposal sho
 @router.post(
     "/explorations/{exploration_id}/sources/{source_id}/decision",
     operation_id="decideExplorationSource",
+    dependencies=[Depends(_review_session)],
     summary="Decide on one proposed source",
     responses=REFUSED,
 )
@@ -232,6 +240,7 @@ def decide(
 @router.post(
     "/explorations/{exploration_id}/sources/{source_id}/page",
     operation_id="checkExplorationPage",
+    dependencies=[Depends(_review_session)],
     summary="Refresh or schedule an accepted page",
     responses=REFUSED,
 )
@@ -253,6 +262,7 @@ def page(exploration_id: ExplorationId, source_id: SourceId, body: PageAction, b
 @router.post(
     "/explorations/{exploration_id}/sources/{source_id}/preview",
     operation_id="previewExplorationSource",
+    dependencies=[Depends(_review_session)],
     summary="Read the first lines for the operator alone",
     responses=REFUSED,
 )

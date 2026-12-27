@@ -12,9 +12,10 @@ from canopy.core import explorations
 from canopy.core.context import Context
 from canopy.core.vocab import ExplorationStatus, RoundOutcome
 from canopy.infra import procs
+from canopy.loop import reread, tick_now, web
 from tests.canopy.exploration_helpers import FLAT, a_round, a_version, opened
 from tests.canopy.helpers import in_run, in_tick, present
-from tests.canopy.web_helpers import refused, signed_in_client
+from tests.canopy.web_helpers import client, refused, signed_in_client
 
 #: A reply's form, with the submission id it drew.
 ADVICE: Final = {"body": "  Look at the cache step first.  ", "submission": "form-0001"}
@@ -184,6 +185,10 @@ def test_only_the_operator_can_preview_and_decide_on_one_source(ctx: Context, tm
     base = f"/api/explorations/{e.id}/sources/{s.id}"
     decide = f"{base}/decision"
     yes = {"answer": "yes"}
+    # Even an accidentally unsigned server must not let an anonymous caller review a real journal.
+    unsigned = client(None, web.backend(ctx, reread.Reload(), tick_now.TickNow()))
+    assert unsigned.post(f"{base}/preview").status_code == 401
+    assert unsigned.post(decide, json=yes).status_code == 401
     assert c.post(decide, json=yes).status_code == 403
     assert c.post(decide, headers=headers, json={"answer": "all"}).status_code == 422
     with in_run(7):
