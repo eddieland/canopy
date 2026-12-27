@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, NotRequired, TypedDict, cast
 
 from canopy.core import contract, conversation, db, item_numbers, plans, pools
-from canopy.core.vocab import FlakyCause, ResumeReason
+from canopy.core.vocab import FlakyCause, Phase, ResumeReason, ReviewRunStatus
 from canopy.loop.observations import rendered as rendered_observations
 from canopy.reviews import view as review_view
 from canopy.runs import feedback_plans, policy, tasks
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from canopy.loop.harness import Decided
     from canopy.loop.harness_dispatches import ToCome
     from canopy.loop.observations import ObservationsState, UnitObservation
-    from canopy.reviews.view import ReviewsSection
+    from canopy.reviews.view import ReviewedPR, ReviewsSection
     from canopy.runs.reconcile import Capacity
 
 #: A time as the journal writes it (`db.format_time`): a value that is one, and nothing else, shows its minute.
@@ -488,12 +488,14 @@ def render(state: OverseerState) -> str:
     Returns:
         The section as Markdown: its heading, whether the tick is a dry run, and the state as a fenced JSON block.
     """
+    reviews, observed, tickets = state.get("reviews"), state["observations"], state["tickets"]
+    completed = _reviewed_heads(reviews)
     shown = {
         **state,
-        "tickets": _compact(state["tickets"]),
+        "tickets": _shown_tickets(tickets, completed),
         **({"chores": _compact(state["chores"])} if "chores" in state else {}),
-        **({"reviews": _by_unit(state["reviews"], state["tickets"])} if "reviews" in state else {}),
-        "observations": rendered_observations(state["observations"], _titles(state["tickets"])),
+        **({"reviews": _by_unit(reviews, tickets, observed)} if reviews is not None else {}),
+        "observations": rendered_observations(observed, _titles(tickets), completed),
     }
     return "\n".join([*_heading(dry_run=state["dry_run"]), "```json", _json(shown), "```", ""])
 
@@ -567,13 +569,15 @@ def subject_part(
     }
     if "review_prs" in observed:
         cut["review_prs"] = [p for p in observed["review_prs"] if p["url"] in prs]
-    shown = rendered_observations(cut, _titles(tickets))
     # The chores' run reviews nothing; every other run reads the reviews of its PRs, and their limits.
     reviews = state.get("reviews") if not chores else None
+    reviews = _reviews_of(reviews, prs, ticket) if reviews is not None else None
+    completed = _reviewed_heads(reviews)
+    shown = rendered_observations(cut, _titles(tickets), completed)
     return {
-        "tickets": _compact(tickets),
+        "tickets": _shown_tickets(tickets, completed),
         **({"chores": _compact(state["chores"])} if chores and "chores" in state else {}),
-        **({"reviews": _by_unit(_reviews_of(reviews, prs, ticket), tickets)} if reviews is not None else {}),
+        **({"reviews": _by_unit(reviews, tickets, cut)} if reviews is not None else {}),
         "attention": [i for i in state["attention"] if _about(i, ticket, prs)],
         "observations": {k: shown[k] for k in ("tickets", "review_prs") if k in shown},
         "running_workers": [w for w in state["running_workers"] if ticket is not None and w["ticket"] == ticket],
@@ -763,7 +767,30 @@ def _scoped(reviews: ReviewsSection, listed: Sequence[TicketState], observations
     )
 
 
-def _by_unit(reviews: ReviewsSection, tickets: Sequence[TicketState]) -> object:
+def _reviewed_heads(reviews: ReviewsSection | None) -> frozenset[str]:
+    if reviews is None or not reviews["agent_prs"]:
+        return frozenset()
+    return frozenset(p["url"] for p in reviews["prs"] if p.get("head_reviewed"))
+
+
+def _shown_tickets(tickets: Sequence[TicketState], reviewed: AbstractSet[str]) -> object:
+    return _compact(
+        [
+            {
+                **t,
+                "units": [
+                    {**u, "phase": None}
+                    if u["pr_url"] in reviewed and u["phase"] in (Phase.GREEN_UNREVIEWED, Phase.REVIEW_PENDING)
+                    else u
+                    for u in t["units"]
+                ],
+            }
+            for t in tickets
+        ],
+    )
+
+
+def _by_unit(reviews: ReviewsSection, tickets: Sequence[TicketState], observed: ObservationsState) -> object:
     """`reviews` as the state block renders them: empty values left out, as in `tickets`, and each URL said once.
 
     A reviewed PR of a listed ticket's unit is named by its `ticket` and `repo`, its URL being that unit's `pr_url`;
@@ -773,12 +800,40 @@ def _by_unit(reviews: ReviewsSection, tickets: Sequence[TicketState]) -> object:
         A copy of `reviews` so cut.
     """
     repos = {(t["key"], u["pr_url"]): u["repo"] for t in tickets for u in t["units"] if u["pr_url"] is not None}
+    rows = {u["pr"]["url"]: u.get("derived", []) for t in observed["tickets"] for u in t.get("units", []) if "pr" in u}
+    requested = {p["url"] for p in reviews["requests"]}
     prs: list[object] = []
     for pr in reviews["prs"]:
         repo = repos.get((pr["ticket"], pr["url"])) if pr["ticket"] is not None else None
-        rest = {k: v for k, v in pr.items() if k not in {"url", "ticket"}}
-        prs.append(pr if repo is None else {"ticket": pr["ticket"], "repo": repo, **rest})
+        name = {"url": pr["url"], "ticket": pr["ticket"]} if repo is None else {"ticket": pr["ticket"], "repo": repo}
+        prs.append({**name, **_review_summary(pr, rows.get(pr["url"], []), requested=pr["url"] in requested)})
     return _compact({**reviews, "prs": prs})
+
+
+def _review_summary(pr: ReviewedPR, rows: Sequence[str], *, requested: bool) -> dict[str, object]:
+    rest = {k: v for k, v in pr.items() if k not in {"url", "ticket", "head", "head_reviewed", "refused_at"}}
+    # A review from before the PR belonged to this ticket may not cover the ticket's choice of personas.
+    if not pr.get("head_reviewed") or Phase.REVIEW_PENDING in rows:
+        return rest
+    latest = pr["latest"]
+    same_head = latest["sha"] == pr.get("head")
+    status = "Head reviewed clean" if same_head and latest["verdict"] == "clean" else "Head reviewed"
+    if "refused_at" in pr and not requested:
+        status += " (repeat refused)"
+    held = (latest["held_findings"] and not latest["findings"]) or (
+        latest["findings"] and Phase.UNTRUSTED_REVIEW in rows and Phase.REVIEW_FINDINGS not in rows
+    )
+    if same_head and held:
+        status += ", findings held for the operator"
+    elif tuple(rows) == (Phase.GREEN_UNREVIEWED,):
+        status += ", awaiting human approval"
+    rest["head_review"] = status + "."
+    if not requested and same_head and latest["status"] == ReviewRunStatus.DONE:
+        if latest["verdict"] == "clean":
+            del rest["latest"]
+        else:
+            rest["latest"] = {k: v for k, v in latest.items() if k not in {"sha", "status"}}
+    return rest
 
 
 def _hold(outage: policy.Outage) -> HoldState:

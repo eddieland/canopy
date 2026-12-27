@@ -383,6 +383,8 @@ def _render(
         taken=harness_reviews.taken(ctx.conn, tick_id),
         acted_on=[*ours, *(p["url"] for p in observed.get("review_prs", []))],
     )
+    if reviews is not None:
+        observations.reopen_review_feedback(ctx, reviews)
     built = state.build(
         ctx.config,
         ctx.repo_root,

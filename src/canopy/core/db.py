@@ -1544,6 +1544,7 @@ def record_decision(
     kept: bool = False,
     item: int | None = None,
     kind: RunKind | None = None,
+    review_head: str | None = None,
 ) -> int:
     """Insert a decision for `tick_id` and return its id.
 
@@ -1552,6 +1553,7 @@ def record_decision(
     `decider` says who made it: the overseer, through one of its verbs, or the harness on its own (DESIGN §37). `kept`
     marks an attention item the overseer keeps, held until what it names ends it, and `item` is the journal number of
     what it names, if it names one (`core.kept_items`). `kind` is the kind of run a refused dispatch asked for.
+    `review_head` is the exact commit of a live review request refused `reviewed`.
 
     It is an event, `decision`, on the span open now: its id, kind, outcome, and decider, the kind of run it asked for,
     and a refusal's guard, a word of canopy's own; never its ticket or rationale, nor the reason of an attention item,
@@ -1573,6 +1575,7 @@ def record_decision(
         kept=kept,
         item=item,
         kind=kind,
+        review_head=review_head,
     )
     decision_id = rowid(decision.run(conn))
     decided, outcome = run_metrics.classified(action, kind)

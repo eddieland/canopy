@@ -137,7 +137,15 @@ def review_run(ctx: Context, request: ReviewRun) -> Outcome[ReviewsStarted]:
                 _record_refused(ctx, current, one, r)
                 raise Refused(f"review refused ({r.guard}): {r.reason}; the refusal was recorded") from None
             # The reviews started stand; this one and the rest wait on a tick with room for them.
-            db.record_decision(ctx.conn, current.id, one.ticket, f"refused:{r.guard}", r.reason, pr=one.pr)
+            db.record_decision(
+                ctx.conn,
+                current.id,
+                one.ticket,
+                f"refused:{r.guard}",
+                r.reason,
+                pr=one.pr,
+                review_head=one.sha if r.guard == "reviewed" and not current.dry_run else None,
+            )
             said.append(f"{one.persona}'s review waits ({r.guard}): {r.reason}")
             waits = WaitingReview(persona=one.persona, guard=r.guard)
             break
@@ -265,7 +273,8 @@ def _record_refused(
     log = logs.for_tick(tick_id)
     # A malformed URL is recorded cut short; the refusal says what was wrong with it.
     pr_key = pr if len(pr) <= review_start.MAX_PR_URL else pr[: review_start.MAX_PR_URL]
-    db.record_decision(ctx.conn, tick_id, ticket, f"refused:{r.guard}", r.reason, pr=pr_key)
+    head = asked.sha if r.guard == "reviewed" and not current.dry_run else None
+    db.record_decision(ctx.conn, tick_id, ticket, f"refused:{r.guard}", r.reason, pr=pr_key, review_head=head)
     if r.guard == "reviewed" and not current.dry_run and review_requests.answered(ctx.conn, pr):
         # The head already has a `done` review: that answers a `once` request, which no new review would end.
         log.info("review request answered", extra={"pr": pr_key})

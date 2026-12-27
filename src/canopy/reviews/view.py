@@ -84,11 +84,15 @@ class ReviewedPR(TypedDict):
     granted: NotRequired[int]
     latest: LatestReview
     #: Only one of the loop's own PRs under `[personas] reviewers` has it: the personas with no `done` review of
-    #: `latest`'s commit yet, which the commit waits on.
+    #: the observed head yet, which the commit waits on.
     owed: NotRequired[list[str]]
+    #: The head as last observed. The state block's PR observation already carries it.
+    head: NotRequired[str]
     #: Only a PR observed has it: whether its head, as last observed, has had its review (`start.reviewed_at`). True,
     #: no review is owed until a new head.
     head_reviewed: NotRequired[bool]
+    #: When the overseer's last live ask for this head was refused `reviewed`, before checking for newer input.
+    refused_at: NotRequired[str]
 
 
 class RequestedPR(TypedDict):
@@ -280,6 +284,16 @@ def _pr_summary(conn: sqlite3.Connection, config: Config, url: str) -> ReviewedP
     together = [newest[p] for p in dict.fromkeys([latest.persona, *chosen]) if p in newest] if chosen else []
     observed = records.select(records.ObservedPr).where("url = ?", url).one(conn)
     head = observed.head_sha if observed is not None else None
+    complete = head is not None and review_start.reviewed_at(runs, head, chosen)
+    refused = (
+        records.select(records.Decision)
+        .where("pr = ? AND review_head = ?", url, head)
+        .order_by("id DESC")
+        .limit(1)
+        .one(conn)
+        if complete
+        else None
+    )
     return {
         "url": url,
         "ticket": ticket,
@@ -287,9 +301,13 @@ def _pr_summary(conn: sqlite3.Connection, config: Config, url: str) -> ReviewedP
         # Only a PR the operator granted more reviews has the key: its limit is the policy's plus this.
         **({"granted": granted} if granted else {}),
         "latest": _latest(conn, latest, together),
-        **({"owed": review_start.owed_by(runs, latest.sha, chosen)} if chosen else {}),
-        # The overseer asked again for a head reviewed already, tick after tick, when it had to compare commits (#2448).
-        **({"head_reviewed": review_start.reviewed_at(runs, head, chosen)} if head is not None else {}),
+        **({"owed": review_start.owed_by(runs, head or latest.sha, chosen)} if chosen else {}),
+        **({"head": head, "head_reviewed": complete} if head is not None else {}),
+        **(
+            {"refused_at": refused.created_at}
+            if refused is not None and observed is not None and (observed.head_observed_at or "") <= refused.created_at
+            else {}
+        ),
     }
 
 

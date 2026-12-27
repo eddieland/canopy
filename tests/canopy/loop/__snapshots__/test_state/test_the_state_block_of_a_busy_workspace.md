@@ -204,17 +204,7 @@ This is a dry run. `canopy_dispatch` checks its guards and records what it would
         "ticket": "PROJ-1",
         "repo": "repo",
         "review_runs": 1,
-        "latest": {
-          "run_id": 1,
-          "sha": "c0ffeec0ffeec0ffeec0ffeec0ffeec0ffeec0ff",
-          "status": "done",
-          "verdict": "clean",
-          "impact": "normal",
-          "dismissed_findings": 0,
-          "held_findings": 0,
-          "number": 3
-        },
-        "head_reviewed": true
+        "head_review": "Head reviewed clean."
       }
     ]
   },
