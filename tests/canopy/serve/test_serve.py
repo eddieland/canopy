@@ -1240,6 +1240,7 @@ def test_openapi_names_the_stream_event_and_every_route() -> None:
         "/api/explorations",
         "/api/explorations/{exploration_id}",
         "/api/explorations/{exploration_id}/versions/{version}",
+        "/api/explorations/{exploration_id}/rounds/{number}/files",
         "/api/explorations/{exploration_id}/replies",
         "/api/explorations/{exploration_id}/read",
         "/api/explorations/{exploration_id}/stop",

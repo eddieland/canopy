@@ -25,6 +25,10 @@ That's deliberate. Its sources are paths on your machine, and a page that could 
 page somebody would eventually find a creative use for. The shell is also where you set its pace and its budget
 (`--every`, `--rounds`, `--usd`), and where you change the budget later with `canopy exploration budget`.
 
+To change course, run `canopy exploration edit exploration:1 --question "Why only on phones?"`. Give `--until` to
+change the stopping rule too, or on its own. The next round rechecks the same brief. `canopy show exploration:1`
+keeps the earlier wording and dates.
+
 Explorations are off until you turn them on. While `capacity.max_explorations` is 0, opening one records it and no
 round starts; the Explorations page, under [Work](/work) in the rail, says so in the panel at its top.
 
@@ -40,8 +44,8 @@ the brief has a version you haven't read. Where one stands is one of five words:
 
 - **open**: a round starts when one is due.
 - **stuck**: its rounds stopped finding anything new or kept failing, its leading idea went back and forth, its
-  sources couldn't be read, or a round asked you something. No round starts until you advise it.
-- **done**: a round found its stopping rule met. Advice opens it again.
+  sources couldn't be read, or a round asked you something. No round starts until you advise or edit it.
+- **done**: a round found its stopping rule met. Advice or an edit opens it again.
 - **budget spent**: its rounds used what you allowed. A larger budget, from the shell, opens it again.
 - **stopped**: you stopped it. Nothing starts it again; its brief stays to read.
 
@@ -70,7 +74,8 @@ revision to a few rules: evidence cites a file a round actually read, a candidat
 with a reason, and a dead end never comes back under its old name. Read it as a model's reading of your files, which
 is what it is. **Earlier versions** fold beneath it; each loads when you open it.
 
-**Advice** is how you steer. Write it in the box and the next round reads it and has to answer it; the answer appears
+**Advice** makes the next round due now or as soon as the running round ends. It skips the interval and counts
+against your budget. Write it in the box and the next round has to answer it. The answer appears
 under your words, and until then it says *not answered yet*. Advice opens a stuck or done exploration again. A stopped
 one takes none. **Stop** is under the box and asks once more, since nothing undoes it; a round that's running
 finishes.
@@ -79,6 +84,10 @@ finishes.
 *refused* round is one whose revision broke a rule: the brief stayed as it was, and the row says which rule in
 canopy's words. A round that asked you something, or said it was done, shows its question or its conclusion under
 that, labelled as the round's: those words are a model's, not canopy's.
+
+**Show files** lists what that round received, what it said it used, what waited and what was too large. Entries
+skipped during copying count by reason where known. A skipped directory counts once. The shell gives a short list
+with `canopy exploration files exploration:1 --round 2`, or every path with `--all`. Neither marks the brief read.
 
 **Sources** lists the files and directories you named, with how many files the newest round's copy held and how many
 it left out (hidden files, anything that isn't text, anything past a bound). A round holds about 256 KiB of text, so

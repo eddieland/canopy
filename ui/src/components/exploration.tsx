@@ -3,7 +3,7 @@ import { Check, Square } from 'lucide-react'
 import { useState } from 'react'
 
 import { readExploration, refreshExploration, stopExploration } from '@/api/mutations'
-import { explorationBriefQuery } from '@/api/queries'
+import { explorationBriefQuery, explorationFilesQuery } from '@/api/queries'
 import type {
     ExplorationAdvice,
     ExplorationBrief,
@@ -16,7 +16,7 @@ import { Age } from '@/components/age'
 import { Code } from '@/components/code'
 import { Disclosure } from '@/components/disclosure'
 import { Notice } from '@/components/notice'
-import { Empty, Panel, PanelHeader, PanelLoading } from '@/components/panel'
+import { Empty, Panel, PanelHeader, PanelLoading, PanelScroll } from '@/components/panel'
 import { PlanDocument } from '@/components/plan-editor'
 import { ReplyForm } from '@/components/reply-form'
 import { Chip } from '@/components/status'
@@ -335,7 +335,7 @@ export function ExplorationActions({ detail }: { detail: ExplorationDetail }) {
  * it did, a model's words, as text; a refused one shows canopy's reason, and one that made a version of the brief
  * says which.
  */
-export function ExplorationRounds({ rounds }: { rounds: ExplorationRound[] }) {
+export function ExplorationRounds({ exploration, rounds }: { exploration: number; rounds: ExplorationRound[] }) {
     return (
         <Panel data-testid="exploration-rounds">
             <PanelHeader label="Rounds">
@@ -346,7 +346,7 @@ export function ExplorationRounds({ rounds }: { rounds: ExplorationRound[] }) {
             ) : (
                 <ol className="flex flex-col divide-y">
                     {rounds.map((round) => (
-                        <Round key={round.n} round={round} />
+                        <Round key={round.n} exploration={exploration} round={round} />
                     ))}
                 </ol>
             )}
@@ -364,45 +364,90 @@ const OUTCOME_TEXT: Record<NonNullable<ExplorationRound['outcome']>, string> = {
     failed: 'text-status-failed',
 }
 
-function Round({ round }: { round: ExplorationRound }) {
+function Round({ exploration, round }: { exploration: number; round: ExplorationRound }) {
+    const [open, setOpen] = useState(false)
     return (
-        <li className="flex flex-col gap-1 px-3 py-2 text-sm" data-testid={`round-${String(round.n)}`}>
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <span className="readout text-xs whitespace-nowrap">{`round ${String(round.n)}`}</span>
-                <span
-                    className={cn(
-                        'font-mono text-xs whitespace-nowrap',
-                        round.outcome === null ? 'text-status-running' : OUTCOME_TEXT[round.outcome],
-                    )}
-                >
-                    {round.outcome ?? 'running'}
-                </span>
-                {round.version !== null && (
-                    <span className="text-xs text-muted-foreground">{`made version ${String(round.version)}`}</span>
-                )}
-                <span className="flex-1" />
-                <Age variant="span" started={round.started_at} ended={round.ended_at} />
-            </div>
-            {round.step_kind !== null && (
-                <p className="text-xs text-muted-foreground">
-                    {`step ${round.step_kind}`}
-                    {round.step_why !== null && `: ${round.step_why}`}
-                </p>
-            )}
-            {round.summary !== null && <p className="whitespace-pre-wrap">{round.summary}</p>}
-            {round.said !== null && (
-                // The round's words, a model's: labelled as its own and shown as text, apart from canopy's.
-                <p data-testid={`round-${String(round.n)}-said`}>
-                    <span className="text-xs text-muted-foreground">
-                        {round.outcome === 'stuck' ? 'The round asks: ' : 'The round concludes: '}
+        <Collapsible asChild open={open} onOpenChange={setOpen}>
+            <li className="flex flex-col gap-1 px-3 py-2 text-sm" data-testid={`round-${String(round.n)}`}>
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <span className="readout text-xs whitespace-nowrap">{`round ${String(round.n)}`}</span>
+                    <span
+                        className={cn(
+                            'font-mono text-xs whitespace-nowrap',
+                            round.outcome === null ? 'text-status-running' : OUTCOME_TEXT[round.outcome],
+                        )}
+                    >
+                        {round.outcome ?? 'running'}
                     </span>
-                    {round.said}
-                </p>
+                    {round.version !== null && (
+                        <span className="text-xs text-muted-foreground">{`made version ${String(round.version)}`}</span>
+                    )}
+                    <span className="flex-1" />
+                    <Disclosure open={open} what="files" of={`round ${String(round.n)}`} />
+                    <Age variant="span" started={round.started_at} ended={round.ended_at} />
+                </div>
+                {round.step_kind !== null && (
+                    <p className="text-xs text-muted-foreground">
+                        {`step ${round.step_kind}`}
+                        {round.step_why !== null && `: ${round.step_why}`}
+                    </p>
+                )}
+                {round.summary !== null && <p className="whitespace-pre-wrap">{round.summary}</p>}
+                {round.said !== null && (
+                    // The round's words, a model's: labelled as its own and shown as text, apart from canopy's.
+                    <p data-testid={`round-${String(round.n)}-said`}>
+                        <span className="text-xs text-muted-foreground">
+                            {round.outcome === 'stuck' ? 'The round asks: ' : 'The round concludes: '}
+                        </span>
+                        {round.said}
+                    </p>
+                )}
+                {round.refused_reason !== null && (
+                    <p className="text-xs text-status-failed">canopy refused its revision: {round.refused_reason}</p>
+                )}
+                <CollapsibleContent>
+                    <RoundFiles exploration={exploration} round={round} />
+                </CollapsibleContent>
+            </li>
+        </Collapsible>
+    )
+}
+
+function RoundFiles({ exploration, round }: { exploration: number; round: ExplorationRound }) {
+    const query = useQuery(explorationFilesQuery(exploration, round.n, round.outcome === null))
+    if (query.data === undefined) {
+        return <PanelLoading query={query} rows={2} />
+    }
+    if (query.data.length === 0) {
+        return <Empty>No source snapshot recorded.</Empty>
+    }
+    return (
+        <PanelScroll label={`Files of round ${String(round.n)}`} className="divide-y text-xs">
+            {query.data.map((source) => (
+                <div key={source.name} className="flex flex-col gap-2 py-2">
+                    <p>
+                        <span className="readout">{source.name}</span> · {source.summary}
+                    </p>
+                    <FileList label="Reported as used" paths={source.used} />
+                    <FileList label="Given" paths={source.given} />
+                    <FileList label="Waiting for a later round" paths={source.waiting} />
+                    <FileList label="Too large for a round" paths={source.too_large} />
+                </div>
+            ))}
+        </PanelScroll>
+    )
+}
+
+function FileList({ label, paths }: { label: string; paths: string[] | null }) {
+    return (
+        <div>
+            <p className="text-muted-foreground">
+                {paths === null ? `${label} — not recorded` : `${label} (${String(paths.length)})`}
+            </p>
+            {paths !== null && paths.length > 0 && (
+                <p className="font-mono break-all whitespace-pre-wrap">{paths.join('\n')}</p>
             )}
-            {round.refused_reason !== null && (
-                <p className="text-xs text-status-failed">{`canopy refused its revision: ${round.refused_reason}`}</p>
-            )}
-        </li>
+        </div>
     )
 }
 

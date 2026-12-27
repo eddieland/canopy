@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Annotated, Final
 
 from fastapi import APIRouter, HTTPException, Path
 
-from canopy.core import conversation, db, exploration_budget, explorations
+from canopy.core import conversation, db, exploration_budget, exploration_files, explorations
 from canopy.core.vocab import ExplorationStatus
 from canopy.infra import logs
 from canopy.serve import exploration_views
@@ -24,6 +24,7 @@ from canopy.serve.schema import ReplyRequest
 from canopy.serve.schema.exploration import (
     ExplorationBrief,
     ExplorationDetail,
+    ExplorationFiles,
     ExplorationList,
     ExplorationMarked,
     ExplorationRead,
@@ -39,6 +40,7 @@ router = APIRouter(tags=[TAG])
 _log = logs.for_tick(None)
 
 BriefVersion = Annotated[int, Path(ge=1, le=1_000_000, description="The version of the brief, counted from 1.")]
+RoundNumber = Annotated[int, Path(ge=1, le=explorations.MAX_ROUNDS, description="The round number, counted from 1.")]
 
 
 @router.get("/explorations", operation_id="listExplorations", summary="List the explorations")
@@ -79,6 +81,24 @@ def brief(exploration_id: ExplorationId, version: BriefVersion, backend: Backend
             detail=f"exploration:{exploration_id}'s brief has no version {version}",
         )
     return found
+
+
+@router.get(
+    "/explorations/{exploration_id}/rounds/{number}/files",
+    operation_id="getExplorationFiles",
+    summary="List the files of a round",
+    responses=not_found("round of this exploration"),
+)
+def files(exploration_id: ExplorationId, number: RoundNumber, backend: BackendDep) -> list[ExplorationFiles]:
+    """The journal's lists for one round, as `canopy exploration files --all` prints them. Marks no brief read."""
+    with backend.open() as ctx, db.read_snapshot(ctx.conn):
+        found = exploration_files.by_number(ctx.conn, exploration_id, number)
+        if found is None:
+            raise HTTPException(status_code=404, detail=f"exploration:{exploration_id} has no round {number}")
+        return [
+            ExplorationFiles.model_validate(source, from_attributes=True)
+            for source in exploration_files.files_of(ctx.conn, found)
+        ]
 
 
 @router.post(

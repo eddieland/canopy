@@ -1,6 +1,6 @@
 """`canopy exploration`: the operator's explorations (DESIGN §47), and how `show`, `reply`, and `stop` treat one.
 
-Opening one and setting its budget write through `canopy.core.explorations`, and advice through
+Opening one, editing it and setting its budget write through `canopy.core.explorations`, and advice through
 `canopy.core.conversation`, each refusing inside canopy's own ticks and runs (`inside_run`): only the operator hands
 canopy a question, its sources, its budget, or their advice on it.
 """
@@ -21,6 +21,7 @@ from canopy.core import (
     exploration_age,
     exploration_brief,
     exploration_budget,
+    exploration_files,
     exploration_rounds,
     exploration_versions,
     explorations,
@@ -33,13 +34,15 @@ from canopy.infra import logs
 from canopy.infra.text import one_line, printable
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from canopy.core import records
     from canopy.core.context import Context
 
 #: How much of an exploration's question `canopy exploration list` shows on its line.
 LIST_TEXT: Final = 80
+#: Keep a large source short until the operator asks for all the names.
+SAMPLE: Final = 3
 
 
 @click.group("exploration")
@@ -94,8 +97,10 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
 
     Each round reads the sources as data, tries to refute its own leading idea, and revises a brief: what it thinks
     now, the candidates with the evidence for and against each, the open questions, and the dead ends. It writes
-    nothing but that brief. `canopy reply exploration:N TEXT` is your advice, which the next round answers; `canopy
-    show exploration:N` shows where it stands, and `canopy stop exploration:N` ends it.
+    nothing but that brief. `canopy show exploration:N` shows where it stands, and `canopy stop exploration:N` ends it.
+
+    Advice (`canopy reply exploration:N TEXT`) makes the next round due now, or after the running round,
+    without waiting for the --every interval. That round answers your advice and counts against the budget.
     """
     try:
         # Before stdin is read: inside a run, it would wait on whatever the agent left open.
@@ -122,6 +127,93 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
     click.echo(f"{_ref(opened.id)} opened: {_pace(opened)}, reading {names}.")
     if ctx.config.capacity.max_explorations == 0:
         click.echo("capacity.max_explorations is 0, so no tick starts a round until you raise it.")
+    return 0
+
+
+@exploration_group.command("edit")
+@click.argument("ref")
+@click.option("--question", metavar="TEXT", help="Replace the question. Use - to read it from stdin.")
+@click.option("--until", metavar="TEXT", help="Replace the stopping rule.")
+@click.option("--clear-until", is_flag=True, help="Remove the stopping rule.")
+@click.pass_context
+def cmd_exploration_edit(
+    click_ctx: click.Context,
+    ref: str,
+    question: str | None,
+    until: str | None,
+    *,
+    clear_until: bool,
+) -> int:
+    """Change the question, stopping rule or both on exploration:N. Show keeps the earlier wording.
+
+    Like advice, this makes a round due within the same budget and reopens stuck or done work. A running
+    round finishes on its old wording. A stop is final.
+    """
+    exploration_id = _exploration(ref, "edit")
+    try:
+        conversation.check_operator()
+        ctx = open_context(click_ctx)
+        found = explorations.edit(
+            ctx.conn,
+            exploration_id,
+            question=sys.stdin.read() if question == "-" else question,
+            until=until,
+            clear_until=clear_until,
+        )
+    except conversation.Refused as r:
+        raise CliError(f"exploration edit refused ({r.guard}): {r.reason}") from None
+    click.echo(f"{_ref(found.id)} edited. Its rounds, brief and budget stay.")
+    if found.status is ExplorationStatus.SPENT:
+        click.echo("Its budget is spent. The new wording waits until you raise the budget.")
+    elif running := explorations.running_round(ctx.conn, found.id):
+        click.echo(f"Round {running.n} finishes on the old wording. The next round is due right after it.")
+    else:
+        click.echo("A round is due now on the new wording.")
+    return 0
+
+
+@exploration_group.command("files")
+@click.argument("ref")
+@click.option("--round", "number", type=click.IntRange(1, explorations.MAX_ROUNDS), help="Round (default latest).")
+@click.option("--source", help="Show only this named source.")
+@click.option("--all", "all_files", is_flag=True, help="List every recorded path in each group.")
+@click.pass_context
+def cmd_exploration_files(
+    click_ctx: click.Context,
+    ref: str,
+    number: int | None,
+    source: str | None,
+    *,
+    all_files: bool,
+) -> int:
+    """Show which files a round of exploration:N was given, which it reported using and what was left out.
+
+    Reads only the journal. It never marks the brief read. A skipped directory counts as one entry.
+    """
+    exploration_id = _exploration(ref, "files")
+    conn = open_context(click_ctx).conn
+    with db.read_snapshot(conn):
+        if explorations.get(conn, exploration_id) is None:
+            raise CliError(f"canopy has no {_ref(exploration_id)}")
+        if number is None:
+            found = explorations.latest_round(conn, exploration_id)
+            if found is None:
+                click.echo(f"{_ref(exploration_id)} has no round yet.")
+                return 0
+        else:
+            found = exploration_files.by_number(conn, exploration_id, number)
+            if found is None:
+                raise CliError(f"{_ref(exploration_id)} has no round {number}")
+        files = exploration_files.files_of(conn, found)
+    if source is not None:
+        files = [s for s in files if s.name == source]
+        if not files:
+            raise CliError(f"round {found.n} has no record of source {one_line(source)!r}")
+    click.echo(f"{_ref(exploration_id)}  round {found.n}  {found.outcome or 'running'}")
+    if not files:
+        click.echo("No source snapshot recorded.")
+    for group in files:
+        _show_files(group, all_files=all_files)
     return 0
 
 
@@ -257,7 +349,9 @@ def show(ctx: Context, exploration_id: int) -> None:
     Raises:
         CliError: canopy has no such exploration.
     """
-    found = explorations.get(ctx.conn, exploration_id)
+    with db.read_snapshot(ctx.conn):
+        found = explorations.get(ctx.conn, exploration_id)
+        changes = explorations.changes(exploration_id).all(ctx.conn)
     if found is None:
         raise CliError(f"canopy has no {_ref(exploration_id)}")
     click.echo(f"{_ref(found.id)}: {found.status}, opened {age(found.opened_at)} ago via {found.channel}")
@@ -269,9 +363,7 @@ def show(ctx: Context, exploration_id: int) -> None:
     version = explorations.newest_version(ctx.conn, found.id)
     read = f"you have read version {found.seen_version}" if found.seen_version else "you have read none"
     click.echo(f"  brief at version {version}; {read}" if version else "  no brief yet")
-    _show_text("Question", found.question)
-    if found.until is not None:
-        _show_text("Done when", found.until)
+    _show_wording(found, changes)
     digest = exploration_versions.digest(ctx.conn, found.id)
     if digest.version > digest.since and digest.lines:
         click.echo(f"\nNew since you last read (version {digest.since} -> {digest.version}):")
@@ -290,6 +382,8 @@ def show(ctx: Context, exploration_id: int) -> None:
         _show_round(entry)
     if not rounds:
         click.echo("  none yet")
+    else:
+        click.echo(f"  Files by round: `canopy exploration files {_ref(found.id)} --round N` (--all lists every path)")
     _show_advice(ctx, found, {r.id: r.n for r in rounds})
 
 
@@ -298,23 +392,32 @@ def replied(ctx: Context, exploration_id: int) -> None:
 
     It promises a round only to one that is open and within its budget, whatever the reply recorded.
     """
-    found = explorations.get(ctx.conn, exploration_id)
-    if found is None:
-        return
-    used = exploration_budget.spent(ctx.conn, found.id)
+    with db.read_snapshot(ctx.conn):
+        found = explorations.get(ctx.conn, exploration_id)
+        if found is None:
+            return
+        used = exploration_budget.spent(ctx.conn, found.id)
+        running = explorations.running_round(ctx.conn, found.id)
     if found.status is ExplorationStatus.SPENT or exploration_budget.over_budget(found, used) is not None:
         click.echo(
-            f"Its budget is spent, so your advice waits: `canopy exploration budget {_ref(found.id)}` gives it more.",
+            f"Budget spent — {_budget(found, used)}. Your advice waits until you raise it with "
+            f"`canopy exploration budget {_ref(found.id)}`.",
         )
         return
     if found.status is not ExplorationStatus.OPEN:
         # Stuck or done still: a reply opens either again, but for a submission sent again once a round answered it.
         return
-    running = explorations.running_round(ctx.conn, found.id)
-    if running is not None:
-        click.echo(f"Round {running.n} is running and started without it; the round after it reads and answers it.")
+    number = f"{used.rounds + 1} of {found.max_rounds}"
+    if running is None:
+        click.echo(f"Round {number} is due now.")
     else:
-        click.echo("Its next round reads and answers it.")
+        click.echo(
+            f"Round {running.n} is running. If the exploration stays open, round {number} is due when it finishes.",
+        )
+    click.echo(
+        f"That round skips the {explorations.cadence(found.every_minutes)} interval, answers your advice "
+        "and counts against the budget.",
+    )
     if ctx.config.capacity.max_explorations == 0:
         click.echo("capacity.max_explorations is 0, so no tick starts a round until you raise it.")
 
@@ -427,10 +530,46 @@ def _budget(found: records.Exploration, used: exploration_budget.Spent) -> str:
     return said
 
 
+def _show_wording(found: records.Exploration, changes: Sequence[records.ExplorationChange]) -> None:
+    if changes:
+        click.echo(f"\nCurrent wording since {changes[-1].changed_at}")
+    _show_text("Question", found.question)
+    if found.until is not None:
+        _show_text("Done when", found.until)
+    elif changes:
+        _show_text("Done when", "(no stopping rule)")
+    since = found.opened_at
+    for change in changes:
+        when = f"after round {change.after_round} started" if change.after_round else "before the first round"
+        click.echo(f"\nPrevious wording from {since} to {change.changed_at} (changed {when})")
+        _show_text("Question", change.question_was)
+        _show_text("Done when", change.until_was or "(no stopping rule)")
+        since = change.changed_at
+
+
 def _show_text(heading: str, text: str) -> None:
     click.echo(f"\n{heading}:")
     for line in printable(text).splitlines():
         click.echo(f"    {line}")
+
+
+def _show_files(files: exploration_files.SourceFiles, *, all_files: bool) -> None:
+    click.echo(f"\n{files.name}  {files.summary}")
+    for label, paths in (
+        ("Reported as used", files.used),
+        ("Given", files.given),
+        ("Waiting for a later round", files.waiting),
+        ("Too large for a round", files.too_large),
+    ):
+        if paths is None:
+            click.echo(f"  {label} — not recorded")
+            continue
+        click.echo(f"  {label} ({len(paths)})")
+        shown = paths if all_files else paths[:SAMPLE]
+        for path in shown:
+            click.echo(f"    {path if all_files else one_line(path)}")
+        if len(shown) < len(paths):
+            click.echo(f"    … {len(paths) - len(shown)} more (--all)")
 
 
 def _show_round(entry: records.ExplorationRound) -> None:

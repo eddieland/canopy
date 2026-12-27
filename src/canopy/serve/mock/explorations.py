@@ -536,6 +536,14 @@ def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str]) ->
     for exploration in _EXPLORATIONS:
         _seed(conn, state_dir, at, exploration)
     records.insert(
+        records.ExplorationChange,
+        exploration_id=OPEN,
+        after_round=1,
+        question_was="Why did checkout conversion drop on phones?",
+        until_was=None,
+        changed_at=at(-20 * _DAY),
+    ).run(conn)
+    records.insert(
         records.ExplorationFreshness,
         exploration_id=STUCK,
         source="runbooks",
@@ -626,6 +634,39 @@ def _advise(
     return written.id
 
 
+def _snapshot(e: _Exploration, name: str, *, newest: bool) -> dict[str, object]:
+    """Return a copy with every cited path among the files given, with room for files no round has read."""
+    count, left_out, problem = (e.copied or {}).get(name, (0, 0, None))
+    given, large = e.given.get(name, (count, 0))
+    cited = sorted(
+        {
+            evidence.path
+            for entry in e.rounds
+            if entry.brief
+            for candidate in entry.brief.candidates
+            for evidence in (*candidate.supports, *candidate.against)
+            if evidence.source == name
+        },
+    )
+    paths = [*cited, *(f"file-{i}.md" for i in range(len(cited), count - large))]
+    too_large = [f"large-{i}.md" for i in range(large)]
+    source: dict[str, object] = {
+        "name": name,
+        "digest": f"{e.id:02x}" * 32,
+        "files": count,
+        "bytes": count * 2100,
+        "left_out": left_out,
+        # Only the newest round's copy met the source that is gone.
+        "problem": problem if newest else None,
+        "given": paths[:given],
+        "too_large": too_large,
+    }
+    if e.id == OPEN:
+        source["hashes"] = {path: f"{i:02x}" * 32 for i, path in enumerate([*paths, *too_large], 1)}
+        source["skipped"] = {"hidden": 1, "not_text": 1} if left_out else {}
+    return source
+
+
 def _round(
     conn: sqlite3.Connection,
     *,
@@ -651,22 +692,8 @@ def _round(
         cost_usd=None,
     )
     [ran] = run.returned(conn)
-    copied = e.copied or {}
-    sources: list[dict[str, object]] = [
-        {
-            "name": name,
-            "digest": f"{e.id:02x}{n:02x}" * 16,
-            "files": copied.get(name, (0, 0, None))[0],
-            "bytes": copied.get(name, (0, 0, None))[0] * 2100,
-            # Only the newest round's copy met the source that is gone.
-            "left_out": copied.get(name, (0, 0, None))[1],
-            "problem": copied.get(name, (0, 0, None))[2] if newest else None,
-            "given": [f"file-{i}.md" for i in range(e.given.get(name, (copied.get(name, (0,))[0],))[0])],
-            "too_large": [f"large-{i}.md" for i in range(e.given.get(name, (0, 0))[1])],
-        }
-        for name in e.sources
-    ]
-    # The runbooks carry dates. The other explorations have older snapshots with counts alone.
+    sources = [_snapshot(e, name, newest=newest) for name in e.sources]
+    # The runbooks carry dates as well.
     if e.id == STUCK:
         seen = at(e.rounds[0].started)[:10]
         paths = ["export/timings.md", *(f"file-{i}.md" for i in range(1, 12))]

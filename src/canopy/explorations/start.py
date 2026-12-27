@@ -233,7 +233,8 @@ def prepare(
                 logs_dir=sources.runs_dir(ctx.state_dir, exploration.id),
                 model=model.name if model is not None else None,
             )
-            made = exploration_rounds.begin(
+            # Take the words at the start of the round, including any edit made while its sources were copied.
+            exploration, made = exploration_rounds.begin(
                 ctx.conn,
                 exploration.id,
                 run_id=run_id,
@@ -312,11 +313,13 @@ def render(
     """
     conn = ctx.conn
     version, _ = exploration_rounds.current(conn, exploration.id)
+    change = explorations.change_after(conn, exploration.id, made.n - 1)
     advice = [m for m in explorations.pending_advice(conn, exploration.id) if m.id in standing.advice]
     values: dict[str, str | None] = {
         "RESULT": run_result.tool_name(history.SERVER),
         "QUESTION": exploration.question,
         "UNTIL": exploration.until,
+        "PREVIOUS": _data({"question": change.question_was, "until": change.until_was}) if change else None,
         "ADVICE": "\n".join(f"- {m.id}: {m.body}" for m in advice) or prompts.NONE,
         "VERSION": str(version),
         "BRIEF": _data(json.loads(exploration_brief.stored(standing.brief))),

@@ -3,7 +3,7 @@
 An exploration is a question the operator hands canopy to work on for weeks, from sources they name: a round at a
 time, at its cadence, within its budget, each round revising a brief the operator reads. This module is its journal
 side. Only the operator's channels write one, and every write of theirs here refuses inside a tick or any agent's run
-(`inside_run`, TRUST_MODEL T1): opening one, and each word of advice (`conversation.reply`), is what authorizes a
+(`inside_run`, TRUST_MODEL T1): opening or editing one, and each word of advice (`conversation.reply`), authorizes a
 round, and the question their instruction. One is opened from the operator's shell alone, since it names paths on
 their machine. What a round reads is untrusted, and no round writes here: canopy records what its result reported, in
 code.
@@ -144,6 +144,64 @@ def open_(
 def get(conn: sqlite3.Connection, exploration_id: int) -> records.Exploration | None:
     """Return exploration `exploration_id`, or None if there is none."""
     return records.select(records.Exploration).where("id = ?", exploration_id).one(conn)
+
+
+def edit(
+    conn: sqlite3.Connection,
+    exploration_id: int,
+    *,
+    question: str | None = None,
+    until: str | None = None,
+    clear_until: bool = False,
+) -> records.Exploration:
+    """Change the operator's question or stopping rule, keeping the old pair and making one round due (§47).
+
+    Returns:
+        The exploration as it now stands, open unless its budget is spent.
+
+    Raises:
+        Refused: inside a tick or run, for an unknown or stopped exploration, invalid wording as at opening,
+            contradictory options or no change.
+    """
+    conversation.check_operator()
+    if clear_until and until is not None:
+        raise Refused("bad_until", "either set the stopping rule or clear it")
+    with db.transaction(conn):
+        before = _known(conn, exploration_id)
+        if before.status is ExplorationStatus.STOPPED:
+            raise Refused("stopped", f"{PREFIX}{exploration_id} is stopped and cannot be edited")
+        asked = before.question if question is None else _text(question, MAX_QUESTION, "bad_question", "the question")
+        rule = None if clear_until else before.until
+        if until is not None:
+            rule = _text(until, MAX_UNTIL, "bad_until", "the stopping rule")
+        if (asked, rule) == (before.question, before.until):
+            raise Refused("unchanged", "change the question, the stopping rule, or both")
+        last = latest_round(conn, exploration_id)
+        records.insert(
+            records.ExplorationChange,
+            exploration_id=exploration_id,
+            after_round=last.n if last else 0,
+            question_was=before.question,
+            until_was=before.until,
+            changed_at=db.now(),
+        ).run(conn)
+        records.update(records.Exploration).set(question=asked, until=rule).where("id = ?", exploration_id).run(conn)
+        over = exploration_budget.over_budget(before, exploration_budget.spent(conn, exploration_id))
+        if over is not None and before.status is not ExplorationStatus.SPENT:
+            set_status(conn, exploration_id, ExplorationStatus.SPENT, over)
+        elif before.status in (ExplorationStatus.STUCK, ExplorationStatus.DONE) and over is None:
+            set_status(conn, exploration_id, ExplorationStatus.OPEN, None)
+        return _known(conn, exploration_id)
+
+
+def changes(exploration_id: int) -> records.Query[records.ExplorationChange]:
+    """Return a query of edits to this exploration, in the order the operator made them."""
+    return records.select(records.ExplorationChange).where("exploration_id = ?", exploration_id).order_by("id")
+
+
+def change_after(conn: sqlite3.Connection, exploration_id: int, n: int) -> records.ExplorationChange | None:
+    """Return the first edit between the starts of rounds n and n+1, holding the wording round n saw."""
+    return changes(exploration_id).where("after_round = ?", n).limit(1).one(conn)
 
 
 def every(conn: sqlite3.Connection) -> list[records.Exploration]:

@@ -78,7 +78,7 @@ class ExplorationRound(Row):
     #: The newest of the operator's advice when it started; None when there was none.
     message_id: int | None
     #: The snapshot of its sources, a JSON array of `{"name", "digest", "files", "bytes", "left_out", "problem",
-    #: "hashes", "given", "too_large", "dates"}`: what canopy copied, and which files' text the round was given.
+    #: "hashes", "given", "too_large", "dates", "skipped"}`: what canopy copied and the text given to the round.
     sources_json: str
     #: What it had to do beside its own next step, `{"answer": [message ids], "refute": key or null, "prune": bool}`.
     duties_json: str
@@ -156,3 +156,17 @@ class ExplorationAnswer(Row):
     #: The round's text: shown beneath the advice, and no instruction to anyone.
     answer: str
     answered_at: str
+
+
+@dataclass(frozen=True)
+class ExplorationChange(Row):
+    """The wording an operator replaced, when, and after which round started (0 before the first)."""
+
+    TABLE: ClassVar[LiteralString] = "exploration_changes"
+
+    id: int
+    exploration_id: int
+    after_round: int
+    question_was: str
+    until_was: str | None
+    changed_at: str

@@ -95,7 +95,7 @@ function Exploration({ detail }: { detail: ExplorationDetail }) {
                 <ExplorationNews detail={detail} />
                 <ExplorationBriefPanel detail={detail} />
                 <ExplorationAdvicePanel detail={detail} enabled={enabled} />
-                <ExplorationRounds rounds={detail.rounds} />
+                <ExplorationRounds exploration={exploration.id} rounds={detail.rounds} />
                 <ExplorationSources sources={detail.sources} />
             </div>
         </>

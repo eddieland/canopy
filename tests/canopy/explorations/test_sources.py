@@ -104,6 +104,7 @@ def test_what_is_not_plain_text_or_is_the_runtimes_to_read_is_left_out(
     [source] = copied(conn, tmp_path / "desk", docs).sources
     assert sorted(source.files) == ["a.md"]
     assert source.left_out == 7
+    assert source.skipped == {"hidden": 2, "excluded": 3, "not_text": 2}
 
 
 def test_each_bound_holds(conn: sqlite3.Connection, tmp_path: Path) -> None:
@@ -113,9 +114,11 @@ def test_each_bound_holds(conn: sqlite3.Connection, tmp_path: Path) -> None:
     with mock.patch.object(sources, "MAX_FILE_BYTES", 4):
         [source] = sources.snapshot(exploration, desk, version=Version.TWO).sources
         assert (sorted(source.files), source.left_out) == (["a.md", "c.md", "d.md"], 1)
+        assert source.skipped == {"too_large": 1}
     with mock.patch.object(sources, "MAX_SOURCE_FILES", 2):
         [source] = sources.snapshot(exploration, desk, version=Version.TWO).sources
         assert (sorted(source.files), source.left_out) == (["a.md", "b.md"], 2)
+        assert source.skipped == {"limit": 2}
     with mock.patch.object(sources, "MAX_ROUND_BYTES", 7):
         [source] = sources.snapshot(exploration, desk, version=Version.TWO).sources
         # In sorted order: `a.md` fits, `b.md` does not, and the two small ones after it still do, up to the bound.
