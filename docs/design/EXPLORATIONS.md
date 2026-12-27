@@ -24,8 +24,8 @@ The operator opens one with its question and its sources, and may set the time b
 and in dollars, and a stopping rule in words; `exploration:N` names it afterwards (D075). Opening authorizes the work.
 Only the operator's channels write it, refused inside a tick or any
 agent's run (TRUST_MODEL T1), and the same holds for advice, a change of budget, a stop, and the mark that the
-operator read the brief. Only the operator's shell opens one or changes its question or stopping rule. The
-question, the stopping rule, and the advice are the operator's instructions; everything a round reads, and
+operator read the brief. The operator's shell and local MCP session may open and steer one. Its
+question, stopping rule and advice are the operator's instructions; everything a round reads, and
 everything an earlier round wrote, is data. An exploration never reaches the overseer, so no tracker or PR text
 reaches one through it.
 
@@ -35,8 +35,9 @@ the same selection of accepted files as any round, and the number of places left
 draft holds a question, stopping rule, gaps and zero or more specific proposals with reasons. Remembered addresses
 are unverified. Reject an invalid set together. A failed attempt needs fresh input to retry. An accepted report
 waits indefinitely for the signed-in operator to accept the wording, edited or unchanged. Advice, budget and edits
-cannot release that hold. Source decisions are independent. A defined question opened with sources keeps the
-existing direct route unless asked to scope it. Existing explorations have no draft to approve.
+cannot release that hold. Source decisions are independent. A CLI question with sources goes straight to research unless
+asked to scope it. MCP openings default to scoping. With sources, the operator can specify `scope: false`.
+Existing explorations have no draft to approve.
 
 ### A round
 

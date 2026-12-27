@@ -346,7 +346,7 @@ describe('ExplorationSources', () => {
 describe('ExplorationOpening', () => {
     it('shows the command that opens one, and says so when no round starts', () => {
         const { rerender } = show(<ExplorationOpening enabled />)
-        expect(screen.getByText('canopy exploration open "QUESTION" --source NAME=PATH')).toBeTruthy()
+        expect(screen.getByText('canopy exploration open "PROMPT"')).toBeTruthy()
         expect(screen.queryByText('capacity.max_explorations')).toBeNull()
         rerender(
             <QueryClientProvider client={new QueryClient()}>
@@ -354,6 +354,6 @@ describe('ExplorationOpening', () => {
             </QueryClientProvider>,
         )
         expect(screen.getByText('capacity.max_explorations')).toBeTruthy()
-        expect(screen.getByText('canopy exploration open "QUESTION" --source NAME=PATH')).toBeTruthy()
+        expect(screen.getByText('canopy exploration open "PROMPT"')).toBeTruthy()
     })
 })

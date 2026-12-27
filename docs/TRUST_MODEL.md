@@ -270,7 +270,7 @@ Controls:
   reply edited after canopy read it keeps the words first read. Sinks that take `replies` hear what came of an
   operator's reply: a mention recorded, its words cut to a summary, and any reply refused, with canopy's own reason,
   once each; that sends the operator's words back to the channel they were written in (T6).
-- `canopy mcp`'s `act` tool (DESIGN §27) does the operator's `pause`, `resume`, `start`, `stop`, and `reply` for an
+- `canopy mcp`'s `act` tool (DESIGN §27) does `pause`, `resume`, `start`, `stop`, `reply` and `explore` for an
   agent in the operator's own session, through the functions and guards those commands use, recorded on the channel
   `cli` as their shell's commands are. Only a process running as the operator reaches it, having started the server
   over stdio, and it refuses as `inside_run` in canopy's ticks and runs, so no agent canopy starts can call it wherever
@@ -382,19 +382,20 @@ Controls:
   plan runs and every run of its members, so a member's worker, public or private, can quote it as it can its own
   ticket's; membership stays the operator's word alone (DESIGN §43).
 - An exploration (DESIGN §47, ROADMAP M78) is authorized by its opening, written only through `core/explorations.py`
-  by `canopy exploration open` in the operator's shell, refused as `inside_run` when `CANOPY_TICK_ID` or
-  `CANOPY_RUN_ID` is set; it names paths on the operator's machine, so no other channel opens one, and the function
-  that records one takes no channel. Only the operator's shell can edit the question or stopping rule or set, clear
-  or snooze a source reminder under the same guard. Advice, `canopy reply exploration:N`, a budget change, `canopy stop
+  by the operator's shell or their local MCP session. Both refuse as `inside_run` when `CANOPY_TICK_ID` or
+  `CANOPY_RUN_ID` is set. Only the shell can set, clear or snooze a source reminder under the same guard.
+  Advice, `canopy reply exploration:N`, a budget change, `canopy stop
   exploration:N`, and the mark that the operator read its brief, which an agent could otherwise set to hide a change
   of view, are the operator's alone as well, each refused as `inside_run`. Advice, the mark, and a stop also come
   from the web UI behind the listener secret (T8), which opens none and changes no budget. Its question, its stopping
   rule, and the advice are the operator's instructions. Old wording is data. Advice or an edit reopens one that is
   stuck or done, and only within its budget: one whose rounds have used the budget up is left spent until the
   operator raises it.
-  The `act` tool (above) reaches advice and stop only, as it does any reply and stop.
-  Its residual holds here too, so an agent the operator lets call it unasked can stop an exploration, or
-  advise one as the operator, which opens it again within its budget. An exploration never reaches the overseer, so
+  The operator's `explorations` tool lists and shows explorations, including model-written briefs and draft
+  wording, without raw copies, previews or a read mark. The residual of `act` applies here too. An agent allowed
+  to act unasked can open work, change its question, stopping rule or budget, advise it, stop it, propose sources
+  or refresh an accepted page by id. These can spend money, contact an approved site or hold work for a decision.
+  Neither tool can accept a draft or decide on a source. An exploration never reaches the overseer, so
   no tracker or PR text reaches one through it.
   Every new source, including one named at opening, needs an individual decision. Only accepted sources reach
   the copier. The scheduler and the transaction starting a round both refuse it while proposals wait. A source
@@ -1471,8 +1472,9 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   (DESIGN §13), attach a text file to a ticket, a task, or an epic, one a request within the body bound, and remove
   one, as `canopy attach` and `canopy detach` do (DESIGN §22),
   advise an exploration, mark its brief read, and stop it, as `canopy reply exploration:N`, `canopy exploration
-  brief`, and `canopy stop exploration:N` do, never opening one or changing its budget, which name paths and spend
-  and stay the shell's (DESIGN §47). The signed-in page alone decides each proposal, once, by exploration and
+  brief`, and `canopy stop exploration:N` do, never opening one or changing its budget (DESIGN §47). The operator
+  can refresh an accepted page or enable daily checks of it. Only the signed-in page can accept the draft,
+  with or without edits, and decide on each proposal once, by exploration and
   proposal id. On explicit request it can preview a proposed regular file, up to five lines of the first 2 KiB,
   without following links. This read goes only to the browser. The request takes no path. The mock serves fixture
   text only. The operator can also

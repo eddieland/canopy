@@ -45,8 +45,8 @@ fits, up to 512 KiB and 128 KiB of extracted text. The model sees the text as a 
 The page shows the last successful time and hash, and the latest attempt. Checks of one host are a minute apart.
 A failure keeps the previous copy. An unchanged copy spends no round.
 
-Use the shell to set the pace and budget
-(`--every`, `--rounds`, `--usd`), and where you change the budget later with `canopy exploration budget`.
+Set the pace and budget with `--every`, `--rounds` and `--usd`. Change the budget later with
+`canopy exploration budget`.
 
 To change course, run `canopy exploration edit exploration:1 --question "Why only on phones?"`. Give `--until` to
 change the stopping rule too, or on its own. The next round rechecks the same brief. `canopy show exploration:1`
@@ -58,6 +58,13 @@ round starts; the Explorations page, under [Work](/work) in the rail, says so in
 A round can't be talked into much, whatever a line planted in a file says. Its agent has one tool, the one that hands
 in its result: it can't open a file, run a command, search the web, or call your MCP servers. canopy puts the text of
 your sources in its message instead, and that message goes to your model provider, so name only files you'd send there.
+
+## From your agent session
+
+On your own `canopy mcp` server, the `explorations` tool lists explorations or shows one by numeric id.
+Keep your harness asking before each `act`. With the `explore` verb it can open, edit, propose a source,
+change a budget or ask canopy to refresh an accepted page. Use `reply` for advice. MCP defaults to a scoping
+round. Review the draft and every proposal yourself here in the web UI.
 
 ## The list
 

@@ -680,16 +680,15 @@ function copiedText(source: ExplorationSource): string {
 }
 
 /**
- * How an exploration is opened, which no page does: its sources are paths on the operator's machine, so the shell
- * alone opens one (TRUST_MODEL T1). While `enabled` is false it also says that no round starts until
+ * How an exploration is opened (TRUST_MODEL T1). While `enabled` is false it also says that no round starts until
  * `capacity.max_explorations` is raised.
  */
 export function ExplorationOpening({ enabled }: { enabled: boolean }) {
     return (
         <div className="flex flex-col gap-2 p-3 text-sm" data-testid="exploration-opening">
             <p>
-                An exploration reads files on your machine, so you open one from your shell, never from this page:{' '}
-                <Code>{OPEN_COMMAND}</Code>
+                Start with a prompt over MCP or in your shell. <Code>{OPEN_COMMAND}</Code> Review the draft and decide
+                on each source here.
             </p>
             {!enabled && (
                 <p className="text-status-blocked">

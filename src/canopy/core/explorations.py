@@ -4,9 +4,8 @@ An exploration is a question the operator hands canopy to work on for weeks, fro
 time, at its cadence, within its budget, each round revising a brief the operator reads. This module is its journal
 side. Only the operator's channels write one, and every write of theirs here refuses inside a tick or any agent's run
 (`inside_run`, TRUST_MODEL T1): opening or editing one, and each word of advice (`conversation.reply`), authorizes a
-round, and the question their instruction. One is opened from the operator's shell alone, since it names paths on
-their machine. What a round reads is untrusted, and no round writes here: canopy records what its result reported, in
-code.
+round, and the question their instruction. Their own MCP session acts under the shell's guards.
+What a round reads is untrusted, and no round writes here: canopy records what its result reported, in code.
 
 An exploration that is `open` is within its budget: a budget at or below what its rounds used leaves it `spent`
 (`exploration_budget`), here and where advice would open one again.
@@ -37,7 +36,7 @@ if TYPE_CHECKING:
 
 #: What an exploration's reference starts with: `exploration:N` (D075).
 PREFIX: Final = "exploration:"
-#: The channel an exploration is opened through: the operator's shell, and no other (DESIGN §47).
+#: The operator's local shell and MCP sessions record the same channel (DESIGN §47).
 CHANNEL: Final = "cli"
 #: The most a question holds, as an operator message does.
 MAX_QUESTION: Final = conversation.MAX_OPERATOR
@@ -71,6 +70,7 @@ class Source:
     #: Where it is on the operator's machine, an absolute path.
     path: str
     kind: ExplorationSourceKind | None = None
+    reason: str | None = None
 
 
 def open_(
@@ -79,6 +79,7 @@ def open_(
     *,
     sources: Sequence[Source] = (),
     scope: bool = False,
+    agent: bool = False,
     fresh: Sequence[str] = (),
     every_minutes: int = DEFAULT_EVERY_MINUTES,
     max_rounds: int = DEFAULT_ROUNDS,
@@ -88,13 +89,13 @@ def open_(
     """Record the operator's exploration of `question`, open, for a tick to start its first round (DESIGN §47).
 
     It reads no file: whoever calls it resolves each source's path, and a round reports a source it cannot read. It
-    takes no channel, and records the shell's: the sources are paths on the operator's machine, which canopy copies
-    for an agent to read, so no channel that reaches canopy over a network opens one.
+    takes no channel. The shell and operator's local MCP session both record the shell's channel.
 
     Args:
         conn: The journal.
         question: The operator's words: what its rounds work on.
         sources: Proposed files, directories and pages, each under the name a round cites it by.
+        agent: The proposals came from the operator's MCP session and carry explicit kinds and reasons.
         scope: Ask one round to draft the question and stopping rule. Implicit with no sources.
         fresh: Optional reminders by source, each like `notes=30d`.
         every_minutes: Its cadence: a round is due this long after the one before it started.
@@ -145,7 +146,14 @@ def open_(
         if scope or not sources:
             records.insert(records.ExplorationScope, exploration_id=found.id, prompt=asked).run(conn)
         for source in sources:
-            _record(conn, found.id, source, origin="opening", proposer="operator", reason="Named at opening")
+            _record(
+                conn,
+                found.id,
+                source,
+                origin=_origin(source, "opening", agent=agent),
+                proposer="operator agent" if agent else "operator",
+                reason=source.reason if source.reason is not None else "Named at opening",
+            )
         if fresh:
             set_fresh(conn, found.id, fresh)
     return found
@@ -314,8 +322,24 @@ def save_draft(conn: sqlite3.Connection, found: records.ExplorationRound, draft:
     return None
 
 
-def propose(conn: sqlite3.Connection, exploration_id: int, source: Source, *, reason: str) -> records.ExplorationSource:
-    """Propose one additional resource from the operator's shell.
+def _origin(source: Source, where: str, *, agent: bool) -> str:
+    if not agent:
+        return where
+    if source.kind is None:
+        raise Refused("bad_source", "an agent must say what kind of resource it proposes")
+    suffix = " · unverified" if source.kind is ExplorationSourceKind.PAGE else ""
+    return f"MCP {where}{suffix}"
+
+
+def propose(
+    conn: sqlite3.Connection,
+    exploration_id: int,
+    source: Source,
+    *,
+    reason: str,
+    agent: bool = False,
+) -> records.ExplorationSource:
+    """Propose one additional resource from the operator's shell or local MCP session.
 
     Returns:
         The undecided proposal.
@@ -325,7 +349,14 @@ def propose(conn: sqlite3.Connection, exploration_id: int, source: Source, *, re
     """
     conversation.check_operator()
     with db.transaction(conn):
-        return _record(conn, exploration_id, source, origin="added", proposer="operator", reason=reason)
+        return _record(
+            conn,
+            exploration_id,
+            source,
+            origin=_origin(source, "added", agent=agent),
+            proposer="operator agent" if agent else "operator",
+            reason=reason,
+        )
 
 
 def _record(

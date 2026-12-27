@@ -21,8 +21,8 @@ export const EXPLORATION_LOOK: Record<ExplorationStanding, ExplorationLook> = {
     stopped: { state: 'stopped', word: 'stopped' },
 }
 
-/** The command that opens an exploration, which only the operator's shell does: it names paths on their machine. */
-export const OPEN_COMMAND = 'canopy exploration open "QUESTION" --source NAME=PATH'
+/** Open from a prompt. The operator reviews the scoping round here. */
+export const OPEN_COMMAND = 'canopy exploration open "PROMPT"'
 
 /** What an exploration used of its budget, `9 of 20 rounds`, with its dollars once any are known or bounded. */
 export function budgetText(exploration: ExplorationSummary): string {

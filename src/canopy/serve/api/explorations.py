@@ -1,11 +1,11 @@
 """The operator's explorations (DESIGN §47): what `canopy exploration list` and `canopy show exploration:N` print.
 
-Each is a question the operator opened from their shell, worked on a round at a time, with the brief its rounds
+Each is a question the operator opened, worked on a round at a time, with the brief its rounds
 revise: a model's reading of sources no one vetted, untrusted text. The overseer never reads one.
 
 The operator advises one, marks its brief read, and stops it through the functions `canopy reply exploration:N`,
 `canopy exploration brief`, and `canopy stop exploration:N` call, with channel `web` (TRUST_MODEL T1). No route opens
-one or changes its budget: an opening names paths on the operator's machine, so those are the shell's alone.
+one or changes its budget. Only the signed-in operator here can decide on sources and drafts.
 """
 
 from __future__ import annotations
