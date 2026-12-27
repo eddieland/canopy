@@ -62,7 +62,7 @@ from canopy.core import (
     sql,
 )
 from canopy.core.items import ACTION_PREFIX, Item, age, fingerprint, grouped, one_line, subject
-from canopy.core.vocab import Decider, Phase, RunKind, RunStatus, TickStatus
+from canopy.core.vocab import CheckInStatus, Decider, Phase, RunKind, RunStatus, TickStatus
 from canopy.infra import logs
 from canopy.infra.text import printable
 from canopy.loop import archive, relabel
@@ -570,6 +570,10 @@ def _raised(ctx: Context) -> list[Item]:
         if not f.dismissed
     ]
     waiting = [_task_item(w) for w in tasks.awaiting(ctx.conn)]
+    waiting.extend(
+        Item(f"{TASK_PREFIX}{r.task_id}", "check_in_refused", r.blocker or "refused", r.changed_at)
+        for r in records.select(records.TaskCheckIn).where("status = ?", CheckInStatus.REFUSED).all(ctx.conn)
+    )
     unrecorded = [_unrecorded_item(u) for u in task_tickets.unrecorded(ctx.conn)]
     plans = epic_runs.review_items(ctx.conn) + epic_findings.items(ctx.conn) + epic_merges.items(ctx.conn)
     plans += epic_runs.failed_items(ctx.conn, ctx.config)

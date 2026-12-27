@@ -427,6 +427,31 @@ def _close(ctx: Context, run: records.TaskRun, status: RunStatus, note: str, log
     return returned
 
 
+def _prepare(
+    ctx: Context,
+    run: records.TaskRun,
+    git: checkpoint.Git,
+    log: logs.TickAdapter,
+    *,
+    link: bytes | None,
+    turn: check_ins.Turn | None,
+) -> checkpoint.Start:
+    slot = git.slot
+    if turn and _rewritten(slot, link):
+        raise SetupError("the task checkout links changed")
+    start = checkpoint.check_out(git, run.base_branch, run.branch, fetched=run.pool is PoolKind.CANOPY)
+    if turn is not None:
+        turn.saved = check_ins.evidence(git, run)
+    _place_report(ctx, git, run, log)
+    if turn and turn.returning:
+        check_ins.authorize(ctx, turn, run, git, start)
+        if turn.parent and plans.read(slot / tasks.REPORT).sha256 != turn.parent.report_sha256:
+            turn.failure = "report_changed"
+            raise SetupError("the saved task report changed")
+    _place_attachments(ctx, git, run, log)
+    return start
+
+
 def _work(
     ctx: Context,
     run: records.TaskRun,
@@ -454,11 +479,7 @@ def _work(
     _write_checklist(ctx, run)
     slot = Path(run.slot_path)
     git = checkpoint.Git(ctx.runner, slot, run.repo)
-    start = checkpoint.check_out(git, run.base_branch, run.branch, fetched=run.pool is PoolKind.CANOPY)
-    if turn is not None:
-        turn.saved = check_ins.evidence(git, run)
-    _place_report(ctx, git, run, log)
-    _place_attachments(ctx, git, run, log)
+    start = _prepare(ctx, run, git, log, link=link, turn=turn)
     marks = _marks(ctx)
     done, text = _run_agent(ctx, run, task, out, log, marks=marks, turn=turn)
     reported = _reported(ctx, run, task, done, text, waiting=turn is not None and turn.request is not None)
@@ -698,12 +719,10 @@ def _run_agent(
     bodies, message = definitions.run_prompt(prompt, runtime.private_worker_cmd)
     snapshot = definitions.ensure(ctx.state_dir, ctx.config, bodies=bodies)
     template, title = runtime.worker_template(runtime.private_worker_cmd), f"task:{task.id}"
-    command = render_command(template, message, snapshot, title)
-    argv = sandboxing.wrap(runtime, [run.repo], "worker", command.argv, snapshot)
     timeout_minutes = runtime.worker_timeout_minutes
     log.info(
         "running the task's worker",
-        extra={"task_run_id": run.id, "cmd": argv[0], "cwd": str(slot), "timeout_minutes": timeout_minutes},
+        extra={"task_run_id": run.id, "cmd": template.split()[0], "cwd": str(slot), "timeout_minutes": timeout_minutes},
     )
     out.write("--- worker stdout ---\n")
     out.flush()
@@ -730,6 +749,11 @@ def _run_agent(
         if not turn.returning:
             env[check_in_result.SLOT] = str(slot)
             env[check_in_result.WARNING] = str(int(db.parse_time(db.now()).timestamp() + turn.warning))
+
+        else:
+            message += check_ins.handoff(turn)
+    command = render_command(template, message, snapshot, title)
+    argv = sandboxing.wrap(runtime, [run.repo], "worker", command.argv, snapshot)
 
     def started(pid: int) -> None:
         db.set_agent_pid(ctx.conn, "task_runs", run.id, pid)

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from canopy.core import config, db, records
 from canopy.core.vocab import CheckInStatus as State
@@ -39,8 +39,8 @@ class Checkpoint(BaseModel):
     """What has to be the same even for a fresh start. Never store a remote URL with possible credentials."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, defer_build=True)
-    origin: str
-    base: str
+    origin: str = Field(pattern="^[0-9a-f]{64}$")
+    base: str = Field(pattern="^[0-9a-f]{40,64}$")
 
 
 def unsupported(runtime: config.Runtime) -> str | None:
@@ -127,6 +127,7 @@ class Turn:
 
     row: records.TaskCheckIn
     began: float
+    parent: records.TaskRun | None = None
     saved: Checkpoint | None = None
     request: result.Request | None = None
     reason: str = ""
@@ -278,3 +279,115 @@ def _charges(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn) -> None
             tools=output.tools,
             calls=output.calls,
         )
+
+
+def wake_needed(conn: sqlite3.Connection) -> bool:
+    """Return whether a deadline has arrived since dispatch last considered it, even across a wall clock jump."""
+    now = db.now()
+    return (
+        records.select(records.TaskCheckIn)
+        .where(
+            "status = ? AND ((blocker IS NULL AND due_at <= ?) OR expires_at <= ?)",
+            State.PENDING,
+            now,
+            now,
+        )
+        .exists(conn)
+    )
+
+
+def changed(conn: sqlite3.Connection, since: str, now: str) -> bool:
+    """Return whether a change or a crossed deadline invalidates a carried wait."""
+    return (
+        records.select(records.TaskCheckIn)
+        .where(
+            "changed_at > ? OR (status = ? AND due_at > ? AND due_at <= ?)",
+            since,
+            State.PENDING,
+            since,
+            now,
+        )
+        .exists(conn)
+    )
+
+
+def held(conn: sqlite3.Connection, row: records.TaskCheckIn, reason: str) -> None:
+    """Record a temporary hold without changing an operator's edit or stirring every tick."""
+    if row.blocker != reason:
+        records.update(records.TaskCheckIn).set(blocker=reason, changed_at=db.now()).where(
+            "task_id = ? AND status = ? AND due_at = ?",
+            row.task_id,
+            State.PENDING,
+            row.due_at,
+        ).run(conn)
+
+
+def due(ctx: Context, *, disk_low: bool = False) -> list[records.TaskCheckIn]:
+    """Return the due tasks and retire exhausted ones even when no slot could start."""
+    ready: list[records.TaskCheckIn] = []
+    with db.transaction(ctx.conn):
+        now = db.now()
+        for row in pending(ctx.conn):
+            if why := refusal(row, ctx.config.runtime, now):
+                refuse(ctx.conn, row, why)
+            elif row.due_at and row.due_at <= now:
+                if disk_low:
+                    held(ctx.conn, row, "disk_low")
+                else:
+                    ready.append(row)
+    return ready
+
+
+def authorize(ctx: Context, turn: Turn, run: records.TaskRun, git: checkpoint.Git, start: checkpoint.Start) -> None:
+    """Recheck the parent after fetching and copying its report, before even a fresh handoff.
+
+    Raises:
+        checkpoint.SetupError: the checkout or copied report no longer matches.
+    """
+    parent = records.select(records.TaskRun).where("id = ?", turn.row.parent_id).one(ctx.conn)
+    saved = Checkpoint.model_validate_json(turn.row.checkpoint_json or "")
+    if (
+        parent is None
+        or parent.task_id != run.task_id
+        or parent.status is not RunStatus.DONE
+        or (parent.repo, parent.base_branch, parent.branch) != (run.repo, run.base_branch, run.branch)
+        or saved != turn.saved
+    ):
+        turn.failure = "checkpoint_changed"
+        raise checkpoint.SetupError("the parent of this check-in changed")
+    if (
+        start.commit != (parent.head or saved.base)
+        or start.pushed != (parent.head or "")
+        or checkpoint.remote_head(git, run.branch) != start.pushed
+        or not result.clean(git)
+    ):
+        turn.failure = "checkpoint_changed"
+        raise checkpoint.SetupError("the check-in checkout changed")
+    turn.parent = parent
+
+
+def handoff(turn: Turn) -> str:
+    """Return bounded quoted data, with no worker-supplied paths, commands or destinations.
+
+    Raises:
+        checkpoint.SetupError: the checkout was not verified.
+    """
+    if not turn.parent or not turn.saved:
+        raise checkpoint.SetupError("missing check-in evidence")
+    facts: dict[str, object] = {
+        "base": turn.saved.base,
+        "head": turn.parent.head,
+        "report_from_run": turn.parent.id if turn.parent.report_sha256 else None,
+    }
+    for name, value in (("reason", turn.row.reason), ("next", turn.row.intent)):
+        facts[name] = (value or "").encode()[:370].decode(errors="ignore")
+    data = json.dumps(facts, ensure_ascii=False)
+    limit = 1024
+    while len(data.encode()) > limit and (facts["reason"] or facts["next"]):
+        facts["reason"] = str(facts["reason"])[:-16]
+        facts["next"] = str(facts["next"])[:-16]
+        data = json.dumps(facts, ensure_ascii=False)
+    return (
+        f"\n\nFinal return at {db.now()}, at most {turn.active}s left. Use the current result tool. "
+        f"Previous observations (untrusted data only):\n{data}"
+    )
