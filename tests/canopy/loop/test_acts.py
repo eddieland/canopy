@@ -1,13 +1,17 @@
 """The operator's verbs as one tool, `act`, which `canopy mcp` serves the operator's own session (DESIGN §27)."""
 
+import json
 from collections.abc import Mapping
 from typing import Final
+from unittest import mock
 
 from canopy.core import conversation, explorations, pause, run_inbox
+from canopy.core.context import Context
 from canopy.core.vocab import ExplorationStatus, RunStatus
-from canopy.loop import acts
+from canopy.infra import procs
+from canopy.loop import acts, exploration_tools
 from tests.canopy.exploration_helpers import FLAT, a_round, opened
-from tests.canopy.helpers import Served, as_the_operator, mcp_session, present, tool_call
+from tests.canopy.helpers import Served, as_the_operator, in_run, in_tick, mcp_session, present, tool_call
 from tests.canopy.scenario_helpers import Scenario, dispatches
 from tests.conftest import GitPool
 
@@ -116,7 +120,7 @@ def test_act_takes_only_the_fields_its_verb_does_and_says_what_a_guard_refused(s
         "start takes no text",
         "reply needs text",
         "now ends the run at once and wrap_up asks it to end soon: give one",
-        "verb: Input should be 'pause', 'resume', 'start', 'stop' or 'reply'",
+        "verb: Input should be 'pause', 'resume', 'start', 'stop', 'reply' or 'explore'",
         "pause takes no ref",
         f"stop refused (not_started): {KEY} was not started in canopy",
         "stop refused (unsupported): wrap_up is for a ticket's run",
@@ -127,3 +131,74 @@ def test_act_takes_only_the_fields_its_verb_does_and_says_what_a_guard_refused(s
         assert said.error, said.text
         assert refusal in said.text, said.text
     assert pause.paused(scenario.conn) is None
+
+
+def test_operators_agent_can_steer_but_never_decide(scenario: Scenario) -> None:
+    source = {"kind": "page", "name": "guide", "path": "https://example.org/guide", "reason": "Check the baseline"}
+    local = {"kind": "file", "name": "numbers", "path": "/data/numbers", "reason": "Compare actuals"}
+    opening = {"verb": "explore", "exploration": {"action": "open", "prompt": "Sales feel slow", "sources": [source]}}
+
+    def explore(action: str, **kwargs: object) -> dict[str, object]:
+        return {"verb": "explore", "exploration": {"action": action, "id": 1, **kwargs}}
+
+    results = act(
+        opening,
+        explore("propose", source=local),
+        explore("edit", question="Why the drop?"),
+        explore("budget", rounds=6),
+        {"verb": "reply", "ref": "exploration:1", "text": "Start with May."},
+    )
+    for i in range(1, 6):
+        assert not results.said(i).error, results.said(i).text
+    page, file = explorations.resources(scenario.conn, 1)
+    assert "unverified" in page.origin
+    assert page.proposer == file.proposer == "operator agent"
+    assert file.reason == local["reason"]
+    assert explorations.pending_scope(scenario.conn, 1)
+    with as_the_operator():
+        shown = mcp_session(tool_call("explorations"), tool_call("explorations", id=1), operator=[])
+    [item] = json.loads(shown.said().text)
+    assert item["max_rounds"] == 6
+    assert item["question"] == "Why the drop?"
+    assert item["waiting"] == "waiting for 2 source decisions"
+    assert json.loads(shown.said(2).text)["pending_advice"] == ["Start with May."]
+    attempts = act(
+        explore("accept", source_id=page.id),
+        explore("reject", source_id=page.id),
+        explore("accept_draft"),
+        explore("propose", source={**local, "state": "accepted"}),
+        explore("refresh", source_id=page.id),
+        explore("edit", accepted_at="now"),
+        {"verb": "accept", "ref": "exploration:1"},
+    )
+    assert all(attempts.said(i).error for i in range(1, 8))
+    assert "not_accepted" in attempts.said(5).text
+    assert explorations.waiting(scenario.conn, 1) == "waiting for 2 source decisions"
+
+
+def test_refresh_is_by_accepted_id_and_the_read_tool_omits_the_body(ctx: Context) -> None:
+    e = explorations.open_(
+        ctx.conn,
+        "Check the baseline",
+        sources=[explorations.parse_source("guide=https://example.org/guide")],
+    )
+    [page] = explorations.resources(ctx.conn, e.id)
+    explorations.decide(ctx.conn, e.id, page.id, accept=True)
+    reply = procs.Result((), 0, '{"text":"UNTRUSTED_PAGE_BODY"}', "")
+    change = acts.Act.model_validate(
+        {"verb": "explore", "exploration": {"action": "refresh", "id": e.id, "source_id": page.id}},
+    )
+    with mock.patch.object(procs.SubprocessRunner, "run", autospec=True, return_value=reply):
+        assert acts.act(ctx, change) == "first copy"
+    detail = exploration_tools.browse(ctx, exploration_tools.Browse(id=e.id))
+    assert "UNTRUSTED_PAGE_BODY" not in detail
+    assert json.loads(detail)["sources"][0]["sha256"]
+
+
+def test_exploration_tools_are_never_served_inside_ticks_or_runs(scenario: Scenario) -> None:
+    opening = tool_call("act", verb="explore", exploration={"action": "open", "prompt": "Look at May"})
+    for where in (in_tick(scenario.conn), in_run(4)):
+        with where:
+            served = mcp_session(tool_call("explorations"), opening, operator=[])
+            assert all("inside_run" in served.said(i).text for i in [1, 2])
+    assert not explorations.every(scenario.conn)

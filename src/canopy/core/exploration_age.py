@@ -1,4 +1,4 @@
-"""How old the files of an exploration are, by UTC day, from its rounds alone (DESIGN §47)."""
+"""How old an exploration's files are and which page checks need attention (DESIGN §47)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 from canopy.core import db, exploration_rounds, explorations, records
+from canopy.core.vocab import ExplorationSourceKind, SourceState
 
 if TYPE_CHECKING:
     import sqlite3
@@ -95,6 +96,69 @@ def oldest(files: Files, source: str) -> Dates | None:
     return min((d for (name, _), d in files.items() if name == source), key=lambda d: d.since, default=None)
 
 
+@dataclass(frozen=True)
+class _Page(records.View):
+    name: str
+    after_round: int | None
+    changed_at: str | None
+    refresh_at: str | None
+
+
+@dataclass(frozen=True)
+class PageUpdate:
+    """What a new round needs to see and when the next daily check fell due, if overdue."""
+
+    changed: str | None
+    overdue: str | None
+
+    def notes(self) -> list[str]:
+        """Return the reasons to show beside this page."""
+        parts: list[str] = []
+        if self.changed:
+            parts.append("page changed since last given")
+        if self.overdue:
+            parts.append("daily check overdue")
+        return parts
+
+
+def page_updates(
+    conn: sqlite3.Connection,
+    exploration_id: int,
+    latest: records.ExplorationRound | None,
+    now: datetime,
+) -> dict[str, PageUpdate]:
+    """Return changed and overdue pages without reading their text.
+
+    Only a different copy advances after_round. A later check of the same copy or a failed
+    attempt leaves the change waiting until a round has room for this page.
+    """
+    query = (
+        records.view(
+            _Page,
+            "name, after_round, refresh_at, (SELECT ended_at FROM exploration_fetches "
+            "WHERE source_id = exploration_sources.id AND before_sha != after_sha "
+            "ORDER BY id DESC LIMIT 1) AS changed_at",
+        )
+        .from_("exploration_sources")
+        .where(
+            "exploration_id = ? AND kind = ? AND state = ?",
+            exploration_id,
+            ExplorationSourceKind.PAGE,
+            SourceState.ACCEPTED,
+        )
+    )
+    updates: dict[str, PageUpdate] = {}
+    copied = explorations.snapshot_of(latest)
+    for page in query.all(conn):
+        prior = copied.get(page.name, {})
+        pending = page.after_round == (latest.n if latest else 0) or (prior.get("changed") and not prior.get("given"))
+        changed = page.changed_at if pending else None
+        overdue = page.refresh_at if page.refresh_at and db.parse_time(page.refresh_at) <= now else None
+        if changed or overdue:
+            updates[page.name] = PageUpdate(changed, overdue)
+    return updates
+
+
 def summaries(
     conn: sqlite3.Connection,
     exploration_id: int,
@@ -105,9 +169,12 @@ def summaries(
     files = files_of(conn, latest)
     limits = explorations.freshness(conn, exploration_id)
     copied = explorations.snapshot_of(latest)
+    updates = page_updates(conn, exploration_id, latest, now)
     shown: dict[str, str] = {}
-    for name in copied.keys() | limits.keys():
+    for name in copied.keys() | limits.keys() | updates.keys():
         parts: list[str] = []
+        if update := updates.get(name):
+            parts.extend(update.notes())
         if dates := oldest(files, name):
             parts.extend((f"oldest {dates.days(now.date())}d", f"first seen {dates.seen[:10]}"))
             if dates.modified:

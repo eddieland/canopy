@@ -171,7 +171,7 @@ class AttentionItem(Model):
     """The epic it is about, by its id, when it is about one (DESIGN §43): `plan_review`, its plan waiting on you."""
     exploration: int | None = None
     """The exploration it is about, by its id, when it is about one (DESIGN §47): `exploration_changed`,
-    `exploration_stuck`, `exploration_ended`, or `exploration_source_stale`."""
+    `exploration_stuck`, `exploration_sources`, `exploration_ended`, or `exploration_source_stale`."""
     run: int | None = None
     """The running worker's or planner's run whose question it is, by its id (DESIGN §41): `run_question`."""
     review: int | None = None

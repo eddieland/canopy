@@ -13,7 +13,17 @@ import pytest
 from canopy.core import conversation, db, exploration_budget, exploration_rounds, explorations, records
 from canopy.core.vocab import ExplorationStatus, RoundOutcome
 from canopy.infra import resources
-from tests.canopy.exploration_helpers import FLAT, NOTES, QUESTION, a_round, a_version, advised, answered, opened
+from tests.canopy.exploration_helpers import (
+    FLAT,
+    NOTES,
+    QUESTION,
+    a_round,
+    a_version,
+    advised,
+    answered,
+    legacy_open,
+    opened,
+)
 from tests.canopy.helpers import in_run, in_tick, journal_at, present
 from tests.conftest import Journals
 
@@ -100,7 +110,6 @@ SOURCES: Final = tuple(explorations.Source(f"s{n}", f"/srv/{n}") for n in range(
         ({"question": "Why does password=hunter2hunter2 fail?"}, "bad_question: .* looks like it holds a secret"),
         ({"until": ""}, "bad_until: the stopping rule is not one canopy keeps: its text is blank"),
         ({"until": "x" * 601}, "bad_until: .* its text is 601 characters, over 600"),
-        ({"sources": ()}, "bad_source: an exploration reads at least one source"),
         ({"sources": SOURCES}, "bad_source: an exploration reads at most 8 sources, not 9"),
         ({"sources": (explorations.Source("Notes", "/srv/notes"),)}, "bad_source: a source's name matches"),
         ({"sources": (explorations.Source("", "/srv/notes"),)}, "bad_source: a source's name matches"),
@@ -127,7 +136,6 @@ SOURCES: Final = tuple(explorations.Source(f"s{n}", f"/srv/{n}") for n in range(
         "a secret",
         "a blank stopping rule",
         "a stopping rule too long",
-        "no source",
         "too many sources",
         "a name that is no slug",
         "no name",
@@ -206,12 +214,14 @@ def test_an_edit_reopens_within_budget_only(conn: sqlite3.Connection, status: Ex
 
 def test_an_open_exploration_keeps_its_schedule_across_the_upgrade(journals: Journals, tmp_path: Path) -> None:
     conn = journal_at(journals, tmp_path, 64)
-    before = opened(conn)
+    before = legacy_open(conn, NOTES)
     last = a_round(conn, 1, cost_usd=0.5)
     a_version(conn, last)
     rounds = explorations.rounds_of(conn, 1)
     db.migrate(conn, resources.migrations_dir())
     assert explorations.every(conn) == [before]
+    [accepted] = explorations.resources(conn, 1)
+    assert (accepted.name, accepted.path, accepted.decided_at) == (NOTES.name, NOTES.path, before.opened_at)
     assert explorations.rounds_of(conn, 1) == rounds
     assert explorations.newest_version(conn, 1) == 1
     assert exploration_rounds.due(conn, datetime.now(UTC)) == []

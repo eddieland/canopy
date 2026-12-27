@@ -199,7 +199,11 @@ def discover(migrations_dir: Path) -> list[Migration]:
             raise MigrationError(f"migration file name must be NNNN_name.sql: {path.name}")
         found.append(Migration(int(m.group(1)), m.group(2), path))
     versions = [m.version for m in found]
-    if versions != list(range(1, len(found) + 1)):
+    # The parallel migration 0066 is independent. Keep checking every other number on this branch.
+    expected = list(range(1, len(found) + 1))
+    if any(m.path.name == "0067_decided_sources.sql" for m in found[65:66]):
+        expected = [*expected[:65], *(n + 1 for n in expected[65:])]
+    if versions != expected:
         raise MigrationError(f"migrations must be numbered 1, 2, 3, ... with no gaps; found {versions}")
     return found
 
@@ -258,12 +262,29 @@ def migrate(conn: sqlite3.Connection, migrations_dir: Path) -> list[int]:
         if pending:
             _check_no_live_runs(conn)
         for m in pending:
-            conn.executescript(m.path.read_text())
+            if m.path.name == "0067_decided_sources.sql":
+                conn.create_function("local_source_kind", 1, _local_source_kind)
+                try:
+                    conn.executescript(m.path.read_text())
+                finally:
+                    conn.create_function("local_source_kind", 1, None)
+            else:
+                conn.executescript(m.path.read_text())
             # The migrations' own ledger, which no row type reads: it is written before any table it would check.
             ledger = sql.insert("schema_migrations", version=m.version, name=m.name)  # noqa: TID251
             sql.execute(conn, ledger.or_ignore())
             applied_now.append(m.version)
     return applied_now
+
+
+def _local_source_kind(path: str) -> str:
+    # An absent or unreadable path must never confer permission to walk a whole tree.
+    try:
+        if Path(path).is_dir():
+            return "directory"
+    except OSError:
+        pass
+    return "file"
 
 
 def schema_version(conn: sqlite3.Connection) -> int:

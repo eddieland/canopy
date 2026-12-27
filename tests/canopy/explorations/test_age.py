@@ -14,7 +14,17 @@ from canopy.core import conversation, db, exploration_age, exploration_items, ex
 from canopy.core.context import Context
 from canopy.core.vocab import ExplorationStatus, RoundOutcome
 from canopy.infra import resources
-from tests.canopy.exploration_helpers import QUESTION, a_round, opened, reads, report, run_round, sourced
+from tests.canopy.exploration_helpers import (
+    QUESTION,
+    a_round,
+    accept_sources,
+    legacy_open,
+    opened,
+    reads,
+    report,
+    run_round,
+    sourced,
+)
 from tests.canopy.helpers import journal_at, present
 from tests.conftest import Journals
 
@@ -52,6 +62,7 @@ def test_changing_one_file_of_ten_renews_only_that_file(ctx: Context, tmp_path: 
     files = {f"{n}.md": "old" for n in range(10)}
     docs = sourced(tmp_path, files)
     explorations.open_(ctx.conn, QUESTION, sources=[docs], fresh=["docs=30d"])
+    accept_sources(ctx.conn)
     run_round(ctx, 1, report("unchanged", reads=reads("0.md")), now=FIRST)
     assert exploration_items.items(ctx.conn, now=FIRST + timedelta(days=30)) == []
     later = FIRST + timedelta(days=31)
@@ -80,7 +91,7 @@ def test_an_open_exploration_keeps_its_age_across_the_upgrade(
     conn = journal_at(journals, tmp_path, 63)
     old = replace(ctx, conn=conn)
     docs = sourced(tmp_path, {"a.md": "notes"})
-    opened(conn, QUESTION, docs)
+    legacy_open(conn, docs)
     one = a_round(conn, 1)
     hashes = {"a.md": hashlib.sha256(b"notes").hexdigest()}
     snapshot = json.dumps([{"name": "docs", "hashes": hashes, "given": ["a.md"]}])

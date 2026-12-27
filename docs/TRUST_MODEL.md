@@ -270,7 +270,7 @@ Controls:
   reply edited after canopy read it keeps the words first read. Sinks that take `replies` hear what came of an
   operator's reply: a mention recorded, its words cut to a summary, and any reply refused, with canopy's own reason,
   once each; that sends the operator's words back to the channel they were written in (T6).
-- `canopy mcp`'s `act` tool (DESIGN §27) does the operator's `pause`, `resume`, `start`, `stop`, and `reply` for an
+- `canopy mcp`'s `act` tool (DESIGN §27) does `pause`, `resume`, `start`, `stop`, `reply` and `explore` for an
   agent in the operator's own session, through the functions and guards those commands use, recorded on the channel
   `cli` as their shell's commands are. Only a process running as the operator reaches it, having started the server
   over stdio, and it refuses as `inside_run` in canopy's ticks and runs, so no agent canopy starts can call it wherever
@@ -382,26 +382,33 @@ Controls:
   plan runs and every run of its members, so a member's worker, public or private, can quote it as it can its own
   ticket's; membership stays the operator's word alone (DESIGN §43).
 - An exploration (DESIGN §47, ROADMAP M78) is authorized by its opening, written only through `core/explorations.py`
-  by `canopy exploration open` in the operator's shell, refused as `inside_run` when `CANOPY_TICK_ID` or
-  `CANOPY_RUN_ID` is set; it names paths on the operator's machine, so no other channel opens one, and the function
-  that records one takes no channel. Only the operator's shell can edit the question or stopping rule or set, clear
-  or snooze a source reminder under the same guard. Advice, `canopy reply exploration:N`, a budget change, `canopy stop
+  by the operator's shell or their local MCP session. Both refuse as `inside_run` when `CANOPY_TICK_ID` or
+  `CANOPY_RUN_ID` is set. Only the shell can set, clear or snooze a source reminder under the same guard.
+  Advice, `canopy reply exploration:N`, a budget change, `canopy stop
   exploration:N`, and the mark that the operator read its brief, which an agent could otherwise set to hide a change
   of view, are the operator's alone as well, each refused as `inside_run`. Advice, the mark, and a stop also come
   from the web UI behind the listener secret (T8), which opens none and changes no budget. Its question, its stopping
   rule, and the advice are the operator's instructions. Old wording is data. Advice or an edit reopens one that is
   stuck or done, and only within its budget: one whose rounds have used the budget up is left spent until the
   operator raises it.
-  The `act` tool (above) reaches advice and stop only, as it does any reply and stop.
-  Its residual holds here too, so an agent the operator lets call it unasked can stop an exploration, or
-  advise one as the operator, which opens it again within its budget. An exploration never reaches the overseer, so
+  The operator's `explorations` tool lists and shows explorations, including model-written briefs and draft
+  wording, without raw copies, previews or a read mark. The residual of `act` applies here too. An agent allowed
+  to act unasked can open work, change its question, stopping rule or budget, advise it, stop it, propose sources
+  or refresh an accepted page by id. These can spend money, contact an approved site or hold work for a decision.
+  Neither tool can accept a draft or decide on a source. An exploration never reaches the overseer, so
   no tracker or PR text reaches one through it.
+  Every new source, including one named at opening, needs an individual decision. Only accepted sources reach
+  the copier. The scheduler and the transaction starting a round both refuse it while proposals wait. A source
+  accepted during a round is an edit for scheduling. Existing explorations retain their authorized paths.
+  A scoping result can also put suggested wording and proposals before the operator. No draft takes effect until
+  the signed-in operator accepts that draft in the web UI. No source decision follows from that act. A steered
+  model can suggest a misleading path or a URL containing private data. The operator must review each one.
   Everything a round reads is data, and its prompt says so: the sources, which hold whatever anyone wrote into the
   files the operator named; the brief; and what earlier rounds reported. A source can steer a round, and a steered
   round can write what it likes into the brief, within its rules, where later rounds and the operator read it: the
   brief is a model's reading of untrusted text, as a chore's findings are, and it outlives the text that steered it,
   bounded by the brief's size and the operator's stop. What holds that: the round's definition denies it every tool
-  but its result (T6), so a steered round changes only the brief, canopy's record of the round, where the exploration
+  but its result (T6), so a steered round can change a draft, proposals, the brief, the round record, where it
   stands, and whether an item for it is on the attention list; the sources' text stands in its message with canopy's
   mark before every line and each hidden character named, so no line of a file passes for canopy's or the
   operator's, and a file's own name stands as JSON the message says is somebody else's; the rules are checked in code,
@@ -603,7 +610,8 @@ Controls:
   Worker stdout goes to a log file under the workspace's `.canopy/`, readable only by the
   operator.
 - Listeners follow T8. No outbound calls from the harness except through the
-  configured commands, and one the operator turns on in their own config: `telemetry.traces` or `telemetry.metrics`
+  configured commands, the approved page reader below, and one the operator turns on in their own config:
+  `telemetry.traces` or `telemetry.metrics`
   set to `"otlp"` posts canopy's spans or metrics, which hold its own facts and never text it read, a metric's labels
   only words of its closed vocabularies and configured models (D132), a request's span from a program it ships only
   its method, host, status, resend count, and error's kind, each checked as `procs` reads it back,
@@ -641,6 +649,14 @@ Controls:
   harness (`urllib.request`, `http.client`, `socket`) but for `infra/otlp.py`'s one import of `urllib.request`, and
   `test_layers.py` bans `canopy-http`, httpx2, and any import of these programs, so the process that holds the journal
   and enforces the guards opens no connection but that export, and reads no token or sink's secret.
+- For an accepted exploration page, canopy starts an isolated `canopy_http.page` process (DESIGN §47). It
+  requests robots.txt and one exact HTTPS address, without proxies, cookies, authentication or a referrer. Each
+  request resolves anew, rejects nonpublic results and connects to a checked numeric address with the original TLS
+  name. No redirect is followed. An eligible new target becomes another proposal. The process has 15 seconds,
+  a 512 KiB page limit and a 128 KiB text limit. HTML is parsed without execution. The private journal keeps the
+  latest usable text and an account of attempts. A round receives page text under the same rules as files (T6).
+  This adds no agent web tool (D077). A proposed host, path or query can itself disclose information to a site or
+  DNS resolver if approved. Inspect the entire address, including redirects, and never approve a URL with secrets.
 
 ### T3. Runaway agents (cost, capacity, infinite loops)
 
@@ -724,13 +740,13 @@ Controls in code, not prompts:
   run; at most `capacity.max_explorations` rounds at once (0 by default, which starts none; the key is private, T7, so
   no repository's file sets it), within `capacity.max_chores`; each with a timeout in code and within
   `runtime.max_run_cost_usd` where the operator set it (unset by default). A round starts no sooner than the
-  time between rounds after the last start, which has a floor in code, unless the operator advised or edited it
-  since; and never once its rounds reach its bound in rounds (20 unless the operator says, 500 at most) or their
-  recorded cost its bound in dollars, which holds only where the operator gave one. The bounds are checked when a round
+  configured interval after the last start unless the operator gave advice, edited the question or stopping
+  rule, approved a draft or source, or a refresh brought new text. No round starts once an exploration reaches
+  its limit in rounds (20 by default, 500 at most) or the dollar limit the operator set. The bounds are checked when a round
   would start, so spend passes the dollar bound by at most one round's; a round that reported no cost still counts as a
   round, so the bound in rounds always holds. Only the operator raises a bound. A run of rounds that bring nothing new,
   a failed or refused round among them, leaves the exploration stuck, and a stuck one starts no round until the operator
-  replies or edits it, so a broken source costs a few rounds per intervention. canopy copies sources
+  replies, edits it or approves a new source, or a refresh brings new text. canopy copies sources
   in code: regular files of UTF-8 text only, never through a link, in a source or on the way to it, never a hidden file
   or one the runtime would read as its config or instructions, each file, each source, and the round bounded in files
   and bytes, and what is left out counted. The text of the copies a round's message holds is bounded in bytes too, a
@@ -1163,8 +1179,10 @@ Controls:
   run does (T4). Its result tool takes an exploration's report in place of a chore's, chosen by the round's environment,
   and writes nothing. So what a round read leaves the machine by one way, to the model provider, which is sent its whole
   message (§7); the runtime keeps that message in its session, as it keeps every run's, while canopy keeps the prompt
-  without the sources' text. canopy itself sends the brief, its versions, and what was read to no tracker, PR, or sink,
-  and an item names the exploration and what canopy counted. A reminder can include the operator's source name,
+  without the sources' text. The journal separately keeps the last usable copy of each accepted page.
+  canopy itself sends the brief, its versions, and what was read to no tracker, PR, or sink,
+  and an item counts pending decisions, changed pages or overdue daily checks without naming sources.
+  A reminder the operator set by source name can include that name,
   age and claim numbers, never a path, question, key, title or words from a file or round. A file's first-line
   `Fetched: YYYY-MM-DD` can only increase its computed age. It cannot trigger a fetch, tool or round. A chore the
   operator lets read canopy's reports reads a round's page as it does any run's.
@@ -1456,8 +1474,12 @@ The web UI (DESIGN §22, M20) is the first listener. Its controls, in code:
   (DESIGN §13), attach a text file to a ticket, a task, or an epic, one a request within the body bound, and remove
   one, as `canopy attach` and `canopy detach` do (DESIGN §22),
   advise an exploration, mark its brief read, and stop it, as `canopy reply exploration:N`, `canopy exploration
-  brief`, and `canopy stop exploration:N` do, never opening one or changing its budget, which name paths and spend
-  and stay the shell's (DESIGN §47),
+  brief`, and `canopy stop exploration:N` do, never opening one or changing its budget (DESIGN §47). The operator
+  can refresh an accepted page or enable daily checks of it. Only the signed-in page can accept the draft,
+  with or without edits, and decide on each proposal once, by exploration and
+  proposal id. On explicit request it can preview a proposed regular file, up to five lines of the first 2 KiB,
+  without following links. This read goes only to the browser. The request takes no path. The mock serves fixture
+  text only. The operator can also
   edit a review's draft's body and comments, drop one, add one on a line of its kept diff, note what a revision of it
   should change as `canopy reply review:ID` does, publish or stage the version the page showed, named by its hash,
   as `canopy review edit` and `publish` do, and discard a draft as `canopy review discard` does (DESIGN §34), answer the
@@ -1592,7 +1614,8 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
 - Run a chore more often than its `every_minutes`, or more than `capacity.max_chores` chore runs at once, but for a
   try the operator starts from the shell or the web UI (DESIGN §19).
 - Start an exploration's round past its budget, beyond `capacity.max_explorations` rounds at once, or sooner than its
-  time between rounds unless the operator advised or edited it since; or open, edit, advise, reopen, or raise its
+  time between rounds without new input (including accepted sources and changed page text), or
+  open, edit, advise, reopen, or raise its
   budget on any word but the operator's (DESIGN §47).
 - Listen on a wildcard or public address, or serve journal data or take the operator's input without the operator's
   listener secret (T8). The web UI's own files, which hold no data, are served to sign in.
@@ -1623,7 +1646,7 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
   holds for a `tracker` source's `operators`: those accounts steer a private ticket's worker, as you, by commenting.
 - If you allow a tool in a chore's agent definition, you are responsible for what that tool can do. canopy's controls
   assume chore tools only read.
-- Name as an exploration's sources only files you would have an agent read and quote back to you, and that you would
+- Approve only files and pages you would have an agent read and quote back to you, and that you would
   send to your model provider: a round sends what it reads there, as every run does. What those files say can shape
   the brief; read a brief as a model's reading of them, never as their author's word or yours. A
   rule of your own for the agent `canopy-exploration`, a plugin, or the sharing of sessions in your runtime config is

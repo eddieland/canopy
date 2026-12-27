@@ -900,6 +900,22 @@ class FileKind(StrEnum):
     SNAPSHOT = "snapshot"
 
 
+class ExplorationSourceKind(StrEnum):
+    """What a decision lets a round read."""
+
+    FILE = "file"
+    DIRECTORY = "directory"
+    PAGE = "page"
+
+
+class SourceState(StrEnum):
+    """One proposal, awaiting or holding its operator's decision."""
+
+    PROPOSED = "proposed"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
 class ExplorationStatus(StrEnum):
     """Where an exploration stands, `explorations.status` (DESIGN §47)."""
 

@@ -2,7 +2,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Square } from 'lucide-react'
 import { useState } from 'react'
 
-import { readExploration, refreshExploration, stopExploration } from '@/api/mutations'
+import {
+    acceptExplorationDraft,
+    checkPage,
+    decideSource,
+    previewSource,
+    readExploration,
+    refreshExploration,
+    stopExploration,
+} from '@/api/mutations'
 import { explorationBriefQuery, explorationFilesQuery } from '@/api/queries'
 import type {
     ExplorationAdvice,
@@ -15,6 +23,7 @@ import type {
 import { Age } from '@/components/age'
 import { Code } from '@/components/code'
 import { Disclosure } from '@/components/disclosure'
+import { Textarea } from '@/components/input'
 import { Notice } from '@/components/notice'
 import { Empty, Panel, PanelHeader, PanelLoading, PanelScroll } from '@/components/panel'
 import { PlanDocument } from '@/components/plan-editor'
@@ -144,9 +153,7 @@ export function ExplorationBriefPanel({ detail }: { detail: ExplorationDetail })
                 </PanelHeader>
                 {brief === null ? (
                     <Empty size="panel">
-                        {detail.exploration.standing === 'open'
-                            ? 'no brief yet: its first round writes one'
-                            : 'no brief: no round made one'}
+                        {detail.exploration.standing === 'open' ? 'no brief yet' : 'no brief: no round made one'}
                     </Empty>
                 ) : (
                     <div className="p-3">
@@ -455,7 +462,15 @@ function FileList({ label, paths }: { label: string; paths: string[] | null }) {
  * The sources the operator named for an exploration: each one's name, as a round cites it, where it is on their
  * machine, and what the newest round's copy of it held, or why that round could not read it.
  */
-export function ExplorationSources({ sources }: { sources: ExplorationSource[] }) {
+export function ExplorationSources({
+    sources,
+    exploration,
+    stopped,
+}: {
+    sources: ExplorationSource[]
+    exploration: number
+    stopped: boolean
+}) {
     return (
         <Panel data-testid="exploration-sources">
             <PanelHeader label="Sources">
@@ -463,11 +478,29 @@ export function ExplorationSources({ sources }: { sources: ExplorationSource[] }
             </PanelHeader>
             <ul className="flex flex-col divide-y">
                 {sources.map((source) => (
-                    <li key={source.name} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2 text-sm">
-                        <span className="font-mono text-xs">{source.name}</span>
-                        <span className="min-w-0 font-mono text-xs break-all text-muted-foreground">{source.path}</span>
-                        <span className="flex-1" />
-                        <span className="text-xs text-muted-foreground">{copiedText(source)}</span>
+                    <li key={source.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 p-3 text-sm">
+                        <span className={source.state === 'proposed' ? 'text-status-blocked' : 'text-muted-foreground'}>
+                            {source.state}
+                        </span>
+                        <span className="text-xs">{source.kind}</span>
+                        <span className="font-mono text-xs wrap-anywhere">{source.name}</span>
+                        <bdi
+                            dir="ltr"
+                            className="min-w-0 font-mono text-xs break-all whitespace-pre-wrap text-muted-foreground"
+                        >
+                            {source.path}
+                        </bdi>
+                        {source.host !== null && <strong className="break-all">{source.host}</strong>}
+                        {source.state === 'accepted' && (
+                            <span className="text-xs text-muted-foreground">{copiedText(source)}</span>
+                        )}
+                        <span className="basis-full text-xs wrap-anywhere text-muted-foreground">
+                            {source.proposer} · {source.origin} · {source.reason}
+                        </span>
+                        {source.state === 'proposed' && !stopped && <DecideSource id={exploration} source={source} />}
+                        {source.state === 'accepted' && source.kind === 'page' && (
+                            <PageCheck id={exploration} source={source} stopped={stopped} />
+                        )}
                         {source.age !== null && (
                             <span className="basis-full readout text-xs text-muted-foreground">{source.age}</span>
                         )}
@@ -480,6 +513,154 @@ export function ExplorationSources({ sources }: { sources: ExplorationSource[] }
                 ))}
             </ul>
         </Panel>
+    )
+}
+
+/** The operator reviews a single round's draft. Polling must leave edits in place. */
+export function DraftPanel({ id, draft }: { id: number; draft: NonNullable<ExplorationDetail['draft']> }) {
+    const client = useQueryClient()
+    const [question, setQuestion] = useState(draft.question)
+    const [until, setUntil] = useState(draft.until)
+    const accept = useMutation({
+        mutationFn: () => acceptExplorationDraft(id, draft.round_id, question, until),
+        onSettled: () => refreshExploration(client, id),
+    })
+    return (
+        <Panel>
+            <PanelHeader label="Scoping draft" />
+            <div className="flex flex-col gap-3 p-3 text-sm">
+                <p className="wrap-anywhere">
+                    <strong>Gaps</strong> {draft.missing}
+                </p>
+                <label htmlFor="scope-question" className="flex flex-col gap-1">
+                    Draft question
+                    <Textarea
+                        id="scope-question"
+                        value={question}
+                        maxLength={4000}
+                        disabled={accept.isPending}
+                        onChange={(event) => setQuestion(event.target.value)}
+                    />
+                </label>
+                <label htmlFor="scope-until" className="flex flex-col gap-1">
+                    Stopping rule
+                    <Textarea
+                        id="scope-until"
+                        value={until}
+                        maxLength={600}
+                        disabled={accept.isPending}
+                        onChange={(event) => setUntil(event.target.value)}
+                    />
+                </label>
+                <p className="text-muted-foreground">
+                    Check or edit both fields. Each source still needs its own decision.
+                </p>
+                <Button
+                    className="min-h-11 self-start"
+                    onClick={() => accept.mutate()}
+                    disabled={accept.isPending || !question.trim() || !until.trim()}
+                >
+                    Accept draft
+                </Button>
+                <Notice error={accept.error} />
+            </div>
+        </Panel>
+    )
+}
+
+function PageCheck({ id, source, stopped }: { id: number; source: ExplorationSource; stopped: boolean }) {
+    const client = useQueryClient()
+    const check = useMutation({
+        mutationFn: (action: 'refresh' | 'daily' | 'manual') => checkPage(id, source.id, action),
+        onSettled: () => refreshExploration(client, id),
+    })
+    const daily = source.refresh_at !== null
+    return (
+        <div className="flex min-w-0 basis-full flex-col gap-2 text-xs">
+            <p>
+                {source.fetch_note ?? 'Waiting for first check'}
+                {source.fetched_at !== null && (
+                    <>
+                        {' '}
+                        · fetched <Age at={source.fetched_at} variant="ago" />
+                    </>
+                )}
+            </p>
+            {source.sha256 !== null && <code className="break-all">SHA-256 {source.sha256}</code>}
+            {!stopped && (
+                <div className="flex flex-wrap gap-2">
+                    <Button
+                        variant="outline"
+                        className="min-h-11"
+                        disabled={check.isPending}
+                        onClick={() => check.mutate('refresh')}
+                    >
+                        Refresh page
+                    </Button>
+                    <Button
+                        variant="outline"
+                        className="min-h-11"
+                        disabled={check.isPending}
+                        onClick={() => check.mutate(daily ? 'manual' : 'daily')}
+                    >
+                        {daily ? 'Stop daily checks' : 'Check daily'}
+                    </Button>
+                </div>
+            )}
+            <Notice error={check.error} />
+        </div>
+    )
+}
+
+function DecideSource({ id, source }: { id: number; source: ExplorationSource }) {
+    const client = useQueryClient()
+    const preview = useMutation({
+        mutationFn: () => previewSource(id, source.id),
+        gcTime: 0,
+    })
+    const decide = useMutation({
+        mutationFn: (answer: 'yes' | 'no') => decideSource(id, source.id, answer),
+        onSettled: () => refreshExploration(client, id),
+    })
+    return (
+        <div className="flex min-w-0 basis-full flex-col gap-2 pt-1">
+            {preview.data !== undefined && (
+                <div className="rounded-md border bg-surface-raised p-2 text-xs">
+                    <span className="readout">{String(preview.data.size)} bytes · first lines</span>
+                    <pre className="mt-1 break-all whitespace-pre-wrap">{preview.data.lines}</pre>
+                </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+                {source.kind === 'file' && (
+                    <Button
+                        variant="outline"
+                        className="min-h-11 max-sm:basis-full"
+                        disabled={preview.isPending || decide.isPending}
+                        onClick={() => preview.mutate()}
+                    >
+                        Preview file
+                    </Button>
+                )}
+                <Button
+                    className="min-h-11 min-w-20"
+                    aria-label={`Yes, use ${source.name}`}
+                    disabled={decide.isPending}
+                    onClick={() => decide.mutate('yes')}
+                >
+                    Yes
+                </Button>
+                <Button
+                    className="min-h-11 min-w-20"
+                    variant="outline"
+                    aria-label={`No, reject ${source.name}`}
+                    disabled={decide.isPending}
+                    onClick={() => decide.mutate('no')}
+                >
+                    No
+                </Button>
+            </div>
+            <Notice error={decide.error ?? preview.error} />
+        </div>
     )
 }
 
@@ -504,16 +685,15 @@ function copiedText(source: ExplorationSource): string {
 }
 
 /**
- * How an exploration is opened, which no page does: its sources are paths on the operator's machine, so the shell
- * alone opens one (TRUST_MODEL T1). While `enabled` is false it also says that no round starts until
+ * How an exploration is opened (TRUST_MODEL T1). While `enabled` is false it also says that no round starts until
  * `capacity.max_explorations` is raised.
  */
 export function ExplorationOpening({ enabled }: { enabled: boolean }) {
     return (
         <div className="flex flex-col gap-2 p-3 text-sm" data-testid="exploration-opening">
             <p>
-                An exploration reads files on your machine, so you open one from your shell, never from this page:{' '}
-                <Code>{OPEN_COMMAND}</Code>
+                Start with a prompt over MCP or in your shell. <Code>{OPEN_COMMAND}</Code> Review the draft and decide
+                on each source here.
             </p>
             {!enabled && (
                 <p className="text-status-blocked">

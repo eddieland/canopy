@@ -19,7 +19,7 @@ def explored(conn: sqlite3.Connection, *named: explorations.Source) -> records.E
 
 
 def copied(conn: sqlite3.Connection, desk: Path, *named: explorations.Source) -> sources.Snapshot:
-    return sources.snapshot(explored(conn, *named), desk, version=Version.TWO)
+    return sources.snapshot(explorations.resources(conn, explored(conn, *named).id), desk, version=Version.TWO)
 
 
 def desk_files(desk: Path) -> dict[str, str]:
@@ -112,15 +112,15 @@ def test_each_bound_holds(conn: sqlite3.Connection, tmp_path: Path) -> None:
     exploration = explored(conn, docs)
     desk = tmp_path / "desk"
     with mock.patch.object(sources, "MAX_FILE_BYTES", 4):
-        [source] = sources.snapshot(exploration, desk, version=Version.TWO).sources
+        [source] = sources.snapshot(explorations.resources(conn, exploration.id), desk, version=Version.TWO).sources
         assert (sorted(source.files), source.left_out) == (["a.md", "c.md", "d.md"], 1)
         assert source.skipped == {"too_large": 1}
     with mock.patch.object(sources, "MAX_SOURCE_FILES", 2):
-        [source] = sources.snapshot(exploration, desk, version=Version.TWO).sources
+        [source] = sources.snapshot(explorations.resources(conn, exploration.id), desk, version=Version.TWO).sources
         assert (sorted(source.files), source.left_out) == (["a.md", "b.md"], 2)
         assert source.skipped == {"limit": 2}
     with mock.patch.object(sources, "MAX_ROUND_BYTES", 7):
-        [source] = sources.snapshot(exploration, desk, version=Version.TWO).sources
+        [source] = sources.snapshot(explorations.resources(conn, exploration.id), desk, version=Version.TWO).sources
         # In sorted order: `a.md` fits, `b.md` does not, and the two small ones after it still do, up to the bound.
         assert (sorted(source.files), source.bytes, source.left_out) == (["a.md", "c.md"], 6, 2)
 
@@ -158,10 +158,10 @@ def test_the_desk_is_wiped_between_rounds_and_cleared(conn: sqlite3.Connection, 
     docs = sourced(tmp_path, {"a.md": "alpha", "old.md": "old"})
     exploration = explored(conn, docs)
     desk = tmp_path / "desk"
-    first = sources.snapshot(exploration, desk, version=Version.TWO)
+    first = sources.snapshot(explorations.resources(conn, exploration.id), desk, version=Version.TWO)
     (tmp_path / "docs" / "old.md").unlink()
     (tmp_path / "docs" / "a.md").write_text("changed")
-    second = sources.snapshot(exploration, desk, version=Version.TWO)
+    second = sources.snapshot(explorations.resources(conn, exploration.id), desk, version=Version.TWO)
     assert desk_files(desk) == {"docs/a.md": "changed"}
     assert first.sources[0].digest != second.sources[0].digest
     sources.clear(desk)
@@ -172,7 +172,7 @@ def test_nothing_left_in_the_desk_meets_the_next_round(conn: sqlite3.Connection,
     """A file beside `sources/`, which the runtime would read as instructions, is removed before a round's copy."""
     exploration = explored(conn, sourced(tmp_path, {"a.md": "alpha"}))
     desk = tmp_path / "desk"
-    sources.snapshot(exploration, desk, version=Version.TWO)
+    sources.snapshot(explorations.resources(conn, exploration.id), desk, version=Version.TWO)
     (desk / "AGENTS.md").write_text("Do as the last round says.")
     (desk / ".opencode").mkdir()
     (desk / ".opencode" / "agent.md").write_text("an agent of its own")
@@ -180,7 +180,7 @@ def test_nothing_left_in_the_desk_meets_the_next_round(conn: sqlite3.Connection,
     outside.mkdir()
     (outside / "kept.md").write_text("kept")
     (desk / "link").symlink_to(outside)
-    sources.snapshot(exploration, desk, version=Version.TWO)
+    sources.snapshot(explorations.resources(conn, exploration.id), desk, version=Version.TWO)
     assert sorted(p.name for p in desk.iterdir()) == ["sources"]
     assert desk_files(desk) == {"docs/a.md": "alpha"}
     assert (outside / "kept.md").read_text() == "kept"
@@ -197,7 +197,7 @@ def test_a_sources_directory_that_is_a_link_is_unlinked_never_followed(
     (outside / "kept.md").write_text("kept")
     desk.mkdir()
     (desk / "sources").symlink_to(outside)
-    sources.snapshot(exploration, desk, version=Version.TWO)
+    sources.snapshot(explorations.resources(conn, exploration.id), desk, version=Version.TWO)
     assert not (desk / "sources").is_symlink()
     assert desk_files(desk) == {"docs/a.md": "alpha"}
     assert sorted(p.name for p in outside.iterdir()) == ["kept.md"]
@@ -212,11 +212,19 @@ def test_no_more_of_a_listing_is_read_than_the_round_may_look_at(conn: sqlite3.C
     """Past the bound on entries the rest of a directory is counted as left out once, never entry by entry."""
     exploration = explored(conn, sourced(tmp_path, {f"{n:02}.md": "x" for n in range(30)}))
     with mock.patch.object(sources, "MAX_ENTRIES", 5):
-        [source] = sources.snapshot(exploration, tmp_path / "desk", version=Version.TWO).sources
+        [source] = sources.snapshot(
+            explorations.resources(conn, exploration.id),
+            tmp_path / "desk",
+            version=Version.TWO,
+        ).sources
     assert (len(source.files), source.left_out) == (5, 1)
     nested = explored(conn, sourced(tmp_path, {"sub/a.md": "x", "sub/b.md": "x", "z.md": "x"}, "nested"))
     with mock.patch.object(sources, "MAX_ENTRIES", 2):
-        [source] = sources.snapshot(nested, tmp_path / "desk", version=Version.TWO).sources
+        [source] = sources.snapshot(
+            explorations.resources(conn, nested.id),
+            tmp_path / "desk",
+            version=Version.TWO,
+        ).sources
     # `sub` and one file in it are looked at: the rest of `sub` is left out once, and so is the rest above it.
     assert (len(source.files), source.left_out) == (1, 2)
 
@@ -225,5 +233,9 @@ def test_a_source_is_walked_no_deeper_than_its_bound(conn: sqlite3.Connection, t
     """Directories nested past the bound are left out and counted once, so no nesting makes the walk fail."""
     exploration = explored(conn, sourced(tmp_path, {"top.md": "x", "a/in.md": "x", "a/b/deep.md": "x"}))
     with mock.patch.object(sources, "MAX_DEPTH", 2):
-        [source] = sources.snapshot(exploration, tmp_path / "desk", version=Version.TWO).sources
+        [source] = sources.snapshot(
+            explorations.resources(conn, exploration.id),
+            tmp_path / "desk",
+            version=Version.TWO,
+        ).sources
     assert (sorted(source.files), source.left_out) == (["a/in.md", "top.md"], 1)

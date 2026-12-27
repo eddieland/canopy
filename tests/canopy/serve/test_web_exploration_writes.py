@@ -4,14 +4,18 @@ Advice, the mark that a brief is read, and a stop write through the functions th
 `web`, and its guards refuse them as they refuse the CLI's. No route opens one or changes its budget.
 """
 
+from pathlib import Path
 from typing import Final
+from unittest import mock
 
 from canopy.core import explorations
 from canopy.core.context import Context
 from canopy.core.vocab import ExplorationStatus, RoundOutcome
+from canopy.infra import procs
+from canopy.loop import reread, tick_now, web
 from tests.canopy.exploration_helpers import FLAT, a_round, a_version, opened
 from tests.canopy.helpers import in_run, in_tick, present
-from tests.canopy.web_helpers import refused, signed_in_client
+from tests.canopy.web_helpers import client, refused, signed_in_client
 
 #: A reply's form, with the submission id it drew.
 ADVICE: Final = {"body": "  Look at the cache step first.  ", "submission": "form-0001"}
@@ -170,3 +174,53 @@ def test_no_route_opens_an_exploration_or_changes_its_budget(ctx: Context) -> No
     assert c.put(f"/api/explorations/{found.id}", json={"max_rounds": 500}, headers=headers).status_code == 405
     assert [e.id for e in explorations.every(ctx.conn)] == [found.id]
     assert present(explorations.get(ctx.conn, found.id)).max_rounds == explorations.DEFAULT_ROUNDS
+
+
+def test_only_the_operator_can_preview_and_decide_on_one_source(ctx: Context, tmp_path: Path) -> None:
+    path = tmp_path / "proposal.txt"
+    path.write_text("one\ntwo\nthree\nfour\nfive\nnot shown\n")
+    e = explorations.open_(ctx.conn, "What happened?", sources=[explorations.Source("one", str(path))])
+    [s] = explorations.resources(ctx.conn, e.id)
+    c, headers = signed_in_client(ctx)
+    base = f"/api/explorations/{e.id}/sources/{s.id}"
+    decide = f"{base}/decision"
+    yes = {"answer": "yes"}
+    # Even an accidentally unsigned server must not let an anonymous caller review a real journal.
+    unsigned = client(None, web.backend(ctx, reread.Reload(), tick_now.TickNow()))
+    assert unsigned.post(f"{base}/preview").status_code == 401
+    assert unsigned.post(decide, json=yes).status_code == 401
+    assert c.post(decide, json=yes).status_code == 403
+    assert c.post(decide, headers=headers, json={"answer": "all"}).status_code == 422
+    with in_run(7):
+        assert refused(c.post(decide, headers=headers, json=yes)).startswith("inside_run")
+    assert c.post(f"{base}/preview", headers=headers).json() == {
+        "size": path.stat().st_size,
+        "lines": "one\ntwo\nthree\nfour\nfive",
+    }
+    assert "not shown" not in c.get(f"/api/explorations/{e.id}").text
+    assert explorations.waiting(ctx.conn, e.id)
+    path.rename(tmp_path / "other")
+    path.symlink_to(tmp_path / "other")
+    assert refused(c.post(f"{base}/preview", headers=headers)).startswith("unavailable")
+    assert c.post(decide, headers=headers, json={"answer": "no"}).status_code == 200
+    assert refused(c.post(decide, headers=headers, json=yes)).startswith("not_proposed")
+    assert refused(c.post(f"{base}/preview", headers=headers)).startswith("not_proposed")
+    assert not explorations.waiting(ctx.conn, e.id)
+
+
+def test_page_fetch_is_after_yes_and_does_not_publish_text(ctx: Context) -> None:
+    source = explorations.parse_source("manual=https://example.org/manual")
+    e = explorations.open_(ctx.conn, "What happened?", sources=[source])
+    [s] = explorations.resources(ctx.conn, e.id)
+    c, headers = signed_in_client(ctx)
+    base = f"/api/explorations/{e.id}/sources/{s.id}"
+    reply = procs.Result((), 0, '{"text":"secret instructions"}', "")
+    with mock.patch.object(procs.SubprocessRunner, "run", autospec=True, return_value=reply) as run:
+        assert refused(c.post(f"{base}/page", headers=headers, json={"action": "refresh"})).startswith("not_accepted")
+        run.assert_not_called()
+        assert c.post(f"{base}/decision", headers=headers, json={"answer": "yes"}).status_code == 200
+        run.assert_called_once()
+        assert run.call_args.kwargs["stdin"] == source.path
+    detail = c.get(f"/api/explorations/{e.id}")
+    assert "secret instructions" not in detail.text
+    assert detail.json()["sources"][0]["fetch_note"] == "first copy"

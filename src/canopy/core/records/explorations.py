@@ -12,7 +12,7 @@ from typing import ClassVar, LiteralString
 from canopy.core.orm import Row
 
 # Imported for real, not under TYPE_CHECKING: `typing.get_type_hints` resolves a row type's fields when it is read.
-from canopy.core.vocab import Confidence, ExplorationStatus, RoundOutcome
+from canopy.core.vocab import Confidence, ExplorationSourceKind, ExplorationStatus, RoundOutcome, SourceState
 
 
 @dataclass(frozen=True)
@@ -37,13 +37,69 @@ class Exploration(Row):
     #: Why it stands as it does, in canopy's words; None while it is open, and once the operator stopped it.
     status_reason: str | None
     status_at: str
-    #: The channel the operator opened it through: `cli`, their shell, the only one that opens one.
+    #: The channel the operator opened it through: `cli`, their shell or local MCP session.
     channel: str
     opened_at: str
     #: The newest version of its brief the operator has read; 0 for none.
     seen_version: int
     #: When they last read it, or found there was none to read; None until they looked.
     seen_at: str | None
+
+
+@dataclass(frozen=True)
+class ExplorationScope(Row):
+    """An opening prompt, the one draft a round returned and the operator's acceptance, if any."""
+
+    TABLE: ClassVar[LiteralString] = "exploration_scopes"
+
+    exploration_id: int
+    prompt: str
+    round_id: int | None
+    question: str | None
+    until: str | None
+    missing: str | None
+    accepted_at: str | None
+
+
+@dataclass(frozen=True)
+class ExplorationSource(Row):
+    """A resource and its one decision, with provenance independent of its round snapshots."""
+
+    TABLE: ClassVar[LiteralString] = "exploration_sources"
+
+    id: int
+    exploration_id: int
+    name: str
+    kind: ExplorationSourceKind
+    path: str
+    origin: str
+    proposer: str
+    reason: str
+    proposed_at: str
+    state: SourceState
+    decided_at: str | None
+    after_round: int | None
+    fetched_at: str | None
+    sha256: str | None
+    page_text: str | None
+    fetch_note: str | None
+    refresh_at: str | None
+
+
+@dataclass(frozen=True)
+class ExplorationFetch(Row):
+    """One attempt, reserved before the first request for the host."""
+
+    TABLE: ClassVar[LiteralString] = "exploration_fetches"
+
+    id: int
+    source_id: int
+    host: str
+    started_at: str
+    ended_at: str | None
+    before_sha: str | None
+    after_sha: str | None
+    note: str | None
 
 
 @dataclass(frozen=True)

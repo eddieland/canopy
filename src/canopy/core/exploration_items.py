@@ -34,10 +34,11 @@ CHANGED: Final = "exploration_changed"
 STUCK: Final = "exploration_stuck"
 #: A round concluded, or its budget is spent, and the operator has not read it since.
 ENDED: Final = "exploration_ended"
-#: A source the operator asked to hear about has files past their limit.
+#: A source passed its age limit, a page changed or a daily check fell due.
 STALE: Final = "exploration_source_stale"
 #: Every reason an exploration raises, each the harness's alone.
-REASONS: Final = frozenset({CHANGED, STUCK, ENDED, STALE})
+DECISIONS: Final = "exploration_sources"
+REASONS: Final = frozenset({CHANGED, STUCK, ENDED, STALE, DECISIONS})
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,10 @@ def items(conn: sqlite3.Connection, *, now: datetime | None = None) -> list[Item
     when = now or db.parse_time(db.now())
     found: list[Item] = []
     for exploration in _standing(conn):
+        if wait := explorations.waiting(conn, exploration.id):
+            ref = _ref(exploration)
+            found.append(Item(ref, DECISIONS, f"{ref} is {wait} in the web UI", exploration.opened_at))
+            continue
         if item := _item(conn, exploration):
             found.append(item)
         if exploration.status in {ExplorationStatus.OPEN, ExplorationStatus.STUCK}:
@@ -142,15 +147,24 @@ def _item(conn: sqlite3.Connection, exploration: records.Exploration) -> Item | 
 
 
 def _stale(conn: sqlite3.Connection, exploration: records.Exploration, now: datetime) -> list[Item]:
-    """Return one item per overdue source, even when several files or claims are involved."""
-    limits = explorations.freshness(conn, exploration.id)
-    if not limits:
-        return []
+    """Return one count for page updates and one item per operator-set reminder."""
     latest = explorations.latest_round(conn, exploration.id)
-    snapshot = explorations.snapshot_of(latest)
-    files = exploration_age.files_of(conn, latest)
     ref = _ref(exploration)
     found: list[Item] = []
+    updates = exploration_age.page_updates(conn, exploration.id, latest, now)
+    if updates:
+        changed = sum(u.changed is not None for u in updates.values())
+        overdue = sum(u.overdue is not None for u in updates.values())
+        since = min(t for u in updates.values() for t in (u.changed, u.overdue) if t)
+        pages = "page" if changed == 1 else "pages"
+        checks = "check" if overdue == 1 else "checks"
+        detail = f"{ref} · {changed} {pages} changed, {overdue} daily {checks} overdue. See `canopy show {ref}`."
+        found.append(Item(ref, STALE, detail, since))
+    limits = explorations.freshness(conn, exploration.id)
+    if not limits:
+        return found
+    snapshot = explorations.snapshot_of(latest)
+    files = exploration_age.files_of(conn, latest)
     current = None
     for source, limit in limits.items():
         dates = exploration_age.oldest(files, source)

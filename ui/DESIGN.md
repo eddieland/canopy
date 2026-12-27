@@ -231,7 +231,8 @@ Rules:
   from it closes it. The breakpoint is the viewport's, as the rail's place is the window's; every layout step inside
   the pane is its own width's (Primitives). The UI is made for the operator's window, about 1720px wide
   (`PRODUCT.md`), where its screenshots are taken. Down to about 820px it holds up, the rail a strip, and two
-  screenshots hold how it looks there. A phone's window it does not.
+  screenshots hold how it looks there. Source decisions also fit on a phone. Below `md` the header scrolls
+  sideways on its own so the controls across the top cannot widen the review beneath them.
 - **Sizes are in rem, and rem grows with the window**: the browser's size up to a 1600px window, rising to a quarter
   larger at 2560px (`font-size` on `html` in `src/index.css`). Write sizes in rem so a large screen scales them; px
   only for hairlines and the like. Breakpoints are not scaled.
@@ -793,6 +794,13 @@ reader, so no table repeats them.
   file** in its row of fields holds files for the epic, listed under the goal as Attachments lists them, each with a
   ghost ✕ named `Drop NAME`; each is checked as it is chosen against the limits `/api/meta` says, and the form takes
   no submit while one is read. Both file controls are `type="button"`, so neither submits it.
+- **An exploration** (`/tasks/explorations/$id`, `ExplorationRounds`) opens a round's files in place, grouped by
+  source. Each group counts the files reported as used, given, waiting and too large. Paths wrap in monospace.
+  A missing list says `not recorded`, distinct from a count of zero. Opening it leaves the brief's read mark alone.
+- **Source decisions** (`ExplorationSources`) bring the Sources panel above the brief while decisions wait. The
+  count uses `status-blocked`. Each row shows its state, kind, name, full path or address, proposer and reason.
+  A page names its host. `Preview file` shows the size and first lines in place. Each proposal has its own
+  keyboard and touch targets, `Yes` and `No`, at least 44px tall. Accepting the draft decides no source.
 - **An epic** (`/epics/$id`) leads with its breakdown, since what is left to file is what the page answers: the board
   (`EpicBoard`), at the page's width, a table with a row per entry in the plan's order and a column for each part of it,
   headed, so an id reads by its column; the members fulfilling it, each its run's dot, key, and phase, or `none yet`,

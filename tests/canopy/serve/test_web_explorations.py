@@ -32,8 +32,9 @@ def test_the_list_holds_every_exploration_newest_first_and_says_rounds_may_start
     assert (first["leading"], first["confidence"]) == ("Declined cards are no longer retried", "medium")
     assert first["last_round_at"] is not None
     new = by_id[mock_explorations.NEW]
-    assert (new["rounds"], new["version"], new["leading"], new["confidence"]) == (0, 0, None, None)
-    assert (new["unread"], new["last_round_at"]) == (False, None)
+    assert (new["rounds"], new["version"], new["leading"], new["confidence"]) == (1, 0, None, None)
+    assert not new["unread"]
+    assert new["last_round_at"]
     # Only the first has a version the operator has not read.
     assert [e["id"] for e in rows if e["unread"]] == [mock_explorations.OPEN]
 
@@ -92,7 +93,7 @@ def test_files_of_a_round_are_read_only_and_belong_to_that_round(backend: Backen
     assert tickets["used"][0] in tickets["given"]
     assert c.get(f"{page}/rounds/6/files").json()[0]["used"] is None
     assert c.get(f"{page}/rounds/10/files").status_code == 404
-    assert c.get(f"/api/explorations/{mock_explorations.NEW}/rounds/1/files").status_code == 404
+    assert c.get(f"/api/explorations/{mock_explorations.NEW}/rounds/2/files").status_code == 404
     assert c.get(page).json()["exploration"]["unread"] is True
 
 
@@ -117,20 +118,18 @@ def test_each_standing_says_why_and_a_new_one_has_no_brief(backend: Backend) -> 
     assert (done["exploration"]["standing"], done["rounds"][0]["outcome"]) == ("done", "done")
     assert done["rounds"][0]["said"].startswith("The flakes come of two suites sharing one test database")
     new = c.get(f"/api/explorations/{mock_explorations.NEW}").json()
-    assert (new["brief"], new["versions"], new["rounds"], new["advice"]) == (None, [], [], [])
+    assert (new["brief"], new["versions"], new["advice"]) == (None, [], [])
+    assert len(new["rounds"]) == 1
+    assert new["draft"]["missing"].startswith("Compare interview")
     assert new["digest"] == {"since": 0, "version": 0, "lines": []}
-    assert new["sources"] == [
-        {
-            "name": "interviews",
-            "path": "/home/mock-operator/notes/onboarding-interviews",
-            "age": None,
-            "files": None,
-            "left_out": None,
-            "given": None,
-            "too_large": None,
-            "problem": None,
-        },
+    assert new["exploration"]["waiting"] == "waiting for 3 source decisions"
+    assert [(s["name"], s["state"]) for s in new["sources"]] == [
+        ("interviews", "proposed"),
+        ("minutes", "proposed"),
+        ("handbook", "proposed"),
+        ("old", "rejected"),
     ]
+    assert new["sources"][2]["host"] == "example.org"
 
 
 def test_an_earlier_version_of_the_brief_is_read_by_its_number(backend: Backend) -> None:
@@ -185,6 +184,17 @@ def test_what_a_round_and_the_operator_wrote_is_sent_as_text_without_control_cha
         {
             "name": "notes",
             "path": "/srv/notes",
+            "id": 1,
+            "kind": "file",
+            "state": "accepted",
+            "origin": "opening",
+            "proposer": "operator",
+            "reason": "Named at opening",
+            "host": None,
+            "fetched_at": None,
+            "fetch_note": None,
+            "refresh_at": None,
+            "sha256": None,
             "age": None,
             "files": None,
             "left_out": None,

@@ -28,7 +28,7 @@ from canopy.core import (
     run_spans,
 )
 from canopy.core.items import age
-from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome
+from canopy.core.vocab import ChoreRunStatus, ExplorationSourceKind, ExplorationStatus, RoundOutcome
 from canopy.explorations import round as exploration_round
 from canopy.infra import logs
 from canopy.infra.text import one_line, printable
@@ -51,13 +51,14 @@ def exploration_group() -> None:
 
 
 @exploration_group.command("open")
-@click.argument("question", metavar="QUESTION")
+@click.argument("question", metavar="PROMPT")
+@click.option("--scope", is_flag=True, help="Draft the question and stopping rule first. Automatic without sources.")
 @click.option(
     "--source",
     "sources",
     multiple=True,
     metavar="NAME=PATH",
-    help="A file or a directory its rounds read, under the name they cite it by. Give one or more.",
+    help="Propose a file, directory or HTTPS address under the name a round cites it by.",
 )
 @click.option(
     "--fresh",
@@ -86,6 +87,7 @@ def exploration_group() -> None:
 def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
     click_ctx: click.Context,
     question: str,
+    scope: bool,  # noqa: FBT001  (click option)
     sources: tuple[str, ...],
     fresh: tuple[str, ...],
     every: str,
@@ -93,7 +95,7 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
     usd: float | None,
     until: str | None,
 ) -> int:
-    """Open an exploration of QUESTION, or read the question from stdin when QUESTION is `-`.
+    """Open an exploration from PROMPT, or read from stdin when PROMPT is `-`.
 
     Each round reads the sources as data, tries to refute its own leading idea, and revises a brief: what it thinks
     now, the candidates with the evidence for and against each, the open questions, and the dead ends. It writes
@@ -113,6 +115,7 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
         opened = explorations.open_(
             ctx.conn,
             asked,
+            scope=scope,
             sources=[_resolved(explorations.parse_source(s)) for s in sources],
             fresh=fresh,
             every_minutes=explorations.parse_every(every),
@@ -124,10 +127,34 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
         raise CliError(f"exploration open refused ({r.guard}): {r.reason}") from None
     logs.for_tick(None).info("exploration opened", extra={"exploration": opened.id, "channel": opened.channel})
     names = ", ".join(s.name for s in explorations.sources_of(opened))
-    click.echo(f"{_ref(opened.id)} opened: {_pace(opened)}, reading {names}.")
+    next_step = f", proposed {names}. Decide in the web UI." if names else "."
+    click.echo(f"{_ref(opened.id)} opened: {_pace(opened)}{next_step}")
+    if scope or not names:
+        click.echo("The first round drafts the question and stopping rule for you to accept in the web UI.")
     if ctx.config.capacity.max_explorations == 0:
         click.echo("capacity.max_explorations is 0, so no tick starts a round until you raise it.")
     return 0
+
+
+@exploration_group.command("add")
+@click.argument("ref")
+@click.argument("source", metavar="NAME=PATH_OR_URL")
+@click.option("--why", required=True, help="Why the exploration needs it.")
+@click.pass_context
+def cmd_exploration_add(click_ctx: click.Context, ref: str, source: str, why: str) -> None:
+    """Propose one more source. Decide on it in the web UI."""
+    try:
+        conversation.check_operator()
+        ctx = open_context(click_ctx)
+        made = explorations.propose(
+            ctx.conn,
+            _exploration(ref, "add"),
+            _resolved(explorations.parse_source(source)),
+            reason=why,
+        )
+    except conversation.Refused as r:
+        raise CliError(f"exploration add refused ({r.guard}): {r.reason}") from None
+    click.echo(f"Proposed {made.name}. Decide in the web UI.")
 
 
 @exploration_group.command("edit")
@@ -231,9 +258,10 @@ def cmd_exploration_list(click_ctx: click.Context) -> int:
         version = explorations.newest_version(ctx.conn, exploration.id)
         brief = f"v{version}{'*' if version > exploration.seen_version else ''}" if version else "no brief"
         text = one_line(exploration.question)
+        wait = explorations.waiting(ctx.conn, exploration.id)
         cut = f"{text[:LIST_TEXT]}..." if len(text) > LIST_TEXT else text
         click.echo(
-            f"{_ref(exploration.id)}  {exploration.status}  {used.rounds}/{exploration.max_rounds} rounds  "
+            f"{_ref(exploration.id)}  {wait or exploration.status}  {used.rounds}/{exploration.max_rounds} rounds  "
             f"${used.cost_usd:.2f}  {brief}  {age(exploration.opened_at)}  {cut}",
         )
     if not found:
@@ -340,6 +368,14 @@ def cmd_exploration_brief(click_ctx: click.Context, ref: str, version: int | Non
     return 0
 
 
+def _show_draft(ctx: Context, found: records.Exploration) -> None:
+    draft = explorations.pending_scope(ctx.conn, found.id)
+    if draft and draft.round_id:
+        click.echo(f"  Draft: {one_line(draft.question or '')}")
+        click.echo(f"  Stop when: {one_line(draft.until or '')}")
+        click.echo(f"  Missing: {one_line(draft.missing or '')}")
+
+
 def show(ctx: Context, exploration_id: int) -> None:
     """Print exploration `exploration_id`: where it stands, its question, its sources, each round, and its advice.
 
@@ -370,13 +406,18 @@ def show(ctx: Context, exploration_id: int) -> None:
         for line in digest.lines:
             # Titles in a line are the brief's, a model's text.
             click.echo(f"  {one_line(line)}")
-    sources = explorations.sources_of(found)
+    if wait := explorations.waiting(ctx.conn, found.id):
+        click.echo(f"  {wait} in the web UI")
+    _show_draft(ctx, found)
+    sources = explorations.resources(ctx.conn, found.id)
     click.echo(f"\nSources ({len(sources)}):")
     rounds = explorations.rounds_of(ctx.conn, found.id)
     summaries = exploration_age.summaries(ctx.conn, found.id, rounds[-1] if rounds else None, db.parse_time(db.now()))
     for source in sources:
         note = f"  {summaries[source.name]}" if source.name in summaries else ""
-        click.echo(f"  {source.name}  {printable(source.path)}{note}")
+        click.echo(f"  {source.name}  {printable(source.path)}{note}  {source.state}")
+        if source.fetch_note:
+            click.echo(f"    {source.fetch_note}  {source.fetched_at or 'never fetched'}  {source.sha256 or ''}")
     click.echo(f"\nRounds ({len(rounds)}):")
     for entry in rounds:
         _show_round(entry)
@@ -406,6 +447,9 @@ def replied(ctx: Context, exploration_id: int) -> None:
         return
     if found.status is not ExplorationStatus.OPEN:
         # Stuck or done still: a reply opens either again, but for a submission sent again once a round answered it.
+        return
+    if wait := explorations.waiting(ctx.conn, found.id):
+        click.echo(f"Advice saved, {wait} in the web UI.")
         return
     number = f"{used.rounds + 1} of {found.max_rounds}"
     if running is None:
@@ -478,6 +522,8 @@ def _resolved(source: explorations.Source) -> explorations.Source:
     Raises:
         CliError: nothing is at the path, or it cannot be looked at.
     """
+    if source.kind is ExplorationSourceKind.PAGE:
+        return source
     try:
         path = Path(source.path).expanduser().resolve()
         there = path.exists()

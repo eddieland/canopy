@@ -42,6 +42,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, St
 from canopy.core import contract, exploration_brief, run_result
 from canopy.core.contract import bounded, one_line
 from canopy.core.exploration_brief import FILLED, Brief, Key, Line, SourceName, SourcePath
+from canopy.core.vocab import ExplorationSourceKind  # noqa: TC001  (Pydantic schema)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -127,6 +128,39 @@ class Answer(BaseModel):
     )
 
 
+class Suggestion(BaseModel):
+    """One resource the operator may decide to provide. No source text or decision."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, defer_build=True)
+
+    name: SourceName = Field(description="A fresh short lowercase name for citations.")
+    kind: ExplorationSourceKind = Field(description="The proposed kind of source, file, directory or page.")
+    path: Annotated[StrictStr, Field(min_length=1, max_length=1000)] = Field(
+        description="Exact absolute local path or public HTTPS address. Never put private information into a URL.",
+    )
+    reason: Annotated[StrictStr, one_line, FILLED, Field(max_length=400)] = Field(
+        description="What this source would establish and why it matters.",
+    )
+
+
+class ScopeDraft(BaseModel):
+    """Proposed work for the operator to review before research starts."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, defer_build=True)
+
+    question: Annotated[StrictStr, one_line, FILLED, Field(max_length=600)] = Field(
+        description="One answerable question.",
+    )
+    until: Annotated[StrictStr, one_line, FILLED, Field(max_length=600)] = Field(description="A test for when to stop.")
+    missing: Annotated[StrictStr, one_line, FILLED, Field(max_length=600)] = Field(
+        description="What is missing, or why nothing else is needed.",
+    )
+    sources: tuple[Suggestion, ...] = Field(
+        max_length=8,
+        description="Specific new sources to propose, if any. Each waits for the operator.",
+    )
+
+
 class Report(BaseModel):
     """What a round's agent reports with its `result` call (DESIGN §47), and what the harness reads of it after."""
 
@@ -138,6 +172,10 @@ class Report(BaseModel):
         "further without the operator, which `question` asks; `done` when the operator's stopping rule is met, with "
         "`rule_met`, the answer in `conclusion`, and the brief's final version in `brief`; `failed` when you could "
         "not do the round, with why in `summary`.",
+    )
+    draft: ScopeDraft | None = Field(
+        default=None,
+        description="Only for a scoping round. With unchanged, propose the question, stopping rule, gaps and sources.",
     )
     summary: Summary = Field(
         default="",
@@ -211,6 +249,7 @@ class Standing:
     #: The key of every dead end any version of the brief held, which canopy remembers once the dead end has left the
     #: brief: no candidate takes one (`exploration_brief.refusal`).
     ruled_out: AbstractSet[str]
+    scoping: bool = False
 
     def to_json(self) -> str:
         """Write it as the file `STANDING_ENV` names holds it.
@@ -226,6 +265,7 @@ class Standing:
             "refute": self.refute,
             "prune": self.prune,
             "ruled_out": sorted(self.ruled_out),
+            "scoping": self.scoping,
         }
         return json.dumps(whole, sort_keys=True)
 
@@ -248,6 +288,7 @@ class Standing:
             refute=found.refute,
             prune=found.prune,
             ruled_out=frozenset(found.ruled_out),
+            scoping=found.scoping,
         )
 
 
@@ -262,13 +303,16 @@ class Duties:
     #: Whether to leave the brief smaller than it is.
     prune: bool
 
-    def to_json(self) -> str:
+    def to_json(self, *, scoping: bool = False) -> str:
         """Write them as the journal keeps a round's duties.
 
         Returns:
             One line of JSON: `answer`, `refute`, and `prune`.
         """
-        return json.dumps({"answer": list(self.answer), "refute": self.refute, "prune": self.prune})
+        fields: dict[str, object] = {"answer": list(self.answer), "refute": self.refute, "prune": self.prune}
+        if scoping:
+            fields["scoping"] = True
+        return json.dumps(fields)
 
 
 def duties(previous: Brief, advice: Iterable[int]) -> Duties:
@@ -300,6 +344,7 @@ def refusal(report: Report, standing: Standing) -> str | None:
         _text_refusal(report)
         or _reads_refusal(report, standing)
         or _answers_refusal(report, standing)
+        or _scope_refusal(report, standing)
         or _status_refusal(report, standing)
         or _refutation_refusal(report, standing)
         or _brief_refusal(report, standing)
@@ -372,6 +417,7 @@ class _StandingFile(BaseModel):
     refute: str | None
     prune: bool
     ruled_out: tuple[str, ...]
+    scoping: bool = False
 
 
 def _text_refusal(report: Report) -> str | None:
@@ -388,6 +434,13 @@ def _texts(report: Report) -> Iterator[tuple[str, str]]:
     Yields:
         The field the text is in, as a refusal names it, and the text.
     """
+    if report.draft:
+        yield "draft.question", report.draft.question
+        yield "draft.until", report.draft.until
+        yield "draft.missing", report.draft.missing
+        for s in report.draft.sources:
+            yield "draft.path", s.path
+            yield "draft.reason", s.reason
     yield "summary", report.summary
     if report.step is not None:
         yield "step.why", report.step.why
@@ -429,6 +482,15 @@ def _answers_refusal(report: Report, standing: Standing) -> str | None:
             f"the operator's advice {', '.join(str(advice) for advice in missing)} has no answer: `answers` holds "
             "one for each piece that waits, saying what you did with it"
         )
+    return None
+
+
+def _scope_refusal(report: Report, standing: Standing) -> str | None:
+    if standing.scoping and report.status != "failed":
+        if report.status != "unchanged" or report.draft is None or report.brief is not None:
+            return "a scoping round reports unchanged with a draft and no brief"
+    elif report.draft is not None:
+        return "only a successful scoping round can propose a draft"
     return None
 
 

@@ -54,7 +54,7 @@ def test_the_mock_holds_an_exploration_in_each_state_and_lets_rounds_start(backe
         assert not exploration_versions.digest(ctx.conn, spent.id).view_changed
         assert exploration_items.unread_since(ctx.conn, spent) is not None
         assert exploration_items.unread_since(ctx.conn, every[mock_explorations.DONE]) is None
-        assert explorations.rounds_of(ctx.conn, mock_explorations.NEW) == []
+        assert explorations.pending_scope(ctx.conn, mock_explorations.NEW)
         # No round runs, so none holds a chore's place.
         assert all(explorations.running_round(ctx.conn, e) is None for e in every)
 
@@ -90,7 +90,7 @@ def test_the_mock_journal_keeps_each_version_as_canopy_stores_one_and_a_read_for
 def test_no_round_of_the_mock_reaches_another_page_of_it(backend: Backend) -> None:
     with backend.open() as ctx:
         runs = records.select(records.ChoreRun).where("chore LIKE 'exploration:%'").all(ctx.conn)
-        assert len(runs) == 19
+        assert len(runs) == 20
         # Past the year the monthly report reads, with no cost for the spend, no session, and none running.
         assert all(r.started_at < "2025-10-01" and r.ended_at is not None for r in runs)
         assert all((r.cost_usd, r.session_id, r.tick_id) == (None, None, None) for r in runs)

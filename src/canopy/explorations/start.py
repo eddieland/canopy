@@ -35,8 +35,8 @@ from canopy.core import (
 )
 from canopy.core.config import PROMPT
 from canopy.core.memory_text import visible
-from canopy.core.vocab import ChoreRunStatus, ExplorationStatus
-from canopy.explorations import sources, texts
+from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, SourceState
+from canopy.explorations import pages, sources, texts
 from canopy.infra import lock, logs, procs
 from canopy.runtime import agents, invocation, project_config
 
@@ -130,6 +130,7 @@ def start_due(ctx: Context, tick_id: int, log: logs.TickAdapter) -> list[Started
     """
     if ctx.config.capacity.max_explorations <= 0:
         return []
+    pages.check_due(ctx)
     started: list[Started] = []
     with lock.hold(ctx.dispatch_lock_path, wait=True):
         waiting = due(ctx.conn)
@@ -189,26 +190,22 @@ def prepare(
             open, or a round of it runs; or the prompt could not be rendered or written, which closes the round
             `failed`.
     """
-    try:
-        template = command(ctx.config)
-    except NotStarted as e:
-        raise NotStarted(_stuck(ctx, exploration, str(e))) from None
-    desk = sources.desk_of(ctx.state_dir, exploration.id)
-    # Before anything is copied: the runtime would take the checkout as the round's project (TRUST_MODEL T4).
-    checkout = project_config.enclosing_checkout(desk)
-    if checkout is not None:
-        refused = project_config.enclosed_message(desk, checkout, "an exploration's round")
-        raise NotStarted(_stuck(ctx, exploration, refused))
+    proposals = explorations.resources(ctx.conn, exploration.id)
+    desk, template = _checked(ctx, exploration, proposals)
     started_at = db.format_time(now) if now is not None else db.now()
     today = db.parse_time(started_at).date()
     turns = exploration_rounds.turns_of(ctx.conn, exploration.id)
+    latest = explorations.latest_round(ctx.conn, exploration.id)
+    updates = exploration_age.page_updates(ctx.conn, exploration.id, latest, db.parse_time(started_at))
+    changed = {name for name, update in updates.items() if update.changed}
     try:
-        snapshot = sources.snapshot(exploration, desk, version=ctx.config.runtime.version)
+        snapshot = sources.snapshot(proposals, desk, version=ctx.config.runtime.version)
         dates = snapshot.dates(turns, started_at)
         chosen = texts.choose(
             snapshot,
             desk,
             turns=turns,
+            changed=changed,
             ages=exploration_age.days_by_file(dates, today),
             advice="\n".join(m.body for m in explorations.pending_advice(ctx.conn, exploration.id)),
         )
@@ -216,13 +213,14 @@ def prepare(
         sources.clear(desk)
         # The error's own text, never its file's name: a name in a source is whatever anyone called a file.
         why = (e.strerror or type(e).__name__) if isinstance(e, OSError) else str(e)
-        raise NotStarted(_stuck(ctx, exploration, f"its sources could not be copied: {why}")) from None
-    if not snapshot.readable:
+        raise NotStarted(_stuck(ctx, exploration, proposals, f"its sources could not be copied: {why}")) from None
+    scoping = explorations.pending_scope(ctx.conn, exploration.id) is not None
+    if not scoping and not snapshot.readable:
         sources.clear(desk)
-        raise NotStarted(_stuck(ctx, exploration, f"no source could be read: {snapshot.problems()}"))
-    if not chosen.given:
+        raise NotStarted(_stuck(ctx, exploration, proposals, f"no source could be read: {snapshot.problems()}"))
+    if not scoping and not chosen.given:
         sources.clear(desk)
-        raise NotStarted(_stuck(ctx, exploration, f"no file canopy could read of its sources {TOO_LARGE}"))
+        raise NotStarted(_stuck(ctx, exploration, proposals, f"no file canopy could read of its sources {TOO_LARGE}"))
     model = agent_models.of_template(ctx.config.runtime.models, template)
     try:
         with db.transaction(ctx.conn):
@@ -239,7 +237,13 @@ def prepare(
                 exploration.id,
                 run_id=run_id,
                 tick_id=tick_id,
-                sources_json=snapshot.to_json(dates=dates, given=chosen.given, too_large=chosen.too_large),
+                proposals=proposals,
+                sources_json=snapshot.to_json(
+                    dates=dates,
+                    given=chosen.given,
+                    too_large=chosen.too_large,
+                    changed=changed,
+                ),
                 started_at=started_at,
             )
     except exploration_rounds.NotStarted as e:
@@ -259,6 +263,31 @@ def prepare(
         sources.clear(desk)
         raise NotStarted(note) from e
     return Prepared(made, run_id, prompt, standing, desk, prompt_path, standing_path)
+
+
+def _checked(
+    ctx: Context,
+    exploration: records.Exploration,
+    proposals: Sequence[records.ExplorationSource],
+) -> tuple[Path, str]:
+    # A stale dispatch list can still name an exploration whose scoping round just settled.
+    if wait := explorations.waiting(ctx.conn, exploration.id):
+        raise NotStarted(wait)
+    if explorations.awaiting_copy(ctx.conn, exploration.id):
+        raise NotStarted("waiting for the first page check")
+    if any(s.state is SourceState.PROPOSED for s in proposals):
+        raise NotStarted("waiting for source decisions")
+    try:
+        template = command(ctx.config)
+    except NotStarted as e:
+        raise NotStarted(_stuck(ctx, exploration, proposals, str(e))) from None
+    desk = sources.desk_of(ctx.state_dir, exploration.id)
+    # Before anything is copied: the runtime would take the checkout as the round's project (TRUST_MODEL T4).
+    checkout = project_config.enclosing_checkout(desk)
+    if checkout is not None:
+        refused = project_config.enclosed_message(desk, checkout, "an exploration's round")
+        raise NotStarted(_stuck(ctx, exploration, proposals, refused))
+    return desk, template
 
 
 def command(cfg: config.Config) -> str:
@@ -337,6 +366,9 @@ def render(
             else "The brief is within its bound: this round owes no pruning."
         ),
     }
+    values["PLACES"] = (
+        str(explorations.MAX_SOURCES - len(explorations.resources(conn, exploration.id))) if standing.scoping else None
+    )
     return prompts.render_exploration(ctx.config, values)
 
 
@@ -410,6 +442,7 @@ def _sources(
         shown.append(
             {
                 "name": name,
+                **({"changed": True} if source.get("changed") else {}),
                 "files": source["files"],
                 "bytes": source["bytes"],
                 "left_out": source["left_out"],
@@ -426,13 +459,25 @@ def _sources(
     return shown
 
 
-def _stuck(ctx: Context, exploration: records.Exploration, reason: str) -> str:
+def _stuck(
+    ctx: Context,
+    exploration: records.Exploration,
+    proposals: Sequence[records.ExplorationSource],
+    reason: str,
+) -> str:
     """Leave `exploration` stuck for `reason`, canopy's words, until the operator replies.
 
     Returns:
         The reason, as given.
     """
-    explorations.set_status(ctx.conn, exploration.id, ExplorationStatus.STUCK, reason)
+    # A Yes while an empty source was being copied must not leave that new input stuck.
+    with db.transaction(ctx.conn):
+        if (
+            explorations.get(ctx.conn, exploration.id) == exploration
+            and explorations.resources(ctx.conn, exploration.id) == proposals
+            and not explorations.waiting(ctx.conn, exploration.id)
+        ):
+            explorations.set_status(ctx.conn, exploration.id, ExplorationStatus.STUCK, reason)
     return reason
 
 

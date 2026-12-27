@@ -97,9 +97,10 @@ def cmd_operator_mcp(click_ctx: click.Context, *, workspace: Path | None) -> int
     Add it to your agent harness as a local (stdio) server, such as `claude mcp add canopy -- canopy mcp --workspace
     ~/work/acme`, so asking your agent "what is canopy running?" is one tool call. Its reads are what a command prints
     with `--json`: `status`, what runs now and ran lately; `waiting`, `health`, `spend`, `decisions`, `show-run`,
-    `show-chore`, the memory listings, `config-show`, and `agents`. One tool acts, `act`: `pause`, `resume`, `start`,
-    `stop`, and `reply`, as those commands do; have your harness ask you before each call of it. It opens no socket,
-    and serves until its stdin closes. Inside one of canopy's own ticks or runs it lists no tool and refuses every
+    `show-chore`, the memory listings, `config-show`, `agents`, and `explorations`. One tool acts, `act`, with
+    `pause`, `resume`, `start`, `stop`, `reply`, and `explore`. Have your harness ask you before each call. Only
+    the web UI decides on sources and drafts. Refresh contacts an accepted site through canopy's page reader.
+    It serves until its stdin closes. Inside one of canopy's own ticks or runs it lists no tool and refuses every
     call, so none of canopy's agents is served it wherever it is configured.
     """
     runner = runner_of(click_ctx)

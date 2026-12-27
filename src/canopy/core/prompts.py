@@ -1385,7 +1385,8 @@ def render_exploration(config: Config, values: Mapping[str, str | None]) -> str:
         The rendered prompt.
     """
     changed = ("PREVIOUS", "UNTIL") if values.get("PREVIOUS") is not None else ()
-    return render(config, EXPLORATION, values, required=(*REQUIRED_EXPLORATION, *changed))
+    scoping = ("PLACES",) if values.get("PLACES") is not None else ()
+    return render(config, EXPLORATION, {"PLACES": None, **values}, required=(*REQUIRED_EXPLORATION, *changed, *scoping))
 
 
 def render_reviser(

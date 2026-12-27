@@ -4,9 +4,8 @@ An exploration is a question the operator hands canopy to work on for weeks, fro
 time, at its cadence, within its budget, each round revising a brief the operator reads. This module is its journal
 side. Only the operator's channels write one, and every write of theirs here refuses inside a tick or any agent's run
 (`inside_run`, TRUST_MODEL T1): opening or editing one, and each word of advice (`conversation.reply`), authorizes a
-round, and the question their instruction. One is opened from the operator's shell alone, since it names paths on
-their machine. What a round reads is untrusted, and no round writes here: canopy records what its result reported, in
-code.
+round, and the question their instruction. Their own MCP session acts under the shell's guards.
+What a round reads is untrusted, and no round writes here: canopy records what its result reported, in code.
 
 An exploration that is `open` is within its budget: a budget at or below what its rounds used leaves it `spent`
 (`exploration_budget`), here and where advice would open one again.
@@ -22,19 +21,22 @@ import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import timedelta
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Final
+from urllib.parse import unquote, urlsplit
 
 from canopy.core import conversation, db, exploration_budget, memory_text, records
 from canopy.core.conversation import Refused
-from canopy.core.vocab import ExplorationStatus
+from canopy.core.vocab import ExplorationSourceKind, ExplorationStatus, SourceState
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from canopy.core.exploration_result import ScopeDraft
+
 #: What an exploration's reference starts with: `exploration:N` (D075).
 PREFIX: Final = "exploration:"
-#: The channel an exploration is opened through: the operator's shell, and no other (DESIGN §47).
+#: The operator's local shell and MCP sessions record the same channel (DESIGN §47).
 CHANNEL: Final = "cli"
 #: The most a question holds, as an operator message does.
 MAX_QUESTION: Final = conversation.MAX_OPERATOR
@@ -67,13 +69,17 @@ class Source:
     name: str
     #: Where it is on the operator's machine, an absolute path.
     path: str
+    kind: ExplorationSourceKind | None = None
+    reason: str | None = None
 
 
 def open_(
     conn: sqlite3.Connection,
     question: str,
     *,
-    sources: Sequence[Source],
+    sources: Sequence[Source] = (),
+    scope: bool = False,
+    agent: bool = False,
     fresh: Sequence[str] = (),
     every_minutes: int = DEFAULT_EVERY_MINUTES,
     max_rounds: int = DEFAULT_ROUNDS,
@@ -83,13 +89,14 @@ def open_(
     """Record the operator's exploration of `question`, open, for a tick to start its first round (DESIGN §47).
 
     It reads no file: whoever calls it resolves each source's path, and a round reports a source it cannot read. It
-    takes no channel, and records the shell's: the sources are paths on the operator's machine, which canopy copies
-    for an agent to read, so no channel that reaches canopy over a network opens one.
+    takes no channel. The shell and operator's local MCP session both record the shell's channel.
 
     Args:
         conn: The journal.
         question: The operator's words: what its rounds work on.
-        sources: The files and directories its rounds read, each under the name a round cites it by.
+        sources: Proposed files, directories and pages, each under the name a round cites it by.
+        agent: The proposals came from the operator's MCP session and carry explicit kinds and reasons.
+        scope: Ask one round to draft the question and stopping rule. Implicit with no sources.
         fresh: Optional reminders by source, each like `notes=30d`.
         every_minutes: Its cadence: a round is due this long after the one before it started.
         max_rounds: The most rounds it runs.
@@ -102,7 +109,7 @@ def open_(
     Raises:
         Refused: `inside_run` inside a tick or a run; `bad_question` for a question that is blank, over `MAX_QUESTION`
             characters, or holds a hidden character or what looks like a secret, and `bad_until` for such a stopping
-            rule, over `MAX_UNTIL`; `bad_source` for no source, more than `MAX_SOURCES`, a name that is not a slug or
+            rule, over `MAX_UNTIL`; `bad_source` for more than `MAX_SOURCES`, a name that is not a slug or
             is given twice, or a path that is not absolute, plain, and at most `MAX_PATH` characters; `bad_cadence`
             and `bad_budget` for a cadence or a budget out of its bounds, or `bad_freshness` for an invalid limit.
         DatabaseError: the row was not recorded, which nothing but a broken journal does.
@@ -136,6 +143,17 @@ def open_(
         found = get(conn, int(insert.run(conn).lastrowid or 0))
         if found is None:
             raise sqlite3.DatabaseError("the exploration's row was not recorded")
+        if scope or not sources:
+            records.insert(records.ExplorationScope, exploration_id=found.id, prompt=asked).run(conn)
+        for source in sources:
+            _record(
+                conn,
+                found.id,
+                source,
+                origin=_origin(source, "opening", agent=agent),
+                proposer="operator agent" if agent else "operator",
+                reason=source.reason if source.reason is not None else "Named at opening",
+            )
         if fresh:
             set_fresh(conn, found.id, fresh)
     return found
@@ -214,6 +232,229 @@ def sources_of(exploration: records.Exploration) -> tuple[Source, ...]:
     return tuple(Source(str(s["name"]), str(s["path"])) for s in json.loads(exploration.sources_json))
 
 
+def resources(conn: sqlite3.Connection, exploration_id: int) -> list[records.ExplorationSource]:
+    """Return all proposals in order, including those the operator declined."""
+    return (
+        records.select(records.ExplorationSource).where("exploration_id = ?", exploration_id).order_by("id").all(conn)
+    )
+
+
+def waiting(conn: sqlite3.Connection, exploration_id: int) -> str | None:
+    """Return a count safe to show on the attention list while a source needs a decision."""
+    count = (
+        records.select(records.ExplorationSource)
+        .where(
+            "exploration_id = ? AND state = ?",
+            exploration_id,
+            SourceState.PROPOSED,
+        )
+        .count(conn)
+    )
+    if count:
+        return f"waiting for {count} source decision{'s' if count != 1 else ''}"
+    draft = pending_scope(conn, exploration_id)
+    return "waiting for you to accept the draft" if draft and draft.round_id else None
+
+
+def pending_scope(conn: sqlite3.Connection, exploration_id: int) -> records.ExplorationScope | None:
+    """Return a scope that still needs drafting or acceptance."""
+    return (
+        records.select(records.ExplorationScope)
+        .where("exploration_id = ? AND accepted_at IS NULL", exploration_id)
+        .one(conn)
+    )
+
+
+def accept_draft(conn: sqlite3.Connection, exploration_id: int, round_id: int, *, question: str, until: str) -> None:
+    """Take the operator's wording on the web, once, without touching any source decision.
+
+    Raises:
+        Refused: inside a run, stale draft, stopped exploration or invalid wording.
+    """
+    conversation.check_operator()
+    with db.transaction(conn):
+        draft = pending_scope(conn, exploration_id)
+        if draft is None or draft.round_id != round_id:
+            raise Refused("no_draft", "there is no such draft awaiting acceptance")
+        found = _known(conn, exploration_id)
+        if found.status is ExplorationStatus.STOPPED:
+            raise Refused("stopped", "a stopped exploration takes no draft")
+        asked = _text(question, MAX_QUESTION, "bad_question", "the question")
+        rule = _text(until, MAX_UNTIL, "bad_until", "the stopping rule")
+        if (asked, rule) != (found.question, found.until):
+            edit(conn, exploration_id, question=asked, until=rule)
+        records.update(records.ExplorationScope).set(accepted_at=db.now()).where(
+            "exploration_id = ?",
+            exploration_id,
+        ).run(conn)
+
+
+def save_draft(conn: sqlite3.Connection, found: records.ExplorationRound, draft: ScopeDraft) -> str | None:
+    """Validate the whole proposal against today's slots before writing any of it at settlement.
+
+    Returns:
+        A refusal without any model text, or None after recording the draft and all its sources.
+    """
+    current = pending_scope(conn, found.exploration_id)
+    if not current or current.round_id or _known(conn, found.exploration_id).status is ExplorationStatus.STOPPED:
+        return "this exploration no longer takes a draft"
+    prior = resources(conn, found.exploration_id)
+    proposed = [Source(s.name, s.path, s.kind) for s in draft.sources]
+    if {s.name for s in prior}.intersection(s.name for s in proposed) or len(prior) + len(proposed) > MAX_SOURCES:
+        return "the draft needs distinct source names within the remaining places"
+    try:
+        _check_sources(proposed)
+        _text(draft.question, MAX_QUESTION, "bad_question", "the question")
+        _text(draft.until, MAX_UNTIL, "bad_until", "the stopping rule")
+        for suggestion in draft.sources:
+            _text(suggestion.reason, 400, "bad_source", "a reason")
+    except Refused:
+        return "the draft contains invalid words or sources"
+    for source, suggestion in zip(proposed, draft.sources, strict=True):
+        origin = "unverified model memory" if source.kind is ExplorationSourceKind.PAGE else "scoping"
+        _record(conn, found.exploration_id, source, origin=origin, proposer="canopy", reason=suggestion.reason)
+    records.update(records.ExplorationScope).set(
+        round_id=found.id,
+        question=draft.question,
+        until=draft.until,
+        missing=draft.missing,
+    ).where("exploration_id = ?", found.exploration_id).run(conn)
+    return None
+
+
+def _origin(source: Source, where: str, *, agent: bool) -> str:
+    if not agent:
+        return where
+    if source.kind is None:
+        raise Refused("bad_source", "an agent must say what kind of resource it proposes")
+    suffix = " · unverified" if source.kind is ExplorationSourceKind.PAGE else ""
+    return f"MCP {where}{suffix}"
+
+
+def propose(
+    conn: sqlite3.Connection,
+    exploration_id: int,
+    source: Source,
+    *,
+    reason: str,
+    agent: bool = False,
+) -> records.ExplorationSource:
+    """Propose one additional resource from the operator's shell or local MCP session.
+
+    Returns:
+        The undecided proposal.
+
+    Raises:
+        Refused: inside a run, for a stopped or missing exploration, or for an invalid proposal.
+    """
+    conversation.check_operator()
+    with db.transaction(conn):
+        return _record(
+            conn,
+            exploration_id,
+            source,
+            origin=_origin(source, "added", agent=agent),
+            proposer="operator agent" if agent else "operator",
+            reason=reason,
+        )
+
+
+def _record(
+    conn: sqlite3.Connection,
+    exploration_id: int,
+    source: Source,
+    *,
+    origin: str,
+    proposer: str,
+    reason: str,
+) -> records.ExplorationSource:
+    if _known(conn, exploration_id).status is ExplorationStatus.STOPPED:
+        raise Refused("stopped", "a stopped exploration takes no sources")
+    prior = resources(conn, exploration_id)
+    _check_sources([source])
+    if len(prior) >= MAX_SOURCES or any(s.name == source.name for s in prior):
+        raise Refused("bad_source", f"give at most {MAX_SOURCES} sources, each with a distinct name")
+    kind = source.kind
+    if kind is None:
+        kind = ExplorationSourceKind.DIRECTORY if Path(source.path).is_dir() else ExplorationSourceKind.FILE
+    [made] = records.insert(
+        records.ExplorationSource,
+        exploration_id=exploration_id,
+        name=source.name,
+        kind=kind,
+        path=source.path,
+        origin=origin,
+        proposer=proposer,
+        reason=_text(reason, 400, "bad_source", "a reason"),
+        proposed_at=db.now(),
+        state=SourceState.PROPOSED,
+    ).returned(conn)
+    return made
+
+
+def decide(conn: sqlite3.Connection, exploration_id: int, source_id: int, *, accept: bool) -> None:
+    """Record the signed-in web operator's decision once. A running round keeps its snapshot.
+
+    Raises:
+        Refused: inside a tick or run, on a stopped exploration or for a stale or unknown proposal.
+    """
+    conversation.check_operator()
+    with db.transaction(conn):
+        found = _known(conn, exploration_id)
+        if found.status is ExplorationStatus.STOPPED:
+            raise Refused("stopped", "a stopped exploration takes no decisions")
+        last = latest_round(conn, exploration_id)
+        changed = (
+            records.update(records.ExplorationSource)
+            .set(
+                state=SourceState.ACCEPTED if accept else SourceState.REJECTED,
+                decided_at=db.now(),
+                after_round=(last.n if last else 0) if accept else None,
+            )
+            .where("id = ? AND exploration_id = ? AND state = ?", source_id, exploration_id, SourceState.PROPOSED)
+        )
+        if not changed.run(conn).rowcount:
+            raise Refused("not_proposed", "this source is no longer waiting for a decision")
+        if accept and found.status in (ExplorationStatus.STUCK, ExplorationStatus.DONE):
+            over = exploration_budget.over_budget(found, exploration_budget.spent(conn, exploration_id))
+            set_status(conn, exploration_id, ExplorationStatus.SPENT if over else ExplorationStatus.OPEN, over)
+
+
+def awaiting_copy(conn: sqlite3.Connection, exploration_id: int) -> bool:
+    """Return whether the first fetch of an accepted page has yet to finish."""
+    return (
+        records.select(records.ExplorationSource)
+        .where(
+            "exploration_id = ? AND state = ? AND kind = ? AND fetch_note IS NULL",
+            exploration_id,
+            SourceState.ACCEPTED,
+            ExplorationSourceKind.PAGE,
+        )
+        .exists(conn)
+    )
+
+
+def new_input(conn: sqlite3.Connection, exploration_id: int, n: int) -> bool:
+    """Return whether the operator supplied new input after round n started."""
+    if (
+        records.select(records.ExplorationScope)
+        .where(
+            "exploration_id = ? AND accepted_at IS NOT NULL AND round_id IN "
+            "(SELECT id FROM exploration_rounds WHERE exploration_id = ? AND n = ?)",
+            exploration_id,
+            exploration_id,
+            n,
+        )
+        .exists(conn)
+    ):
+        return True
+    return change_after(conn, exploration_id, n) is not None or records.select(records.ExplorationSource).where(
+        "exploration_id = ? AND after_round = ?",
+        exploration_id,
+        n,
+    ).exists(conn)
+
+
 def set_fresh(
     conn: sqlite3.Connection,
     exploration_id: int,
@@ -230,7 +471,7 @@ def set_fresh(
     conversation.check_operator()
     with db.transaction(conn):
         found = _known(conn, exploration_id)
-        names = {s.name for s in sources_of(found)}
+        names = {s.name for s in resources(conn, found.id)}
         seen: set[str] = set()
         now = db.now()
         for setting in settings:
@@ -301,7 +542,7 @@ def parse_source(text: str) -> Source:
     if not found or not path:
         raise Refused("bad_source", f"{text[:MAX_PATH]!r} is not a source: name one as NAME=PATH")
     _check_name(name)
-    return Source(name, path)
+    return Source(name, path, ExplorationSourceKind.PAGE if path.startswith("https://") else None)
 
 
 def parse_every(text: str) -> int:
@@ -528,11 +769,9 @@ def _check_sources(sources: Sequence[Source]) -> None:
     """Hold the sources the operator named to what a round can be given, reading no file.
 
     Raises:
-        Refused: (`bad_source`) none, more than `MAX_SOURCES`, a name that is not a slug or is given twice, or a path
+        Refused: (`bad_source`) more than `MAX_SOURCES`, a name that is not a slug or is given twice, or a path
             that is not absolute, plain, and at most `MAX_PATH` characters.
     """
-    if not sources:
-        raise Refused("bad_source", "an exploration reads at least one source: name one as NAME=PATH")
     if len(sources) > MAX_SOURCES:
         raise Refused("bad_source", f"an exploration reads at most {MAX_SOURCES} sources, not {len(sources)}")
     names: set[str] = set()
@@ -546,8 +785,63 @@ def _check_sources(sources: Sequence[Source]) -> None:
                 "bad_source",
                 f"the path of source {source.name!r} is not plain text of at most {MAX_PATH} characters",
             )
-        if not PurePath(source.path).is_absolute():
+        if source.kind is ExplorationSourceKind.PAGE:
+            page_host(source.path)
+        elif not PurePath(source.path).is_absolute() or ".." in PurePath(source.path).parts:
             raise Refused("bad_source", f"the path of source {source.name!r} is not absolute: {source.path!r}")
+
+
+def page_host(address: str) -> str:
+    """Return a plain host for an exact HTTPS address, without resolving it.
+
+    Raises:
+        Refused: ambiguous addresses, credentials, nonstandard ports or fragments.
+    """
+    if not address.startswith("https://") or not re.fullmatch(r"[a-zA-Z0-9._~:/?&=+%$(),'!*;-]+", address):
+        raise Refused("bad_source", "give an ASCII HTTPS address without a fragment or credentials")
+    parts = urlsplit(address)
+    host = parts.hostname or ""
+    query = unquote(parts.query)
+    if (
+        host != parts.netloc.lower()
+        or "." not in host
+        or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in host.split("."))
+    ):
+        raise Refused("bad_source", "give a public HTTPS host with no port or credentials")
+    if (
+        address.endswith("?")
+        or re.search(r"%(?![a-fA-F0-9]{2})", address)
+        or not unquote(address).isprintable()
+        or re.search(
+            r"(?i)(?:^|[&;])(?:password|passwd|api[_-]?key|key|secret|token|access[_-]?token|"
+            r"auth(?:orization)?|signature|sig|x-amz-(?:signature|credential))=",
+            query,
+        )
+        or memory_text.looks_secret(unquote(address))
+    ):
+        raise Refused("bad_source", "give a public HTTPS address with no port or credentials")
+    return host
+
+
+def redirect(conn: sqlite3.Connection, source: records.ExplorationSource, address: str) -> str:
+    """Return what became of a redirect. No target is followed, even on the original host."""
+    prior = resources(conn, source.exploration_id)
+    if any(s.path == address for s in prior):
+        return "redirect to an existing source, not followed"
+    names = {s.name for s in prior}
+    name = next(f"redirect-{n}" for n in range(1, len(names) + 2) if f"redirect-{n}" not in names)
+    try:
+        _record(
+            conn,
+            source.exploration_id,
+            Source(name, address, ExplorationSourceKind.PAGE),
+            origin="redirect",
+            proposer="canopy",
+            reason=f"Redirect proposed by {source.name}",
+        )
+    except Refused:
+        return "redirect refused or source limit reached"
+    return f"redirect proposed as {name}"
 
 
 def _check_name(name: str) -> None:

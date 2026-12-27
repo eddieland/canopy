@@ -1,27 +1,30 @@
 """The operator's explorations (DESIGN §47): what `canopy exploration list` and `canopy show exploration:N` print.
 
-Each is a question the operator opened from their shell, worked on a round at a time, with the brief its rounds
+Each is a question the operator opened, worked on a round at a time, with the brief its rounds
 revise: a model's reading of sources no one vetted, untrusted text. The overseer never reads one.
 
 The operator advises one, marks its brief read, and stops it through the functions `canopy reply exploration:N`,
 `canopy exploration brief`, and `canopy stop exploration:N` call, with channel `web` (TRUST_MODEL T1). No route opens
-one or changes its budget: an opening names paths on the operator's machine, so those are the shell's alone.
+one or changes its budget. Only the signed-in operator here can decide on sources and drafts.
 """
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING, Annotated, Final
 
-from fastapi import APIRouter, HTTPException, Path
+from fastapi import APIRouter, Depends, HTTPException, Path
 
 from canopy.core import conversation, db, exploration_budget, exploration_files, explorations
-from canopy.core.vocab import ExplorationStatus
+from canopy.core.vocab import ExplorationSourceKind, ExplorationStatus, SourceState
+from canopy.explorations import pages, sources
 from canopy.infra import logs
 from canopy.serve import exploration_views
-from canopy.serve.api.deps import BackendDep
+from canopy.serve.api.deps import BackendDep, SessionsDep
 from canopy.serve.api.refs import REFUSED, WEB, ExplorationId, RefusedError, not_found
 from canopy.serve.schema import ReplyRequest
 from canopy.serve.schema.exploration import (
+    AcceptDraft,
     ExplorationBrief,
     ExplorationDetail,
     ExplorationFiles,
@@ -30,6 +33,9 @@ from canopy.serve.schema.exploration import (
     ExplorationRead,
     ExplorationReplied,
     ExplorationStopped,
+    PageAction,
+    SourceDecision,
+    SourcePreview,
 )
 
 if TYPE_CHECKING:
@@ -175,6 +181,107 @@ def stop(exploration_id: ExplorationId, backend: BackendDep) -> ExplorationStopp
         already=stopped.already,
         running_round=stopped.running.n if stopped.running is not None else None,
     )
+
+
+def _review_session(backend: BackendDep, sessions: SessionsDep) -> None:
+    # The common signed_in dependency checks cookie, Origin and token. Its open mode is for fixtures alone.
+    if sessions.open and not backend.mock:
+        raise HTTPException(401, "sign in to review an exploration")
+
+
+@router.post(
+    "/explorations/{exploration_id}/draft",
+    operation_id="acceptExplorationDraft",
+    dependencies=[Depends(_review_session)],
+    summary="Accept one scoping draft with the operator's wording",
+    responses=REFUSED,
+)
+def accept_draft(exploration_id: ExplorationId, body: AcceptDraft, backend: BackendDep) -> AcceptDraft:
+    """Take this wording and leave every proposal for its own decision."""
+    with backend.open() as ctx:
+        try:
+            explorations.accept_draft(ctx.conn, exploration_id, body.round_id, question=body.question, until=body.until)
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+    return body
+
+
+SourceId = Annotated[int, Path(ge=1, le=2**53 - 1, description="The proposal shown on this exploration.")]
+
+
+@router.post(
+    "/explorations/{exploration_id}/sources/{source_id}/decision",
+    operation_id="decideExplorationSource",
+    dependencies=[Depends(_review_session)],
+    summary="Decide on one proposed source",
+    responses=REFUSED,
+)
+def decide(
+    exploration_id: ExplorationId,
+    source_id: SourceId,
+    body: SourceDecision,
+    backend: BackendDep,
+) -> SourceDecision:
+    """Accept or reject exactly one outstanding proposal as the signed-in operator."""
+    with backend.open() as ctx:
+        try:
+            explorations.decide(ctx.conn, exploration_id, source_id, accept=body.answer == "yes")
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+        if body.answer == "yes" and not backend.mock:
+            row = next(s for s in explorations.resources(ctx.conn, exploration_id) if s.id == source_id)
+            if row.kind is ExplorationSourceKind.PAGE:
+                # A concurrent tick may have claimed the first attempt. A rate-limited page stays queued.
+                with contextlib.suppress(conversation.Refused):
+                    pages.refresh(ctx, exploration_id, source_id)
+    return body
+
+
+@router.post(
+    "/explorations/{exploration_id}/sources/{source_id}/page",
+    operation_id="checkExplorationPage",
+    dependencies=[Depends(_review_session)],
+    summary="Refresh or schedule an accepted page",
+    responses=REFUSED,
+)
+def page(exploration_id: ExplorationId, source_id: SourceId, body: PageAction, backend: BackendDep) -> PageAction:
+    """Check one accepted address now or change its daily schedule."""
+    with backend.open() as ctx:
+        if backend.mock:
+            raise RefusedError(conversation.Refused("mock", "the mock does not contact sites"))
+        try:
+            if body.action == "refresh":
+                pages.refresh(ctx, exploration_id, source_id)
+            else:
+                pages.schedule(ctx.conn, exploration_id, source_id, daily=body.action == "daily")
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+    return body
+
+
+@router.post(
+    "/explorations/{exploration_id}/sources/{source_id}/preview",
+    operation_id="previewExplorationSource",
+    dependencies=[Depends(_review_session)],
+    summary="Read the first lines for the operator alone",
+    responses=REFUSED,
+)
+def preview(exploration_id: ExplorationId, source_id: SourceId, backend: BackendDep) -> SourcePreview:
+    """Preview a proposed local file on request. Never take a path from the browser or contact a page."""
+    with backend.open() as ctx:
+        try:
+            conversation.check_operator()
+            row = next((s for s in explorations.resources(ctx.conn, exploration_id) if s.id == source_id), None)
+            if row is None or row.state is not SourceState.PROPOSED or row.kind is not ExplorationSourceKind.FILE:
+                raise RefusedError(conversation.Refused("not_proposed", "choose a proposed file"))
+            if backend.mock:
+                return SourcePreview(size=236, lines="First week interviews\nThree teams asked about setup.")
+            size, lines = sources.preview(row, version=ctx.config.runtime.version)
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+        except (ValueError, OSError):
+            raise RefusedError(conversation.Refused("unavailable", "cannot preview this file safely")) from None
+    return SourcePreview(size=size, lines=lines)
 
 
 def _mark_shown(conn: sqlite3.Connection, exploration_id: int, shown: int) -> int:
