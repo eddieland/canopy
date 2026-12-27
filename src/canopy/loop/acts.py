@@ -1,9 +1,9 @@
 """The operator's verbs as one MCP tool, `act`, which `canopy mcp` serves the operator's own agent session (DESIGN §27).
 
-A call is one verb, `pause`, `resume`, `start`, `stop`, or `reply`, as the operator's command of that name would be,
+A call is one verb, `pause`, `resume`, `start`, `stop`, `reply`, or `explore`, as in the shell,
 written through the functions every channel shares (`canopy.core.conversation`, `canopy.core.pause`, and the stops of
 `canopy.runs` and `canopy.reviews`), under the same guards, and answered with what it did, in words. Its arguments are
-one flat object, as a tool's input must be: `verb`, and the fields that verb takes, each refused for a verb that takes
+one object, as a tool's input must be: `verb`, and the fields that verb takes, each refused for a verb that takes
 none of it. It refuses inside canopy's own ticks and runs, as those commands do.
 
 A verb that would hang the session or spend on its own, `loop` and `tick`, and the setup and config commands, are not
@@ -35,6 +35,7 @@ from canopy.core.vocab import PlanSetting, ReviewRunStatus, RunStatus
 from canopy.explorations import round as exploration_round
 from canopy.infra import lock, logs
 from canopy.infra.text import one_line
+from canopy.loop import exploration_tools
 from canopy.reviews import review_requests
 from canopy.runs import ending, epic_runs, halt, task_run, tasks
 
@@ -53,9 +54,10 @@ CHANNEL: Final = "cli"
 #: What the log says an act came through.
 VIA: Final = "mcp"
 #: The verbs the tool takes.
-type Verb = Literal["pause", "resume", "start", "stop", "reply"]
+type Verb = Literal["pause", "resume", "start", "stop", "reply", "explore"]
 #: Each verb's fields besides `verb`, and those it cannot do without.
 _TAKES: Final[Mapping[str, AbstractSet[str]]] = {
+    "explore": frozenset({"exploration"}),
     "pause": frozenset(),
     "resume": frozenset(),
     "start": frozenset({"ref", "plan"}),
@@ -63,6 +65,7 @@ _TAKES: Final[Mapping[str, AbstractSet[str]]] = {
     "reply": frozenset({"ref", "text"}),
 }
 _NEEDS: Final[Mapping[str, AbstractSet[str]]] = {
+    "explore": frozenset({"exploration"}),
     "pause": frozenset(),
     "resume": frozenset(),
     "start": frozenset({"ref"}),
@@ -76,7 +79,12 @@ class Act(reports.Request):
 
     verb: Verb = Field(
         description="pause or resume the loop; start a ticket privately; stop a ticket, task, epic, exploration, or "
-        "PR's review request; or reply to a ticket, task, epic, exploration, chore, running run, or review.",
+        "PR's review request; reply to a ticket, task, epic, exploration, chore, running run, or review; "
+        "or explore under the operator's instructions.",
+    )
+    exploration: exploration_tools.Change | None = Field(
+        None,
+        description="explore only. One exploration action. Only the signed-in UI accepts drafts or decides on sources.",
     )
     ref: Annotated[StrictStr, Field(min_length=1, max_length=300)] | None = Field(
         default=None,
@@ -104,7 +112,9 @@ class Act(reports.Request):
 
     @model_validator(mode="after")
     def _fits_its_verb(self) -> Self:
-        given = {name for name in ("ref", "text", "plan", "now", "wrap_up") if getattr(self, name) is not None}
+        given = {
+            name for name in ("ref", "text", "plan", "now", "wrap_up", "exploration") if getattr(self, name) is not None
+        }
         if extra := sorted(given - _TAKES[self.verb]):
             raise ValueError(f"{self.verb} takes no {', '.join(extra)}")
         if missing := sorted(_NEEDS[self.verb] - given):
@@ -126,6 +136,8 @@ def act(ctx: Context, request: Act) -> str:
     try:
         conversation.check_operator()
         match request.verb:
+            case "explore":
+                return _explore(ctx, request.exploration)
             case "pause":
                 return _pause(ctx)
             case "resume":
@@ -140,6 +152,14 @@ def act(ctx: Context, request: Act) -> str:
                 assert_never(unreachable)
     except conversation.Refused as r:
         raise reports.Refused(f"{request.verb} refused ({r.guard}): {r.reason}") from None
+
+
+def _explore(ctx: Context, change: exploration_tools.Change | None) -> str:
+    if change is None:
+        raise conversation.Refused("missing", "explore needs an exploration action")
+    said = exploration_tools.perform(ctx, change)
+    _log("exploration act", action=change.action)
+    return said
 
 
 def _pause(ctx: Context) -> str:

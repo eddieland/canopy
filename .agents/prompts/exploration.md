@@ -103,3 +103,16 @@ the `result` tool refuses one that breaks a rule, with the reason: put it right 
 
 Say what you checked and what you did not. A brief that is sure of little and says so is worth more than a confident
 one the sources do not carry.
+
+{{#PLACES}}
+
+## Scoping round
+
+Your one step is to scope this request. Read the opening words and any supplied files as above. Report
+`unchanged` with a `draft`, no brief. Draft one precise question and a test for when to stop. Say what is
+missing. Propose only specific new files, directories or public HTTPS pages you can identify, with a reason
+for each. There are {{PLACES}} places left. Use absolute paths. Never guess private paths, include private data
+in a URL, or claim a remembered address was verified. If you lack an address or path, describe the gap instead.
+The operator decides on every proposal and must accept your draft before work continues.
+
+{{/PLACES}}

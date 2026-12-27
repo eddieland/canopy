@@ -132,7 +132,7 @@ export function AppShell() {
                             data-testid="app-header"
                             className={cn(
                                 'relative z-10 flex items-center justify-between gap-4 border-b border-edge',
-                                'bg-surface/85 px-4',
+                                'bg-surface/85 px-4 max-md:overflow-x-auto',
                             )}
                         >
                             {/* The aurora: a hairline through the nav's colors, in its order, along the header's foot,

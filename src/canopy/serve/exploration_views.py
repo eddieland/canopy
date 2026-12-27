@@ -9,6 +9,7 @@ model's.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from canopy.core import (
     conversation,
@@ -21,12 +22,14 @@ from canopy.core import (
     explorations,
     records,
 )
+from canopy.core.vocab import ExplorationSourceKind, ExplorationStatus
 from canopy.serve.schema.exploration import (
     ExplorationAdvice,
     ExplorationAnswer,
     ExplorationBrief,
     ExplorationDetail,
     ExplorationDigest,
+    ExplorationDraft,
     ExplorationList,
     ExplorationRound,
     ExplorationSource,
@@ -71,13 +74,23 @@ def exploration_detail(ctx: Context, exploration_id: int, now: datetime) -> Expl
     digest = exploration_versions.digest(ctx.conn, exploration_id)
     answers = explorations.answers_of(ctx.conn, exploration_id)
     latest = rounds[-1] if rounds else None
+    scope = explorations.pending_scope(ctx.conn, exploration_id)
+    draft = None
+    if scope and scope.round_id and scope.question and scope.until and scope.missing:
+        draft = ExplorationDraft(
+            round_id=scope.round_id,
+            question=scope.question,
+            until=scope.until,
+            missing=scope.missing,
+        )
     return ExplorationDetail(
+        draft=draft,
         exploration=_summary(ctx.conn, found),
         question=lines(found.question),
         until=lines(found.until) if found.until is not None else None,
         cadence=explorations.cadence(found.every_minutes),
         status_reason=_flat(found.status_reason) if found.status_reason else None,
-        sources=_sources(found, latest, exploration_age.summaries(ctx.conn, exploration_id, latest, now)),
+        sources=_sources(ctx.conn, found, latest, exploration_age.summaries(ctx.conn, exploration_id, latest, now)),
         brief=_brief(ctx.conn, versions[-1], now) if versions else None,
         digest=ExplorationDigest(
             since=digest.since,
@@ -122,6 +135,7 @@ def _summary(conn: sqlite3.Connection, found: records.Exploration) -> Exploratio
         id=found.id,
         question=_flat(found.question),
         standing=found.status.value,
+        waiting=explorations.waiting(conn, found.id) if found.status is not ExplorationStatus.STOPPED else None,
         running=explorations.running_round(conn, found.id) is not None,
         rounds=used.rounds,
         max_rounds=found.max_rounds,
@@ -207,6 +221,7 @@ def _advice(
 
 
 def _sources(
+    conn: sqlite3.Connection,
     found: records.Exploration,
     latest: records.ExplorationRound | None,
     summaries: Mapping[str, str],
@@ -214,12 +229,23 @@ def _sources(
     """Return the sources the operator named for `found`, each with what `latest`, its newest round, copied."""
     copied = explorations.snapshot_of(latest)
     shown: list[ExplorationSource] = []
-    for source in explorations.sources_of(found):
+    for source in explorations.resources(conn, found.id):
         copy = copied.get(source.name, {})
         problem = copy.get("problem")
         shown.append(
             ExplorationSource(
+                id=source.id,
+                fetched_at=db.parse_time(source.fetched_at) if source.fetched_at else None,
+                sha256=source.sha256,
+                fetch_note=source.fetch_note,
+                refresh_at=db.parse_time(source.refresh_at) if source.refresh_at else None,
                 name=source.name,
+                kind=source.kind,
+                state=source.state,
+                reason=source.reason,
+                origin=source.origin,
+                proposer=source.proposer,
+                host=urlsplit(source.path).hostname if source.kind is ExplorationSourceKind.PAGE else None,
                 path=conversation.printable(source.path),
                 age=summaries.get(source.name),
                 files=_count(copy.get("files")),

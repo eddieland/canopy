@@ -7,7 +7,7 @@ or weeks, round by round, in a brief it keeps and revises. Sections are numbered
 
 ## 47. Explorations
 
-REQUIREMENTS R31, ROADMAP M78: stage 1 is built, off until the operator raises `capacity.max_explorations`, which
+REQUIREMENTS R31, ROADMAP M78: rounds are off until the operator raises `capacity.max_explorations`, which
 waits for their live check.
 
 An **exploration** is a question the operator opens in their own words, with the sources to read, how often to work,
@@ -21,20 +21,31 @@ answer. Like a task it is private (§22): nothing of it touches the tracker.
 ### Opening
 
 The operator opens one with its question and its sources, and may set the time between rounds, a budget in rounds
-and in dollars, and a stopping rule in words; `exploration:N` names it afterwards (D075). The opening is the
-authorization, as a task's submission is: only the operator's channels write it, refused inside a tick or any
+and in dollars, and a stopping rule in words; `exploration:N` names it afterwards (D075). Opening authorizes the work.
+Only the operator's channels write it, refused inside a tick or any
 agent's run (TRUST_MODEL T1), and the same holds for advice, a change of budget, a stop, and the mark that the
-operator read the brief. Only the operator's shell opens one or changes its question or stopping rule. The
-question, the stopping rule, and the advice are the operator's instructions; everything a round reads, and
+operator read the brief. The operator's shell and local MCP session may open and steer one. Its
+question, stopping rule and advice are the operator's instructions; everything a round reads, and
 everything an earlier round wrote, is data. An exploration never reaches the overseer, so no tracker or PR text
 reaches one through it.
+
+With only a prompt, or with `--scope` and any opening sources, the first round is a **scoping round**. It pays
+the usual cost and has the usual single result tool. It may start with no text. It gets the prompt, advice and
+the same selection of accepted files as any round, and the number of places left. It returns no brief. A structured
+draft holds a question, stopping rule, gaps and zero or more specific proposals with reasons. Remembered addresses
+are unverified. Reject an invalid set together. A draft counts as progress. A failed attempt needs fresh input to retry.
+An accepted report waits indefinitely for the signed-in operator to accept the wording, edited or unchanged.
+Advice, budget and edits cannot release that hold. Source decisions are independent. A CLI question with sources goes straight
+to research unless asked to scope it. MCP openings default to scoping. With sources, the operator can specify `scope: false`.
+Existing explorations have no draft to approve.
 
 ### A round
 
 A tick starts a due round in code, as it starts a task (§36); a dry run starts none (D036). A round is due when the
 exploration is open, none of its rounds is running, and either the time between rounds has passed since the last one
-started or the operator has advised or edited it since. Code allows one round per exploration at a time and at most
-`capacity.max_explorations` rounds at once, 0 by default. It checks the budget against the journal at each start.
+started or there is new advice, wording, an approved source or changed page text. Code allows one round per
+exploration at a time and at most `capacity.max_explorations` rounds at once, 0 by default. It checks the budget
+against the journal at each start.
 An exploration whose rounds have reached their bound, or whose rounds' recorded
 cost has reached its dollar bound, is spent, and starts no round until the operator raises the budget. A round that
 reported no cost still counts as a round, so the bound in rounds is the one that always holds. A round a guard
@@ -47,10 +58,32 @@ and closed by reconcile when its process dies. Its agent is its own, `canopy-exp
 T6). Rejected: a run table of the rounds' own, a member of every closed list of run tables for a lifecycle the chore's
 run already has.
 
-A **source**, in stage 1, is a file or a directory the operator names. Before each round canopy copies each one,
-within bounds, into that directory, records what it copied by content, puts the copies' text into the round's message,
-marked as somebody else's, and removes them before the agent starts. One message holds only so much text, so canopy
-gives a round whole files, those earlier rounds used least and then those that waited longest first, and names or counts
+A **source** names a file, directory or HTTPS address, its origin, proposer and reason. There are eight slots,
+including rejected proposals, so a name in a citation always means the same thing. Even opening sources start
+undecided. Earlier openings retain their authorization. One pending proposal holds every new round. Attention
+says how many decisions wait and reveals nothing of the sources. A round already started finishes on its own
+snapshot. A Yes counts as an edit for scheduling and a concurrent result cannot conclude the new work.
+
+A **page** is one exact ASCII HTTPS address (up to 1,000 characters, default port, no credentials or fragment).
+Canopy checks it on Yes, on request, or once a day if asked while open. A live tick with capacity checks at most
+one due page before dispatch, including a first copy delayed by the host limit. One host gets one attempt per
+minute per journal, one source at most 1,000 attempts. Each has 15 seconds in a separate process, three seconds
+per socket operation. It reads only the origin's robots.txt (64 KiB, Python's robots rules, wait at least a second,
+decline waits over five) and the approved page (512 KiB, uncompressed UTF-8 text/plain or text/html). It follows
+no redirect. Even a same-host target needs a fresh decision if new and eligible. There is no search provider.
+
+Keep just the latest usable text in the private journal, up to 128 KiB after extracting HTML text. Record each
+attempt with times, before and after SHA-256 of the text and line counts on change. Failure leaves the last good
+copy intact. Only a changed copy brings work forward. A page enters the rotation as `page.txt`, under the same
+bounds. Changed pages go first and stay marked until a round receives their text. Attention counts changes
+and overdue daily checks without naming the pages. No round sees an address as a tool it can call.
+
+Before each round canopy copies each accepted local source,
+up to 400 files apiece, 512 KiB each and 16 MiB in all, into that directory, records what it copied by content,
+puts the copies' text into the round's message,
+marked as somebody else's, and removes them before the agent starts. One message holds 256 KiB of source text, so canopy
+gives a round whole files. After changed pages and files named in advice, those earlier rounds used least and
+then those that waited longest go first. Canopy names or counts
 for it every file it was not given: a cut never reads as the whole, and a source larger than one round is read over
 several. Rejected: a tool that returns the copies by name, a second tool for the agent to be steered through, until one
 round's text proves too little. What is not plain text, and what is past the bounds of the copy, is left out and

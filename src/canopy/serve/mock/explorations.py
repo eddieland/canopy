@@ -2,7 +2,7 @@
 
 One in each state the page shows: open for three weeks with a brief at its sixth version and a change of view the
 operator has not read, stuck on a question its last round asks, done, its budget spent, and opened today with
-no round yet. Every version of a brief here passes the rules a round's revision is held to (`exploration_brief`).
+a scoping draft. Every version of a brief here passes the rules a round's revision is held to (`exploration_brief`).
 
 A round is a chore's run, which the reports and the spend read, a year of them back. So that no other page of the
 mock counts one, each round's run here is dated `_RUN_AGE` before its round, past every report's window, reports no
@@ -12,13 +12,14 @@ alone are older than they would be in a real journal.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
 from canopy.core import exploration_brief, exploration_budget, records
 from canopy.core.exploration_brief import Brief
-from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome
+from canopy.core.vocab import ChoreRunStatus, ExplorationSourceKind, ExplorationStatus, RoundOutcome, SourceState
 
 if TYPE_CHECKING:
     import sqlite3
@@ -521,7 +522,14 @@ _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
         status=ExplorationStatus.OPEN,
         reason=None,
         max_rounds=20,
-        rounds=(),
+        rounds=(
+            _Round(
+                -90,
+                RoundOutcome.UNCHANGED,
+                ("compare", "Identify the evidence needed."),
+                "Drafted a question and stopping rule.",
+            ),
+        ),
     ),
 )
 
@@ -571,11 +579,89 @@ def _seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], e
         seen_version=e.seen_version,
         seen_at=at(last if e.seen_end else e.rounds[0].started + 15) if e.seen_version else None,
     ).run(conn)
+    for name, path in e.sources.items():
+        records.insert(
+            records.ExplorationSource,
+            exploration_id=e.id,
+            name=name,
+            path=path,
+            kind=ExplorationSourceKind.DIRECTORY,
+            origin="opening",
+            proposer="operator",
+            reason="Named at opening",
+            proposed_at=at(e.opened),
+            state=SourceState.PROPOSED if e.id == NEW else SourceState.ACCEPTED,
+            decided_at=None if e.id == NEW else at(e.opened),
+        ).run(conn)
+    if e.id == DONE:
+        text = "Allow two days to move the archive."
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        [page] = records.insert(
+            records.ExplorationSource,
+            exploration_id=e.id,
+            name="manual",
+            kind=ExplorationSourceKind.PAGE,
+            path="https://example.org/migration",
+            state=SourceState.ACCEPTED,
+            proposer="operator",
+            origin="added",
+            reason="Check the vendor's estimate",
+            proposed_at=at(e.opened),
+            decided_at=at(e.opened),
+            fetched_at=at(last),
+            page_text=text,
+            sha256=digest,
+            fetch_note="first copy",
+        ).returned(conn)
+        records.insert(
+            records.ExplorationFetch,
+            source_id=page.id,
+            host="example.org",
+            started_at=at(last),
+            ended_at=at(last),
+            after_sha=digest,
+            note="first copy",
+        ).run(conn)
+    if e.id == NEW:
+        for name, kind, path, state, proposer in (
+            (
+                "minutes",
+                ExplorationSourceKind.FILE,
+                "/home/mock-operator/notes/first-week.md",
+                SourceState.PROPOSED,
+                "agent",
+            ),
+            ("handbook", ExplorationSourceKind.PAGE, "https://example.org/start", SourceState.PROPOSED, "canopy"),
+            ("old", ExplorationSourceKind.FILE, "/home/mock-operator/notes/old.md", SourceState.REJECTED, "operator"),
+        ):
+            records.insert(
+                records.ExplorationSource,
+                exploration_id=e.id,
+                name=name,
+                kind=kind,
+                path=path,
+                state=state,
+                proposer=proposer,
+                origin="unverified" if name == "handbook" else "added",
+                reason="Compare setup advice with first week interviews",
+                proposed_at=at(e.opened),
+                decided_at=at(last) if state is SourceState.REJECTED else None,
+            ).run(conn)
     messages = [_advise(conn, at, e, n, entry) for n, entry in enumerate(e.advice)]
     version, read = 0, set[tuple[str, str]]()
     for n, entry in enumerate(e.rounds, start=1):
         made = version + 1 if entry.brief is not None else None
         round_id = _round(conn, state_dir=state_dir, at=at, e=e, n=n, entry=entry, version=made)
+        if e.id == NEW:
+            records.insert(
+                records.ExplorationScope,
+                exploration_id=e.id,
+                prompt=e.question,
+                round_id=round_id,
+                question="Which setup steps delay a new team in its first week?",
+                until="Identify two delays reported independently by at least three teams each.",
+                missing="Compare interview notes with the published setup instructions.",
+            ).run(conn)
         if entry.brief is not None:
             version += 1
             _version(
@@ -692,7 +778,7 @@ def _round(
         cost_usd=None,
     )
     [ran] = run.returned(conn)
-    sources = [_snapshot(e, name, newest=newest) for name in e.sources]
+    sources = [] if e.id == NEW else [_snapshot(e, name, newest=newest) for name in e.sources]
     # The runbooks carry dates as well.
     if e.id == STUCK:
         seen = at(e.rounds[0].started)[:10]
@@ -711,7 +797,7 @@ def _round(
         tick_id=None,
         message_id=None,
         sources_json=json.dumps(sources),
-        duties_json=json.dumps({"answer": [], "refute": None, "prune": False}),
+        duties_json=json.dumps({"answer": [], "refute": None, "prune": False, "scoping": e.id == NEW}),
         outcome=entry.outcome,
         step_kind=entry.step[0],
         step_why=entry.step[1],

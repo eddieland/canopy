@@ -36,7 +36,7 @@ from canopy.core import (
 )
 from canopy.core.vocab import ChoreRunStatus, RunKind, TickStatus
 from canopy.infra import procs
-from canopy.loop import acts, mcp, observation_tools, status_report, tools
+from canopy.loop import acts, exploration_tools, mcp, observation_tools, status_report, tools
 from canopy.runs import epic_run, policy, task_run, worker
 from canopy.runtime import servers
 from canopy.runtime.implementation import Version
@@ -700,7 +700,7 @@ def test_each_tools_input_is_its_schema_and_takes_no_other_field(overseen: Canop
         (mcp.TOOLS, {"review-items"}),
         (mcp.CHORE_TOOLS, {history.TOOL}),
         (mcp.REPORT_TOOLS, set(reports.TOOLS)),
-        (mcp.OPERATOR_TOOLS, {status_report.TOOL, *reports.TOOLS}),
+        (mcp.OPERATOR_TOOLS, {status_report.TOOL, *reports.TOOLS, exploration_tools.TOOL}),
         (mcp.STATUS_TOOLS, {run_inbox.TOOL}),
         (mcp.git_mode(procs.SubprocessRunner(), {"api": Path("/a")}).tools, set(git_tools.TOOLS)),
     ],
@@ -717,7 +717,7 @@ def test_each_tool_describes_every_field_and_says_whether_it_only_reads(
         hints = listed["annotations"]
         assert isinstance(hints, dict)
         read_only = found.name in reads
-        assert (hints["readOnlyHint"], hints["openWorldHint"]) == (read_only, False), found.name
+        assert (hints["readOnlyHint"], hints["openWorldHint"]) == (read_only, found.name == acts.TOOL), found.name
         if not read_only:
             # (destructive, idempotent): only these overwrite or end what is recorded, and only these may be repeated.
             expected = {
@@ -1126,7 +1126,7 @@ def test_the_operators_server_serves_what_runs_and_the_reports_to_the_operators_
     status = tool_call(status_report.TOOL)
     with as_the_operator():
         served = mcp_session(LIST_TOOLS, status, operator=[])
-    assert served.listed() == [status_report.TOOL, *reports.TOOLS, acts.TOOL]
+    assert served.listed() == [status_report.TOOL, *reports.TOOLS, exploration_tools.TOOL, acts.TOOL]
     assert not served.said(2).error, served.said(2).text
     # Nothing of the overseer's, nor a chore's history.
     assert "dispatch" not in served.listed()

@@ -72,12 +72,13 @@ Each in its own PRs, in order, and each used before the next is built.
     (§36), or as an epic's submission (§43), in the operator's own words, with the brief as an attachment (§22). The
     brief is data to that run, and what it files authorizes nothing (D123).
 - **Stage 3, more to read.** Each kind of source is copied by code, never fetched by the agent.
-  - Pages: a program the operator configures, a workspace member on `canopy-http` (D130), fetches exactly the
-    addresses the operator named, bounded, into the exploration's directory. The agent still has no web tool
-    (D077), so a page cannot make it fetch another. Documents that are not plain text, converted by code.
+  - Decided 27 December (#2920). The signed-in operator decides every source in the web UI. An isolated program
+    in `canopy-http` (D130) fetches accepted HTTPS pages only. D077 stands. The operator's own MCP session can
+    open and steer work. A vague opening spends one round to draft a scope for the operator to accept. See §47.
+  - Still open beyond #2920: documents that are not plain text or HTML, converted by code.
   - A tracker search and a repository's history, through the connectors' observations (§30) and canopy's read-only
     git tools.
-  - Adding and removing a source after the opening, and a source that stays unreadable raised by name.
+  - Adding a source after opening is in #2920. Removal and reminders about unreadable sources remain open.
 - **Stage 4, a second opinion.**
   - A critic's run every few rounds, apart from the rounds' agent, that reads the question and two versions and says
     whether the brief got better; its verdict is shown, and counts toward stuck.
@@ -124,8 +125,6 @@ operator's to decide.
 
 **Open, the operator's to settle:**
 
-- Whether pages are worth stage 3's program, or D077 should be revisited for a round that runs sandboxed with only
-  the named hosts allowed.
 - Whether a round should count within `capacity.max_chores`, as designed, or apart from the chores.
 - The defaults: a round a day, 20 rounds, no dollar bound, three rounds that bring nothing new before it is stuck,
   and a refutation asked of every round with a leading idea. Each is a guess until an exploration has run for weeks.

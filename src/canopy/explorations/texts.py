@@ -2,7 +2,7 @@
 
 A round's agent has no tool that reads (TRUST_MODEL T6), so canopy puts the text of its copies into the message it
 starts the agent with. Which files is canopy's choice, in code: `choose` takes whole files within `MAX_TEXT_BYTES`,
-those the operator's waiting advice names first, then those earlier rounds used least as they are now, then those that
+changed pages first, then files the operator named in advice, then those used least as they are now, then those that
 waited longest, the sources taking turns, so every file that can fit comes round (`Turns`). A file is given whole or
 not at all, so a cut never reads as the whole, and the round's prompt names the files it is not given.
 
@@ -68,6 +68,7 @@ def choose(
     turns: Turns,
     ages: Mapping[tuple[str, str], int],
     advice: str,
+    changed: Collection[str] = (),
 ) -> Chosen:
     """Choose the files of `snapshot`, whose copies `desk` holds, that the round's message is to hold.
 
@@ -76,7 +77,8 @@ def choose(
         desk: Where the copies are.
         turns: What the earlier rounds were given.
         ages: Each copied file's age in days at the start of the round.
-        advice: The operator's advice the round answers: a file it names by its path goes first (`_unnamed`).
+        advice: The operator's advice the round answers: prefer a file it names by its path (`_unnamed`).
+        changed: Pages whose new copy has yet to reach a round.
 
     Returns:
         The files given, whole and within `sources.MAX_TEXT_BYTES` together, and those no round could be given.
@@ -88,7 +90,14 @@ def choose(
     order: list[tuple[tuple[int, int, int], int, int, str, str, str]] = []
     for at, source in enumerate(snapshot.sources):
         ranked = sorted(
-            ((_unnamed(source.name, path, advice), *turns.key(source.name, path, sha)), path, sha)
+            (
+                (
+                    -1 if source.name in changed else _unnamed(source.name, path, advice),
+                    *turns.key(source.name, path, sha),
+                ),
+                path,
+                sha,
+            )
             for path, sha in source.files.items()
             if path not in source.too_large
         )

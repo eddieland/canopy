@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
+from canopy.core.vocab import ExplorationSourceKind, SourceState
 from canopy.serve.schema import Model
 
 type ExplorationStanding = Annotated[
@@ -43,6 +44,8 @@ class ExplorationSummary(Model):
     """The exploration's id, as `exploration:N` names it."""
     question: str
     """The operator's question, on one line."""
+    waiting: str | None = None
+    """Why no new round starts until the operator acts."""
     standing: ExplorationStanding
     """Where it stands."""
     running: bool
@@ -79,12 +82,34 @@ class ExplorationList(Model):
 
 
 class ExplorationSource(Model):
-    """A source the operator named for an exploration, and what its newest round's copy of it held."""
+    """A source proposed for an exploration, its decision and its newest round's copy."""
 
+    id: int
+    """The immutable proposal being decided."""
+    kind: ExplorationSourceKind
+    """What accepting this proposal would make available."""
+    state: SourceState
+    """Whether the proposal still needs a decision."""
+    origin: str
+    """Where the proposal came from."""
+    proposer: str
+    """Who asked to use it."""
+    reason: str
+    """Why they asked. Untrusted text."""
+    fetched_at: datetime | None = None
+    """When the latest usable text was fetched."""
+    sha256: str | None = None
+    """The SHA-256 of that text."""
+    fetch_note: str | None = None
+    """The latest outcome, including whether the text changed."""
+    refresh_at: datetime | None = None
+    """The next daily check, if enabled."""
+    host: str | None = None
+    """The page's host, without making a request."""
     name: str
     """What a round cites it by."""
     path: str
-    """Where it is on the operator's machine."""
+    """The exact page address or absolute local path."""
     age: str | None = None
     """The oldest file's age in UTC days, its dates and any reminder, as shown by the CLI."""
     files: int | None = None
@@ -216,9 +241,29 @@ class ExplorationAdvice(Model):
     """The answer a round gave it; None while none has."""
 
 
+class AcceptDraft(Model):
+    """The exact draft shown and the operator's final wording."""
+
+    round_id: int = Field(ge=1, le=2**53 - 1)
+    """The scoping round that supplied the draft the operator reviewed."""
+    question: str = Field(min_length=1, max_length=4000)
+    """The question to explore, including any edits by the operator."""
+    until: str = Field(min_length=1, max_length=600)
+    """The operator's stopping rule."""
+
+
+class ExplorationDraft(AcceptDraft):
+    """A scoping round's suggestions for the operator to review."""
+
+    missing: str
+    """What the scoping round found missing from the evidence."""
+
+
 class ExplorationDetail(Model):
     """One exploration, as `canopy show exploration:N` prints it, with its brief and its history."""
 
+    draft: ExplorationDraft | None = None
+    """The draft awaiting the operator. Accepting it decides no source."""
     exploration: ExplorationSummary
     """Its line in the list."""
     question: str
@@ -284,3 +329,26 @@ class ExplorationStopped(Model):
     """Whether the exploration was already stopped."""
     running_round: int | None = None
     """A round of it still running, by its number, if one is: it finishes."""
+
+
+class SourceDecision(Model):
+    """One explicit decision on the proposal in the URL."""
+
+    answer: Literal["yes", "no"]
+    """Yes permits use of this one resource."""
+
+
+class PageAction(Model):
+    """What to do with an already accepted page."""
+
+    action: Literal["refresh", "daily", "manual"]
+    """Check it now, check it each day or stop scheduling checks."""
+
+
+class SourcePreview(Model):
+    """A bounded local preview for the operator alone."""
+
+    size: int
+    """The file size in bytes."""
+    lines: str
+    """Up to five lines from its first 2 KiB."""

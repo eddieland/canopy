@@ -359,6 +359,7 @@ export async function stopExploration(id: number): Promise<ExplorationStopped> {
 /** After a write to an exploration: read it and the explorations list again now, not at the next tick's event. */
 export async function refreshExploration(client: QueryClient, id: number): Promise<void> {
     await Promise.all([
+        client.invalidateQueries({ queryKey: keys.attention }),
         client.invalidateQueries({ queryKey: keys.exploration(id) }),
         client.invalidateQueries({ queryKey: keys.explorations }),
     ])
@@ -1090,4 +1091,43 @@ export async function refreshSubject(client: QueryClient, subject: AttachmentSub
 /** A submission id for a form, drawn when the form is rendered and kept until what it sends is recorded. */
 export function newSubmission(): string {
     return crypto.randomUUID()
+}
+
+/** Accept just the wording shown, without deciding on any proposed source. */
+export async function acceptExplorationDraft(id: number, round: number, question: string, until: string) {
+    return unwrap(
+        await api.POST('/api/explorations/{exploration_id}/draft', {
+            params: { path: { exploration_id: id } },
+            body: { round_id: round, question, until },
+        }),
+    )
+}
+
+/** Record one answer for the exact source shown on the exploration page. */
+export async function decideSource(id: number, source: number, answer: 'yes' | 'no') {
+    return unwrap(
+        await api.POST('/api/explorations/{exploration_id}/sources/{source_id}/decision', {
+            params: { path: { exploration_id: id, source_id: source } },
+            body: { answer },
+        }),
+    )
+}
+
+/** Ask for a bounded local preview only on the operator's request. */
+export async function previewSource(id: number, source: number) {
+    return unwrap(
+        await api.POST('/api/explorations/{exploration_id}/sources/{source_id}/preview', {
+            params: { path: { exploration_id: id, source_id: source } },
+        }),
+    )
+}
+
+/** Check a page whose address already has permission, or change its schedule. */
+export async function checkPage(id: number, source: number, action: 'refresh' | 'manual' | 'daily') {
+    return unwrap(
+        await api.POST('/api/explorations/{exploration_id}/sources/{source_id}/page', {
+            params: { path: { exploration_id: id, source_id: source } },
+            body: { action },
+        }),
+    )
 }

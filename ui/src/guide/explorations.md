@@ -15,15 +15,40 @@ Like a task, an exploration is yours alone. Your question is the instruction, an
 
 ## Opening one
 
-You open an exploration from your shell, never from this page:
+Start with as little as `canopy exploration open "Checkout feels slow"`. The first round spends one round of
+your budget to draft a question and stopping rule, explain gaps and suggest sources. It can start with no files.
+In **Scoping draft**, edit the wording if needed and press **Accept draft**. Work waits for that click even if you
+send advice. Addresses from model memory are unverified. Accepting the draft leaves every source decision to you.
+
+To scope a prompt with opening sources, add `--scope`. To start with your own defined question and sources,
+omit that option and run the following command in your shell.
 
 ```sh
 canopy exploration open "Why did checkout conversion drop?" --source notes=~/notes/checkout
 ```
 
-That's deliberate. Its sources are paths on your machine, and a page that could name files for an agent to read is a
-page somebody would eventually find a creative use for. The shell is also where you set its pace and its budget
-(`--every`, `--rounds`, `--usd`), and where you change the budget later with `canopy exploration budget`.
+Open the exploration under **Work → Explorations**. In **Sources**, check the path, who proposed it and why.
+**Preview file** shows the size and up to five lines from the first 2 KiB just to you. A directory includes files
+added later. Press **Yes** or **No** for each proposal, including your own. Tab to a button and press Enter or
+Space, or tap it. Each decision is final. The eight places include declined proposals.
+
+The attention list counts the decisions left. Even one holds the next round. A round already running finishes
+with the copy it started with. A new Yes brings the next round forward within budget.
+
+You can add a source later, for example
+`canopy exploration add exploration:1 manual=https://example.org/manual --why "Check the warranty"`.
+Check the full address before saying Yes. It can carry private information. A Yes lets canopy check the site's
+robots rules and read that exact public HTTPS page. Redirects need their own decision. Only plain text or HTML
+fits, up to 512 KiB and 128 KiB of extracted text. The model sees the text as a file named `page.txt`.
+
+**Refresh page** checks again. **Check daily** asks live ticks to check while the exploration is open.
+The page shows the last successful time and hash, and the latest attempt. Checks of one host are a minute apart.
+A failure keeps the previous copy. An unchanged copy spends no round. Attention counts changed pages and
+overdue checks. Run `canopy show exploration:1` to see which ones. A changed page goes first in the next
+round, marked as changed. If several change together, any that do not fit keep their place for the next round.
+
+Set the pace and budget with `--every`, `--rounds` and `--usd`. Change the budget later with
+`canopy exploration budget`.
 
 To change course, run `canopy exploration edit exploration:1 --question "Why only on phones?"`. Give `--until` to
 change the stopping rule too, or on its own. The next round rechecks the same brief. `canopy show exploration:1`
@@ -35,6 +60,13 @@ round starts; the Explorations page, under [Work](/work) in the rail, says so in
 A round can't be talked into much, whatever a line planted in a file says. Its agent has one tool, the one that hands
 in its result: it can't open a file, run a command, search the web, or call your MCP servers. canopy puts the text of
 your sources in its message instead, and that message goes to your model provider, so name only files you'd send there.
+
+## From your agent session
+
+On your own `canopy mcp` server, the `explorations` tool lists explorations or shows one by numeric id.
+Keep your harness asking before each `act`. With the `explore` verb it can open, edit, propose a source,
+change a budget or ask canopy to refresh an accepted page. Use `reply` for advice. MCP defaults to a scoping
+round. Review the draft and every proposal yourself here in the web UI.
 
 ## The list
 
@@ -89,10 +121,10 @@ that, labelled as the round's: those words are a model's, not canopy's.
 skipped during copying count by reason where known. A skipped directory counts once. The shell gives a short list
 with `canopy exploration files exploration:1 --round 2`, or every path with `--all`. Neither marks the brief read.
 
-**Sources** lists the files and directories you named, with how many files the newest round's copy held and how many
-it left out (hidden files, anything that isn't text, anything past a bound). A round holds about 256 KiB of text, so
+**Sources** lists each proposed file, directory and page. It shows how many files the last round copied and how
+many it skipped (hidden files, anything that isn't text, anything past a bound). A round holds 256 KiB of text, so
 with a larger source the line also says how many files the last round was given; the rest take their turn in later
-rounds, and a waiting file you name by its path in your advice goes first. A file too large for any round is counted as
+rounds. After changed pages, files you name by path in advice go first. A file too large for any round is counted as
 that: split it if it matters. A source canopy couldn't read says why.
 
 The age beside a source is its oldest file's, in days since canopy first saw those bytes or an earlier first line

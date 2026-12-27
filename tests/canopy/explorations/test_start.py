@@ -23,6 +23,7 @@ from canopy.runtime.implementation import Version
 from tests.canopy.exploration_helpers import (
     QUESTION,
     a_round,
+    accept_sources,
     advised,
     brief,
     candidate,
@@ -181,6 +182,7 @@ def test_the_exploration_prompt(ctx: Context, tmp_path: Path, markdown_snapshot:
     """A second round's prompt: a brief in force, a file read, a file not yet read, and advice waiting."""
     source = sourced(tmp_path, FILES)
     exploration = explorations.open_(ctx.conn, QUESTION, sources=[source], until="When one fix is costed.")
+    accept_sources(ctx.conn)
     run_round(ctx, exploration.id, revised(the_brief(), reads=reads("a.md")))
     advised(ctx.conn, exploration.id, "Look at the disk before anything else.")
     explorations.edit(ctx.conn, exploration.id, question="Which fix would halve build time?", until="Two fixes costed.")
@@ -217,12 +219,12 @@ def test_sources_that_cannot_be_copied_leave_it_stuck_and_the_others_still_start
     full, broken, fine = (explored(ctx, tmp_path, name) for name in ("one", "two", "three"))
     real = sources.snapshot
 
-    def snapshot(exploration: records.Exploration, desk: Path, *, version: Version) -> sources.Snapshot:
-        if exploration.id == full.id:
+    def snapshot(proposals: Sequence[records.ExplorationSource], desk: Path, *, version: Version) -> sources.Snapshot:
+        if proposals[0].exploration_id == full.id:
             raise OSError(errno.ENOSPC, "No space left on device", "/a/file/named/by/anyone")
-        if exploration.id == broken.id:
+        if proposals[0].exploration_id == broken.id:
             raise RuntimeError("unexpected")
-        return real(exploration, desk, version=version)
+        return real(proposals, desk, version=version)
 
     with mock.patch.object(sources, "snapshot", autospec=True, side_effect=snapshot):
         started = start_due(ctx)

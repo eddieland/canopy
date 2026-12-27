@@ -21,7 +21,7 @@ from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome
 
 if TYPE_CHECKING:
     import sqlite3
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from canopy.core.exploration_brief import Brief
     from canopy.core.exploration_result import Report, Standing
@@ -182,6 +182,8 @@ def asked_after(conn: sqlite3.Connection, since: str) -> bool:
         if _due_at(conn, waiting) is None:
             asked = [
                 waiting.opened_at,
+                *(s.fetched_at for s in explorations.resources(conn, waiting.id) if s.fetched_at),
+                *(s.decided_at for s in explorations.resources(conn, waiting.id) if s.decided_at),
                 waiting.status_at,
                 *(m.at for m in explorations.pending_advice(conn, waiting.id)),
             ]
@@ -204,6 +206,7 @@ def begin(
     *,
     run_id: int,
     tick_id: int | None,
+    proposals: Sequence[records.ExplorationSource],
     sources_json: str,
     started_at: str,
 ) -> tuple[records.Exploration, records.ExplorationRound]:
@@ -222,6 +225,13 @@ def begin(
         exploration = explorations.get(conn, exploration_id)
         if exploration is None or exploration.status is not ExplorationStatus.OPEN:
             raise NotStarted(f"{explorations.PREFIX}{exploration_id} is not open")
+        if explorations.awaiting_copy(conn, exploration_id) or proposals != explorations.resources(
+            conn,
+            exploration_id,
+        ):
+            raise NotStarted("sources changed during preparation")
+        if reason := explorations.waiting(conn, exploration_id):
+            raise NotStarted(reason)
         if explorations.running_round(conn, exploration_id) is not None:
             raise NotStarted(f"a round of {explorations.PREFIX}{exploration_id} is running")
         last = explorations.latest_round(conn, exploration_id)
@@ -235,7 +245,9 @@ def begin(
             tick_id=tick_id,
             message_id=max((m.id for m in advice), default=last.message_id if last is not None else None),
             sources_json=sources_json,
-            duties_json=exploration_result.duties(brief, [m.id for m in advice]).to_json(),
+            duties_json=exploration_result.duties(brief, [m.id for m in advice]).to_json(
+                scoping=explorations.pending_scope(conn, exploration_id) is not None,
+            ),
             started_at=started_at,
         ).returned(conn)
     return exploration, made
@@ -259,6 +271,7 @@ def standing_of(conn: sqlite3.Connection, found: records.ExplorationRound) -> St
         refute=duties.get("refute"),
         prune=bool(duties.get("prune", False)),
         ruled_out=ruled_out(conn, found.exploration_id),
+        scoping=bool(duties.get("scoping")),
     )
 
 
@@ -302,6 +315,8 @@ def settle(
             note = note or NO_RESULT
         standing = standing_of(conn, found)
         refused = exploration_result.refusal(report, standing) if report is not None else None
+        if refused is None and report is not None and report.draft is not None:
+            refused = explorations.save_draft(conn, found, report.draft)
         taken = report if refused is None else None
         now = db.now()
         version: int | None = None
@@ -350,7 +365,7 @@ def dead(conn: sqlite3.Connection) -> list[records.ExplorationRound]:
 def brought_new(conn: sqlite3.Connection, found: records.ExplorationRound) -> bool:
     """Whether the ended round `found` brought something new (DESIGN §47).
 
-    A round that failed or was refused brought nothing. Any other did when it read a file no round had read as it is
+    A round that failed or was refused brought nothing. A draft counts, as does reading a file no round read as it is
     now, or made a version of the brief that differs in more than its wording: its leading idea, its confidence, a
     candidate added or ruled out, evidence added, or a question opened or closed.
 
@@ -360,7 +375,7 @@ def brought_new(conn: sqlite3.Connection, found: records.ExplorationRound) -> bo
     if found.outcome is None or found.outcome in _NOTHING:
         return False
     fresh = records.select(records.ExplorationRead).where("round_id = ? AND repeat = 0", found.id)
-    if fresh.exists(conn):
+    if fresh.exists(conn) or records.select(records.ExplorationScope).where("round_id = ?", found.id).exists(conn):
         return True
     if found.version is None:
         return False
@@ -384,7 +399,11 @@ def _waiting(conn: sqlite3.Connection) -> list[records.Exploration]:
         "AND r.outcome IS NULL)",
         ExplorationStatus.OPEN,
     )
-    return query.order_by("id").all(conn)
+    return [
+        e
+        for e in query.order_by("id").all(conn)
+        if not explorations.waiting(conn, e.id) and not explorations.awaiting_copy(conn, e.id)
+    ]
 
 
 def _due_at(conn: sqlite3.Connection, exploration: records.Exploration) -> datetime | None:
@@ -393,7 +412,7 @@ def _due_at(conn: sqlite3.Connection, exploration: records.Exploration) -> datet
     Due at once if no round has started or the operator has advised or edited since the last start.
     """
     last = explorations.latest_round(conn, exploration.id)
-    if last is None or explorations.change_after(conn, exploration.id, last.n) is not None:
+    if last is None or explorations.new_input(conn, exploration.id, last.n):
         return None
     seen = last.message_id or 0
     if any(m.id > seen for m in explorations.pending_advice(conn, exploration.id)):
@@ -493,8 +512,19 @@ def _stand(conn: sqlite3.Connection, found: records.ExplorationRound, outcome: R
     # The operator's stop stays, and so does a standing the operator's budget gave it while the round ran.
     if exploration is None or exploration.status is not ExplorationStatus.OPEN:
         return
+    scope = explorations.pending_scope(conn, exploration_id)
+    if scope and not scope.round_id and not explorations.new_input(conn, exploration_id, found.n):
+        over = exploration_budget.over_budget(exploration, exploration_budget.spent(conn, exploration_id))
+        set_to = ExplorationStatus.SPENT if over else ExplorationStatus.STUCK
+        explorations.set_status(
+            conn,
+            exploration_id,
+            set_to,
+            over or "no usable draft, advise or edit to retry scoping",
+        )
+        return
     # A round on the old wording keeps its result and costs a round, but cannot end work on the new question.
-    if explorations.change_after(conn, exploration_id, found.n) is None:
+    if not explorations.new_input(conn, exploration_id, found.n):
         if outcome is RoundOutcome.DONE:
             explorations.set_status(
                 conn,

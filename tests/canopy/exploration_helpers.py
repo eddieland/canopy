@@ -18,6 +18,7 @@ briefs that keep every rule against themselves: keys of their own, a leading ide
 
 from __future__ import annotations
 
+import json
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Final, Unpack
 
@@ -26,7 +27,7 @@ from hypothesis import strategies as st
 from canopy.core import conversation, db, exploration_brief, explorations, records
 from canopy.core.exploration_brief import Brief, Candidate, DeadEnd, Evidence, OpenQuestion
 from canopy.core.exploration_result import Report, Standing
-from canopy.core.vocab import ChoreRunStatus, Confidence, RoundOutcome
+from canopy.core.vocab import ChoreRunStatus, Confidence, ExplorationStatus, RoundOutcome
 from canopy.explorations import round as exploration_round
 from canopy.explorations import start as exploration_start
 from tests.canopy.helpers import present, reported, scripted
@@ -57,13 +58,37 @@ def opened(
     max_cost_usd: float | None = None,
 ) -> records.Exploration:
     """An exploration of `question` the operator opened from the CLI, reading `sources`, `NOTES` if none."""
-    return explorations.open_(
+    found = explorations.open_(
         conn,
         question,
         sources=sources or (NOTES,),
         max_rounds=max_rounds,
         max_cost_usd=max_cost_usd,
     )
+    accept_sources(conn, found.id)
+    return found
+
+
+def legacy_open(conn: sqlite3.Connection, source: explorations.Source) -> records.Exploration:
+    """An opening as recorded before migration 0067."""
+    [before] = records.insert(
+        records.Exploration,
+        question=QUESTION,
+        sources_json=json.dumps([{"name": source.name, "path": source.path}]),
+        every_minutes=1440,
+        max_rounds=20,
+        status=ExplorationStatus.OPEN,
+        status_at=db.now(),
+        channel="cli",
+        opened_at=db.now(),
+    ).returned(conn)
+    return before
+
+
+def accept_sources(conn: sqlite3.Connection, exploration_id: int = 1) -> None:
+    """Play the operator saying Yes to each proposal before the rounds in a test."""
+    for source in explorations.resources(conn, exploration_id):
+        explorations.decide(conn, exploration_id, source.id, accept=True)
 
 
 def advised(conn: sqlite3.Connection, exploration_id: int, text: str) -> int:

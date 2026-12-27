@@ -58,6 +58,7 @@ const WAITING = new Set([
     'plan_review',
     'epic_changed',
     'epic_drift',
+    'exploration_sources',
     'exploration_stuck',
     'drafts_waiting',
     ...REVIEW_DRAFT_REASONS,

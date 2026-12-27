@@ -36,8 +36,7 @@ type Response = dict[str, object] | None
 class Hints:
     """What a tool does to the world, as MCP's tool annotations tell a client: hints for its prompts, never a guard.
 
-    Every tool canopy ships works on canopy's own journal, a run's checkouts, or the local artifact store, never a world
-    outside them, so none is open-world.
+    Only the operator's act can ask canopy to contact a site, for a page the operator has accepted.
     """
 
     #: It changes nothing.
@@ -46,6 +45,7 @@ class Hints:
     destructive: bool = False
     #: A second call with the same arguments changes nothing more. Only a tool that writes says.
     idempotent: bool = False
+    open_world: bool = False
 
     def listed(self) -> dict[str, bool]:
         """Describe the hints as `tools/list` lists them, under the tool's `annotations`.
@@ -53,7 +53,7 @@ class Hints:
         Returns:
             MCP's hints: a tool that only reads says nothing of what a write would do.
         """
-        hints = {"readOnlyHint": self.read_only, "openWorldHint": False}
+        hints = {"readOnlyHint": self.read_only, "openWorldHint": self.open_world}
         if not self.read_only:
             hints |= {"destructiveHint": self.destructive, "idempotentHint": self.idempotent}
         return hints

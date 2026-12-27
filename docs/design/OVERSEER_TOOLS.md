@@ -50,9 +50,10 @@ by name after the same deny; every other definition denies both. Each run canopy
 name a server, so none passes below the run it was given to.
 
 The operator's own agent session reads canopy through `canopy mcp`, a local server the operator adds to their harness:
-`status`, what `canopy status --json` prints, beside the reports `--reports` serves, and one tool that acts, `act`:
-the operator's `pause`, `resume`, `start`, `stop`, and `reply`, one verb a call, under their commands' guards (TRUST_MODEL
-T1). One tool, not one per verb, keeps what every session loads small, and a harness's approval is per tool. Where
+`status`, the reports `--reports` serves, and `explorations` (§47), a list or a single exploration without previews,
+page bodies or a read mark. One tool acts, `act`, with `pause`, `resume`, `start`, `stop`, `reply` and `explore`,
+one verb per call under their commands' guards (TRUST_MODEL T1). Only `act` can ask canopy to refresh an accepted
+page by id, so its annotations indicate possible external effects. A harness's approval is per tool. Where
 `CANOPY_TICK_ID` or `CANOPY_RUN_ID` is set it lists no tool and refuses every call, so none of canopy's agents is served
 it, wherever the operator configures it.
 
