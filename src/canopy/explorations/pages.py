@@ -27,7 +27,7 @@ INTERVAL: Final = timedelta(minutes=1)
 
 
 class _Page(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, defer_build=True)
     problem: str | None = None
     text: str | None = None
     redirect: str | None = None

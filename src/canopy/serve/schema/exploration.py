@@ -82,7 +82,7 @@ class ExplorationList(Model):
 
 
 class ExplorationSource(Model):
-    """A source the operator named for an exploration, and what its newest round's copy of it held."""
+    """A source proposed for an exploration, its decision and its newest round's copy."""
 
     id: int
     """The immutable proposal being decided."""
@@ -109,7 +109,7 @@ class ExplorationSource(Model):
     name: str
     """What a round cites it by."""
     path: str
-    """Where it is on the operator's machine."""
+    """The exact page address or absolute local path."""
     age: str | None = None
     """The oldest file's age in UTC days, its dates and any reminder, as shown by the CLI."""
     files: int | None = None
@@ -245,14 +245,18 @@ class AcceptDraft(Model):
     """The exact draft shown and the operator's final wording."""
 
     round_id: int = Field(ge=1, le=2**53 - 1)
+    """The scoping round that supplied the draft the operator reviewed."""
     question: str = Field(min_length=1, max_length=4000)
+    """The question to explore, including any edits by the operator."""
     until: str = Field(min_length=1, max_length=600)
+    """The operator's stopping rule."""
 
 
 class ExplorationDraft(AcceptDraft):
     """A scoping round's suggestions for the operator to review."""
 
     missing: str
+    """What the scoping round found missing from the evidence."""
 
 
 class ExplorationDetail(Model):
