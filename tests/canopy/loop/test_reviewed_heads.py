@@ -124,7 +124,7 @@ def test_the_overseer_sees_a_clean_review_with_one_optional_item_left(
 
 
 @pytest.mark.usefixtures("reviewing")
-@pytest.mark.parametrize("new_input", ["feedback", "reply", "push"])
+@pytest.mark.parametrize("new_input", ["feedback", "reply", "unrelated_reply", "push"])
 def test_new_input_reopens_the_decision_after_a_reviewed_refusal(
     scenario: Scenario,
     git_pool: GitPool,
@@ -152,11 +152,13 @@ def test_new_input_reopens_the_decision_after_a_reviewed_refusal(
         assert unit["derived"] == ["changes_requested"]
         assert unit["reviews"][0]["body"] == "Fix the retry condition."
     else:
-        scenario.operator("reply", KEY, "Use a bounded retry.")
+        reply = "Use a bounded retry." if new_input == "reply" else "The release is scheduled for Tuesday."
+        scenario.operator("reply", KEY, reply)
         scenario.tick(*waits(KEY))
         assert reviewed(scenario)[0]["head_review"].startswith("Head reviewed clean")
         assert "repeat refused" not in reviewed(scenario)[0]["head_review"]
-        assert scenario.ticket_state()["operator"]["new_operator_messages"][0]["body"] == "Use a bounded retry."
+        assert scenario.ticket_state()["operator"]["new_operator_messages"][0]["body"] == reply
+        assert scenario.refuses(reviews(sha, ticket=KEY)).decisions[0].action == "refused:reviewed"
 
 
 def reviewed_with_nit(scenario: Scenario, git_pool: GitPool, github_state: Path) -> str:
