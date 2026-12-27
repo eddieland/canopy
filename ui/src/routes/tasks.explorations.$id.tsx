@@ -10,6 +10,7 @@ import {
     ExplorationBriefPanel,
     ExplorationNews,
     ExplorationReason,
+    DraftPanel,
     ExplorationRounds,
     ExplorationSources,
 } from '@/components/exploration'
@@ -99,6 +100,9 @@ function Exploration({ detail }: { detail: ExplorationDetail }) {
                         )}
                     </div>
                 </Panel>
+                {detail.draft !== null && exploration.standing !== 'stopped' && (
+                    <DraftPanel id={exploration.id} key={detail.draft.round_id} draft={detail.draft} />
+                )}
                 {exploration.waiting !== null && (
                     <>
                         <output className="text-sm text-status-blocked">{exploration.waiting}</output>

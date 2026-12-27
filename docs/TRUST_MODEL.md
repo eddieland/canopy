@@ -399,12 +399,15 @@ Controls:
   Every new source, including one named at opening, needs an individual decision. Only accepted sources reach
   the copier. The scheduler and the transaction starting a round both refuse it while proposals wait. A source
   accepted during a round is an edit for scheduling. Existing explorations retain their authorized paths.
+  A scoping result can also put suggested wording and proposals before the operator. No draft takes effect until
+  the signed-in operator accepts that draft in the web UI. No source decision follows from that act. A steered
+  model can suggest a misleading path or a URL containing private data. The operator must review each one.
   Everything a round reads is data, and its prompt says so: the sources, which hold whatever anyone wrote into the
   files the operator named; the brief; and what earlier rounds reported. A source can steer a round, and a steered
   round can write what it likes into the brief, within its rules, where later rounds and the operator read it: the
   brief is a model's reading of untrusted text, as a chore's findings are, and it outlives the text that steered it,
   bounded by the brief's size and the operator's stop. What holds that: the round's definition denies it every tool
-  but its result (T6), so a steered round changes only the brief, canopy's record of the round, where the exploration
+  but its result (T6), so a steered round can change a draft, proposals, the brief, the round record, where it
   stands, and whether an item for it is on the attention list; the sources' text stands in its message with canopy's
   mark before every line and each hidden character named, so no line of a file passes for canopy's or the
   operator's, and a file's own name stands as JSON the message says is somebody else's; the rules are checked in code,

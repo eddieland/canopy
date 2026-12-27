@@ -24,6 +24,7 @@ from canopy.serve.api.deps import BackendDep
 from canopy.serve.api.refs import REFUSED, WEB, ExplorationId, RefusedError, not_found
 from canopy.serve.schema import ReplyRequest
 from canopy.serve.schema.exploration import (
+    AcceptDraft,
     ExplorationBrief,
     ExplorationDetail,
     ExplorationFiles,
@@ -180,6 +181,22 @@ def stop(exploration_id: ExplorationId, backend: BackendDep) -> ExplorationStopp
         already=stopped.already,
         running_round=stopped.running.n if stopped.running is not None else None,
     )
+
+
+@router.post(
+    "/explorations/{exploration_id}/draft",
+    operation_id="acceptExplorationDraft",
+    summary="Accept one scoping draft with the operator's wording",
+    responses=REFUSED,
+)
+def accept_draft(exploration_id: ExplorationId, body: AcceptDraft, backend: BackendDep) -> AcceptDraft:
+    """Take this wording and leave every proposal for its own decision."""
+    with backend.open() as ctx:
+        try:
+            explorations.accept_draft(ctx.conn, exploration_id, body.round_id, question=body.question, until=body.until)
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+    return body
 
 
 SourceId = Annotated[int, Path(ge=1, le=2**53 - 1, description="The proposal shown on this exploration.")]

@@ -241,9 +241,25 @@ class ExplorationAdvice(Model):
     """The answer a round gave it; None while none has."""
 
 
+class AcceptDraft(Model):
+    """The exact draft shown and the operator's final wording."""
+
+    round_id: int = Field(ge=1, le=2**53 - 1)
+    question: str = Field(min_length=1, max_length=4000)
+    until: str = Field(min_length=1, max_length=600)
+
+
+class ExplorationDraft(AcceptDraft):
+    """A scoping round's suggestions for the operator to review."""
+
+    missing: str
+
+
 class ExplorationDetail(Model):
     """One exploration, as `canopy show exploration:N` prints it, with its brief and its history."""
 
+    draft: ExplorationDraft | None = None
+    """The draft awaiting the operator. Accepting it decides no source."""
     exploration: ExplorationSummary
     """Its line in the list."""
     question: str

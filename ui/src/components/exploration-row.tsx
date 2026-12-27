@@ -45,7 +45,7 @@ export function ExplorationRow({ exploration }: { exploration: ExplorationSummar
                 {exploration.waiting ? (
                     <span className="text-status-blocked">{exploration.waiting}</span>
                 ) : exploration.version === 0 ? (
-                    <span>no brief yet: its first round writes one</span>
+                    <span>no brief yet</span>
                 ) : (
                     <span>
                         {`brief v${String(exploration.version)} · `}

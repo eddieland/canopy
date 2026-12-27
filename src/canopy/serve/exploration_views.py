@@ -29,6 +29,7 @@ from canopy.serve.schema.exploration import (
     ExplorationBrief,
     ExplorationDetail,
     ExplorationDigest,
+    ExplorationDraft,
     ExplorationList,
     ExplorationRound,
     ExplorationSource,
@@ -73,7 +74,17 @@ def exploration_detail(ctx: Context, exploration_id: int, now: datetime) -> Expl
     digest = exploration_versions.digest(ctx.conn, exploration_id)
     answers = explorations.answers_of(ctx.conn, exploration_id)
     latest = rounds[-1] if rounds else None
+    scope = explorations.pending_scope(ctx.conn, exploration_id)
+    draft = None
+    if scope and scope.round_id and scope.question and scope.until and scope.missing:
+        draft = ExplorationDraft(
+            round_id=scope.round_id,
+            question=scope.question,
+            until=scope.until,
+            missing=scope.missing,
+        )
     return ExplorationDetail(
+        draft=draft,
         exploration=_summary(ctx.conn, found),
         question=lines(found.question),
         until=lines(found.until) if found.until is not None else None,

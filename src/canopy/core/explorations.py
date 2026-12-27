@@ -33,6 +33,8 @@ from canopy.core.vocab import ExplorationSourceKind, ExplorationStatus, SourceSt
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from canopy.core.exploration_result import ScopeDraft
+
 #: What an exploration's reference starts with: `exploration:N` (D075).
 PREFIX: Final = "exploration:"
 #: The channel an exploration is opened through: the operator's shell, and no other (DESIGN §47).
@@ -75,7 +77,8 @@ def open_(
     conn: sqlite3.Connection,
     question: str,
     *,
-    sources: Sequence[Source],
+    sources: Sequence[Source] = (),
+    scope: bool = False,
     fresh: Sequence[str] = (),
     every_minutes: int = DEFAULT_EVERY_MINUTES,
     max_rounds: int = DEFAULT_ROUNDS,
@@ -91,7 +94,8 @@ def open_(
     Args:
         conn: The journal.
         question: The operator's words: what its rounds work on.
-        sources: The files and directories its rounds read, each under the name a round cites it by.
+        sources: Proposed files, directories and pages, each under the name a round cites it by.
+        scope: Ask one round to draft the question and stopping rule. Implicit with no sources.
         fresh: Optional reminders by source, each like `notes=30d`.
         every_minutes: Its cadence: a round is due this long after the one before it started.
         max_rounds: The most rounds it runs.
@@ -104,7 +108,7 @@ def open_(
     Raises:
         Refused: `inside_run` inside a tick or a run; `bad_question` for a question that is blank, over `MAX_QUESTION`
             characters, or holds a hidden character or what looks like a secret, and `bad_until` for such a stopping
-            rule, over `MAX_UNTIL`; `bad_source` for no source, more than `MAX_SOURCES`, a name that is not a slug or
+            rule, over `MAX_UNTIL`; `bad_source` for more than `MAX_SOURCES`, a name that is not a slug or
             is given twice, or a path that is not absolute, plain, and at most `MAX_PATH` characters; `bad_cadence`
             and `bad_budget` for a cadence or a budget out of its bounds, or `bad_freshness` for an invalid limit.
         DatabaseError: the row was not recorded, which nothing but a broken journal does.
@@ -138,6 +142,8 @@ def open_(
         found = get(conn, int(insert.run(conn).lastrowid or 0))
         if found is None:
             raise sqlite3.DatabaseError("the exploration's row was not recorded")
+        if scope or not sources:
+            records.insert(records.ExplorationScope, exploration_id=found.id, prompt=asked).run(conn)
         for source in sources:
             _record(conn, found.id, source, origin="opening", proposer="operator", reason="Named at opening")
         if fresh:
@@ -236,9 +242,76 @@ def waiting(conn: sqlite3.Connection, exploration_id: int) -> str | None:
         )
         .count(conn)
     )
-    if not count:
-        return None
-    return f"waiting for {count} source decision{'s' if count != 1 else ''}"
+    if count:
+        return f"waiting for {count} source decision{'s' if count != 1 else ''}"
+    draft = pending_scope(conn, exploration_id)
+    return "waiting for you to accept the draft" if draft and draft.round_id else None
+
+
+def pending_scope(conn: sqlite3.Connection, exploration_id: int) -> records.ExplorationScope | None:
+    """Return a scope that still needs drafting or acceptance."""
+    return (
+        records.select(records.ExplorationScope)
+        .where("exploration_id = ? AND accepted_at IS NULL", exploration_id)
+        .one(conn)
+    )
+
+
+def accept_draft(conn: sqlite3.Connection, exploration_id: int, round_id: int, *, question: str, until: str) -> None:
+    """Take the operator's wording on the web, once, without touching any source decision.
+
+    Raises:
+        Refused: inside a run, stale draft, stopped exploration or invalid wording.
+    """
+    conversation.check_operator()
+    with db.transaction(conn):
+        draft = pending_scope(conn, exploration_id)
+        if draft is None or draft.round_id != round_id:
+            raise Refused("no_draft", "there is no such draft awaiting acceptance")
+        found = _known(conn, exploration_id)
+        if found.status is ExplorationStatus.STOPPED:
+            raise Refused("stopped", "a stopped exploration takes no draft")
+        asked = _text(question, MAX_QUESTION, "bad_question", "the question")
+        rule = _text(until, MAX_UNTIL, "bad_until", "the stopping rule")
+        if (asked, rule) != (found.question, found.until):
+            edit(conn, exploration_id, question=asked, until=rule)
+        records.update(records.ExplorationScope).set(accepted_at=db.now()).where(
+            "exploration_id = ?",
+            exploration_id,
+        ).run(conn)
+
+
+def save_draft(conn: sqlite3.Connection, found: records.ExplorationRound, draft: ScopeDraft) -> str | None:
+    """Validate the whole proposal against today's slots before writing any of it at settlement.
+
+    Returns:
+        A refusal without any model text, or None after recording the draft and all its sources.
+    """
+    current = pending_scope(conn, found.exploration_id)
+    if not current or current.round_id or _known(conn, found.exploration_id).status is ExplorationStatus.STOPPED:
+        return "this exploration no longer takes a draft"
+    prior = resources(conn, found.exploration_id)
+    proposed = [Source(s.name, s.path, s.kind) for s in draft.sources]
+    if {s.name for s in prior}.intersection(s.name for s in proposed) or len(prior) + len(proposed) > MAX_SOURCES:
+        return "the draft needs distinct source names within the remaining places"
+    try:
+        _check_sources(proposed)
+        _text(draft.question, MAX_QUESTION, "bad_question", "the question")
+        _text(draft.until, MAX_UNTIL, "bad_until", "the stopping rule")
+        for suggestion in draft.sources:
+            _text(suggestion.reason, 400, "bad_source", "a reason")
+    except Refused:
+        return "the draft contains invalid words or sources"
+    for source, suggestion in zip(proposed, draft.sources, strict=True):
+        origin = "unverified model memory" if source.kind is ExplorationSourceKind.PAGE else "scoping"
+        _record(conn, found.exploration_id, source, origin=origin, proposer="canopy", reason=suggestion.reason)
+    records.update(records.ExplorationScope).set(
+        round_id=found.id,
+        question=draft.question,
+        until=draft.until,
+        missing=draft.missing,
+    ).where("exploration_id = ?", found.exploration_id).run(conn)
+    return None
 
 
 def propose(conn: sqlite3.Connection, exploration_id: int, source: Source, *, reason: str) -> records.ExplorationSource:
@@ -332,6 +405,18 @@ def awaiting_copy(conn: sqlite3.Connection, exploration_id: int) -> bool:
 
 def new_input(conn: sqlite3.Connection, exploration_id: int, n: int) -> bool:
     """Return whether the operator supplied new input after round n started."""
+    if (
+        records.select(records.ExplorationScope)
+        .where(
+            "exploration_id = ? AND accepted_at IS NOT NULL AND round_id IN "
+            "(SELECT id FROM exploration_rounds WHERE exploration_id = ? AND n = ?)",
+            exploration_id,
+            exploration_id,
+            n,
+        )
+        .exists(conn)
+    ):
+        return True
     return change_after(conn, exploration_id, n) is not None or records.select(records.ExplorationSource).where(
         "exploration_id = ? AND after_round = ?",
         exploration_id,
@@ -653,11 +738,9 @@ def _check_sources(sources: Sequence[Source]) -> None:
     """Hold the sources the operator named to what a round can be given, reading no file.
 
     Raises:
-        Refused: (`bad_source`) none, more than `MAX_SOURCES`, a name that is not a slug or is given twice, or a path
+        Refused: (`bad_source`) more than `MAX_SOURCES`, a name that is not a slug or is given twice, or a path
             that is not absolute, plain, and at most `MAX_PATH` characters.
     """
-    if not sources:
-        raise Refused("bad_source", "an exploration reads at least one source: name one as NAME=PATH")
     if len(sources) > MAX_SOURCES:
         raise Refused("bad_source", f"an exploration reads at most {MAX_SOURCES} sources, not {len(sources)}")
     names: set[str] = set()

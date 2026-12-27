@@ -1093,6 +1093,16 @@ export function newSubmission(): string {
     return crypto.randomUUID()
 }
 
+/** Accept just the wording shown, without deciding on any proposed source. */
+export async function acceptExplorationDraft(id: number, round: number, question: string, until: string) {
+    return unwrap(
+        await api.POST('/api/explorations/{exploration_id}/draft', {
+            params: { path: { exploration_id: id } },
+            body: { round_id: round, question, until },
+        }),
+    )
+}
+
 /** Record one answer for the exact source shown on the exploration page. */
 export async function decideSource(id: number, source: number, answer: 'yes' | 'no') {
     return unwrap(

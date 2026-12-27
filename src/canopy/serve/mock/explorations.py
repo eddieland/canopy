@@ -2,7 +2,7 @@
 
 One in each state the page shows: open for three weeks with a brief at its sixth version and a change of view the
 operator has not read, stuck on a question its last round asks, done, its budget spent, and opened today with
-no round yet. Every version of a brief here passes the rules a round's revision is held to (`exploration_brief`).
+a scoping draft. Every version of a brief here passes the rules a round's revision is held to (`exploration_brief`).
 
 A round is a chore's run, which the reports and the spend read, a year of them back. So that no other page of the
 mock counts one, each round's run here is dated `_RUN_AGE` before its round, past every report's window, reports no
@@ -522,7 +522,14 @@ _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
         status=ExplorationStatus.OPEN,
         reason=None,
         max_rounds=20,
-        rounds=(),
+        rounds=(
+            _Round(
+                -90,
+                RoundOutcome.UNCHANGED,
+                ("compare", "Identify the evidence needed."),
+                "Drafted a question and stopping rule.",
+            ),
+        ),
     ),
 )
 
@@ -645,6 +652,16 @@ def _seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], e
     for n, entry in enumerate(e.rounds, start=1):
         made = version + 1 if entry.brief is not None else None
         round_id = _round(conn, state_dir=state_dir, at=at, e=e, n=n, entry=entry, version=made)
+        if e.id == NEW:
+            records.insert(
+                records.ExplorationScope,
+                exploration_id=e.id,
+                prompt=e.question,
+                round_id=round_id,
+                question="Which setup steps delay a new team in its first week?",
+                until="Identify two delays reported independently by at least three teams each.",
+                missing="Compare interview notes with the published setup instructions.",
+            ).run(conn)
         if entry.brief is not None:
             version += 1
             _version(
@@ -761,7 +778,7 @@ def _round(
         cost_usd=None,
     )
     [ran] = run.returned(conn)
-    sources = [_snapshot(e, name, newest=newest) for name in e.sources]
+    sources = [] if e.id == NEW else [_snapshot(e, name, newest=newest) for name in e.sources]
     # The runbooks carry dates as well.
     if e.id == STUCK:
         seen = at(e.rounds[0].started)[:10]
@@ -780,7 +797,7 @@ def _round(
         tick_id=None,
         message_id=None,
         sources_json=json.dumps(sources),
-        duties_json=json.dumps({"answer": [], "refute": None, "prune": False}),
+        duties_json=json.dumps({"answer": [], "refute": None, "prune": False, "scoping": e.id == NEW}),
         outcome=entry.outcome,
         step_kind=entry.step[0],
         step_why=entry.step[1],

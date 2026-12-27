@@ -245,7 +245,9 @@ def begin(
             tick_id=tick_id,
             message_id=max((m.id for m in advice), default=last.message_id if last is not None else None),
             sources_json=sources_json,
-            duties_json=exploration_result.duties(brief, [m.id for m in advice]).to_json(),
+            duties_json=exploration_result.duties(brief, [m.id for m in advice]).to_json(
+                scoping=explorations.pending_scope(conn, exploration_id) is not None,
+            ),
             started_at=started_at,
         ).returned(conn)
     return exploration, made
@@ -269,6 +271,7 @@ def standing_of(conn: sqlite3.Connection, found: records.ExplorationRound) -> St
         refute=duties.get("refute"),
         prune=bool(duties.get("prune", False)),
         ruled_out=ruled_out(conn, found.exploration_id),
+        scoping=bool(duties.get("scoping")),
     )
 
 
@@ -312,6 +315,8 @@ def settle(
             note = note or NO_RESULT
         standing = standing_of(conn, found)
         refused = exploration_result.refusal(report, standing) if report is not None else None
+        if refused is None and report is not None and report.draft is not None:
+            refused = explorations.save_draft(conn, found, report.draft)
         taken = report if refused is None else None
         now = db.now()
         version: int | None = None
@@ -506,6 +511,17 @@ def _stand(conn: sqlite3.Connection, found: records.ExplorationRound, outcome: R
     exploration = explorations.get(conn, exploration_id)
     # The operator's stop stays, and so does a standing the operator's budget gave it while the round ran.
     if exploration is None or exploration.status is not ExplorationStatus.OPEN:
+        return
+    scope = explorations.pending_scope(conn, exploration_id)
+    if scope and not scope.round_id and not explorations.new_input(conn, exploration_id, found.n):
+        over = exploration_budget.over_budget(exploration, exploration_budget.spent(conn, exploration_id))
+        set_to = ExplorationStatus.SPENT if over else ExplorationStatus.STUCK
+        explorations.set_status(
+            conn,
+            exploration_id,
+            set_to,
+            over or "no usable draft, advise or edit to retry scoping",
+        )
         return
     # A round on the old wording keeps its result and costs a round, but cannot end work on the new question.
     if not explorations.new_input(conn, exploration_id, found.n):

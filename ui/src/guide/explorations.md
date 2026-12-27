@@ -15,7 +15,13 @@ Like a task, an exploration is yours alone. Your question is the instruction, an
 
 ## Opening one
 
-You open an exploration from your shell, never from this page:
+Start with as little as `canopy exploration open "Checkout feels slow"`. The first round spends one round of
+your budget to draft a question and stopping rule, explain gaps and suggest sources. It can start with no files.
+In **Scoping draft**, edit the wording if needed and press **Accept draft**. Work waits for that click even if you
+send advice. Addresses from model memory are unverified. Accepting the draft leaves every source decision to you.
+
+To scope a prompt with opening sources, add `--scope`. To start with your own defined question and sources,
+omit that option and run the following command in your shell.
 
 ```sh
 canopy exploration open "Why did checkout conversion drop?" --source notes=~/notes/checkout

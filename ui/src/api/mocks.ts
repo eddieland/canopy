@@ -1240,6 +1240,7 @@ export const mockExplorations: ExplorationList = {
 
 /** Mock exploration 1 as its page reads it: a brief at version 2, one version unread, advice answered and waiting. */
 export const mockExploration: ExplorationDetail = {
+    draft: null,
     exploration: {
         id: 1,
         question: 'Why did checkout conversion drop after the September release?',

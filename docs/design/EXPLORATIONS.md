@@ -7,7 +7,7 @@ or weeks, round by round, in a brief it keeps and revises. Sections are numbered
 
 ## 47. Explorations
 
-REQUIREMENTS R31, ROADMAP M78: stage 1 is built, off until the operator raises `capacity.max_explorations`, which
+REQUIREMENTS R31, ROADMAP M78: rounds are off until the operator raises `capacity.max_explorations`, which
 waits for their live check.
 
 An **exploration** is a question the operator opens in their own words, with the sources to read, how often to work,
@@ -28,6 +28,15 @@ operator read the brief. Only the operator's shell opens one or changes its ques
 question, the stopping rule, and the advice are the operator's instructions; everything a round reads, and
 everything an earlier round wrote, is data. An exploration never reaches the overseer, so no tracker or PR text
 reaches one through it.
+
+With only a prompt, or with `--scope` and any opening sources, the first round is a **scoping round**. It pays
+the usual cost and has the usual single result tool. It may start with no text. It gets the prompt, advice and
+the same selection of accepted files as any round, and the number of places left. It returns no brief. A structured
+draft holds a question, stopping rule, gaps and zero or more specific proposals with reasons. Remembered addresses
+are unverified. Reject an invalid set together. A failed attempt needs fresh input to retry. An accepted report
+waits indefinitely for the signed-in operator to accept the wording, edited or unchanged. Advice, budget and edits
+cannot release that hold. Source decisions are independent. A defined question opened with sources keeps the
+existing direct route unless asked to scope it. Existing explorations have no draft to approve.
 
 ### A round
 

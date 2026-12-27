@@ -210,10 +210,11 @@ def prepare(
         # The error's own text, never its file's name: a name in a source is whatever anyone called a file.
         why = (e.strerror or type(e).__name__) if isinstance(e, OSError) else str(e)
         raise NotStarted(_stuck(ctx, exploration, f"its sources could not be copied: {why}")) from None
-    if not snapshot.readable:
+    scoping = explorations.pending_scope(ctx.conn, exploration.id) is not None
+    if not scoping and not snapshot.readable:
         sources.clear(desk)
         raise NotStarted(_stuck(ctx, exploration, f"no source could be read: {snapshot.problems()}"))
-    if not chosen.given:
+    if not scoping and not chosen.given:
         sources.clear(desk)
         raise NotStarted(_stuck(ctx, exploration, f"no file canopy could read of its sources {TOO_LARGE}"))
     model = agent_models.of_template(ctx.config.runtime.models, template)
@@ -353,6 +354,9 @@ def render(
             else "The brief is within its bound: this round owes no pruning."
         ),
     }
+    values["PLACES"] = (
+        str(explorations.MAX_SOURCES - len(explorations.resources(conn, exploration.id))) if standing.scoping else None
+    )
     return prompts.render_exploration(ctx.config, values)
 
 

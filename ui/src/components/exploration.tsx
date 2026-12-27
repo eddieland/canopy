@@ -3,6 +3,7 @@ import { Check, Square } from 'lucide-react'
 import { useState } from 'react'
 
 import {
+    acceptExplorationDraft,
     checkPage,
     decideSource,
     previewSource,
@@ -22,6 +23,7 @@ import type {
 import { Age } from '@/components/age'
 import { Code } from '@/components/code'
 import { Disclosure } from '@/components/disclosure'
+import { Textarea } from '@/components/input'
 import { Notice } from '@/components/notice'
 import { Empty, Panel, PanelHeader, PanelLoading, PanelScroll } from '@/components/panel'
 import { PlanDocument } from '@/components/plan-editor'
@@ -151,9 +153,7 @@ export function ExplorationBriefPanel({ detail }: { detail: ExplorationDetail })
                 </PanelHeader>
                 {brief === null ? (
                     <Empty size="panel">
-                        {detail.exploration.standing === 'open'
-                            ? 'no brief yet: its first round writes one'
-                            : 'no brief: no round made one'}
+                        {detail.exploration.standing === 'open' ? 'no brief yet' : 'no brief: no round made one'}
                     </Empty>
                 ) : (
                     <div className="p-3">
@@ -507,6 +507,58 @@ export function ExplorationSources({
                     </li>
                 ))}
             </ul>
+        </Panel>
+    )
+}
+
+/** The operator reviews a single round's draft. Polling must leave edits in place. */
+export function DraftPanel({ id, draft }: { id: number; draft: NonNullable<ExplorationDetail['draft']> }) {
+    const client = useQueryClient()
+    const [question, setQuestion] = useState(draft.question)
+    const [until, setUntil] = useState(draft.until)
+    const accept = useMutation({
+        mutationFn: () => acceptExplorationDraft(id, draft.round_id, question, until),
+        onSettled: () => refreshExploration(client, id),
+    })
+    return (
+        <Panel>
+            <PanelHeader label="Scoping draft" />
+            <div className="flex flex-col gap-3 p-3 text-sm">
+                <p>
+                    <strong>Gaps</strong> {draft.missing}
+                </p>
+                <label htmlFor="scope-question" className="flex flex-col gap-1">
+                    Draft question
+                    <Textarea
+                        id="scope-question"
+                        value={question}
+                        maxLength={4000}
+                        disabled={accept.isPending}
+                        onChange={(event) => setQuestion(event.target.value)}
+                    />
+                </label>
+                <label htmlFor="scope-until" className="flex flex-col gap-1">
+                    Stopping rule
+                    <Textarea
+                        id="scope-until"
+                        value={until}
+                        maxLength={600}
+                        disabled={accept.isPending}
+                        onChange={(event) => setUntil(event.target.value)}
+                    />
+                </label>
+                <p className="text-muted-foreground">
+                    Check or edit both fields. Each source still needs its own decision.
+                </p>
+                <Button
+                    className="min-h-11 self-start"
+                    onClick={() => accept.mutate()}
+                    disabled={accept.isPending || !question.trim() || !until.trim()}
+                >
+                    Accept draft
+                </Button>
+                <Notice error={accept.error} />
+            </div>
         </Panel>
     )
 }

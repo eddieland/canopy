@@ -172,9 +172,10 @@ def test_an_exploration_canopy_cannot_keep_is_refused(
     assert explorations.every(scenario.conn) == []
 
 
-def test_an_exploration_with_no_source_is_refused(scenario: Scenario) -> None:
-    refused = scenario.operator("exploration", "open", QUESTION, code=1)
-    assert "exploration open refused (bad_source): an exploration reads at least one source" in refused.err
+def test_a_prompt_alone_starts_with_scoping(scenario: Scenario) -> None:
+    said = scenario.operator("exploration", "open", "Checkout looks odd")
+    assert "first round drafts" in said.out
+    assert explorations.pending_scope(scenario.conn, 1)
 
 
 def test_the_list_says_what_each_has_used_and_marks_a_brief_not_read(scenario: Scenario, notes: Path) -> None:

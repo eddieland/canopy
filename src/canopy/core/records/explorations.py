@@ -47,6 +47,21 @@ class Exploration(Row):
 
 
 @dataclass(frozen=True)
+class ExplorationScope(Row):
+    """An opening prompt, the one draft a round returned and the operator's acceptance, if any."""
+
+    TABLE: ClassVar[LiteralString] = "exploration_scopes"
+
+    exploration_id: int
+    prompt: str
+    round_id: int | None
+    question: str | None
+    until: str | None
+    missing: str | None
+    accepted_at: str | None
+
+
+@dataclass(frozen=True)
 class ExplorationSource(Row):
     """A resource and its one decision, with provenance independent of its round snapshots."""
 

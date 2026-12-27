@@ -51,7 +51,8 @@ def exploration_group() -> None:
 
 
 @exploration_group.command("open")
-@click.argument("question", metavar="QUESTION")
+@click.argument("question", metavar="PROMPT")
+@click.option("--scope", is_flag=True, help="Draft the question and stopping rule first. Automatic without sources.")
 @click.option(
     "--source",
     "sources",
@@ -86,6 +87,7 @@ def exploration_group() -> None:
 def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
     click_ctx: click.Context,
     question: str,
+    scope: bool,  # noqa: FBT001  (click option)
     sources: tuple[str, ...],
     fresh: tuple[str, ...],
     every: str,
@@ -93,7 +95,7 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
     usd: float | None,
     until: str | None,
 ) -> int:
-    """Open an exploration of QUESTION, or read the question from stdin when QUESTION is `-`.
+    """Open an exploration from PROMPT, or read from stdin when PROMPT is `-`.
 
     Each round reads the sources as data, tries to refute its own leading idea, and revises a brief: what it thinks
     now, the candidates with the evidence for and against each, the open questions, and the dead ends. It writes
@@ -113,6 +115,7 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
         opened = explorations.open_(
             ctx.conn,
             asked,
+            scope=scope,
             sources=[_resolved(explorations.parse_source(s)) for s in sources],
             fresh=fresh,
             every_minutes=explorations.parse_every(every),
@@ -124,7 +127,10 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
         raise CliError(f"exploration open refused ({r.guard}): {r.reason}") from None
     logs.for_tick(None).info("exploration opened", extra={"exploration": opened.id, "channel": opened.channel})
     names = ", ".join(s.name for s in explorations.sources_of(opened))
-    click.echo(f"{_ref(opened.id)} opened: {_pace(opened)}, proposed {names}. Decide in the web UI.")
+    next_step = f", proposed {names}. Decide in the web UI." if names else "."
+    click.echo(f"{_ref(opened.id)} opened: {_pace(opened)}{next_step}")
+    if scope or not names:
+        click.echo("The first round drafts the question and stopping rule for you to accept in the web UI.")
     if ctx.config.capacity.max_explorations == 0:
         click.echo("capacity.max_explorations is 0, so no tick starts a round until you raise it.")
     return 0
@@ -362,6 +368,14 @@ def cmd_exploration_brief(click_ctx: click.Context, ref: str, version: int | Non
     return 0
 
 
+def _show_draft(ctx: Context, found: records.Exploration) -> None:
+    draft = explorations.pending_scope(ctx.conn, found.id)
+    if draft and draft.round_id:
+        click.echo(f"  Draft: {one_line(draft.question or '')}")
+        click.echo(f"  Stop when: {one_line(draft.until or '')}")
+        click.echo(f"  Missing: {one_line(draft.missing or '')}")
+
+
 def show(ctx: Context, exploration_id: int) -> None:
     """Print exploration `exploration_id`: where it stands, its question, its sources, each round, and its advice.
 
@@ -394,6 +408,7 @@ def show(ctx: Context, exploration_id: int) -> None:
             click.echo(f"  {one_line(line)}")
     if wait := explorations.waiting(ctx.conn, found.id):
         click.echo(f"  {wait} in the web UI")
+    _show_draft(ctx, found)
     sources = explorations.resources(ctx.conn, found.id)
     click.echo(f"\nSources ({len(sources)}):")
     rounds = explorations.rounds_of(ctx.conn, found.id)
