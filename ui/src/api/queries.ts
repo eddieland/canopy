@@ -72,6 +72,8 @@ export const keys = {
     explorations: ['explorations'] as const,
     exploration: (id: number) => ['exploration', id] as const,
     explorationBrief: (id: number, version: number) => ['exploration', id, 'versions', version] as const,
+    explorationFiles: (id: number, number: number, running: boolean) =>
+        ['exploration', id, 'files', number, running] as const,
     // A task's page, and its runs' reports, pages, and transcripts under it, so the stream's `task.changed` marks
     // them all stale: a run that started, called a model, or ended moves its task's summary.
     task: (id: number) => ['task', id] as const,
@@ -719,6 +721,22 @@ export function explorationBriefQuery(id: number, version: number) {
             unwrap(
                 await api.GET('/api/explorations/{exploration_id}/versions/{version}', {
                     params: { path: { exploration_id: id, version } },
+                    signal,
+                }),
+            ),
+        staleTime: Infinity,
+        placeholderData: undefined,
+    })
+}
+
+/** Read a round's lists on demand. Once it ends, fetch again to include the files it reported reading. */
+export function explorationFilesQuery(id: number, number: number, running: boolean) {
+    return queryOptions({
+        queryKey: keys.explorationFiles(id, number, running),
+        queryFn: async ({ signal }) =>
+            unwrap(
+                await api.GET('/api/explorations/{exploration_id}/rounds/{number}/files', {
+                    params: { path: { exploration_id: id, number } },
                     signal,
                 }),
             ),

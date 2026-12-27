@@ -52,6 +52,8 @@ Each in its own PRs, in order, and each used before the next is built.
   - A source is a file or a directory of plain text. canopy copies each, bounded, into the exploration's
     directory before a round, puts the copies' text into the round's message, within a bound, marked as somebody
     else's, removes the copies, and keeps what was read by content.
+    `exploration files` and **Show files** on the page distinguish what each round received, what it reported
+    using and what was left out by source. The CLI samples paths unless given `--all`. Neither marks the brief read.
   - A tick starts a due round in code, under `capacity.max_explorations`, 0 by default; a round is a chore's run, by
     an agent of its own, `canopy-exploration`, closed to every tool but its result.
   - The brief is structured and versioned, and a revision is held to §47's rules in code: no dead end's name

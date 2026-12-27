@@ -99,6 +99,23 @@ class ExplorationSource(Model):
     """Why that round could not read it, in canopy's words; None when it could."""
 
 
+class ExplorationFiles(Model):
+    """One source in a round. Paths are untrusted text. A missing list means the journal has no record of it."""
+
+    name: str
+    """The source's name."""
+    summary: str
+    """How much was left out and why, or why the source was unavailable."""
+    given: list[str] | None
+    """The paths whose text the round received."""
+    used: list[str] | None
+    """The paths the round itself reported reading, including repeats from earlier rounds."""
+    waiting: list[str] | None
+    """Paths whose text could fit a later round."""
+    too_large: list[str] | None
+    """Paths whose text could fit no round."""
+
+
 class ExplorationBrief(Model):
     """One version of an exploration's brief, as canopy renders it: a model's text, untrusted."""
 

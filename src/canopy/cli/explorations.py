@@ -21,6 +21,7 @@ from canopy.core import (
     exploration_age,
     exploration_brief,
     exploration_budget,
+    exploration_files,
     exploration_rounds,
     exploration_versions,
     explorations,
@@ -40,6 +41,8 @@ if TYPE_CHECKING:
 
 #: How much of an exploration's question `canopy exploration list` shows on its line.
 LIST_TEXT: Final = 80
+#: Keep a large source short until the operator asks for all the names.
+SAMPLE: Final = 3
 
 
 @click.group("exploration")
@@ -166,6 +169,51 @@ def cmd_exploration_edit(
         click.echo(f"Round {running.n} finishes on the old wording. The next round is due right after it.")
     else:
         click.echo("A round is due now on the new wording.")
+    return 0
+
+
+@exploration_group.command("files")
+@click.argument("ref")
+@click.option("--round", "number", type=click.IntRange(1, explorations.MAX_ROUNDS), help="Round (default latest).")
+@click.option("--source", help="Show only this named source.")
+@click.option("--all", "all_files", is_flag=True, help="List every recorded path in each group.")
+@click.pass_context
+def cmd_exploration_files(
+    click_ctx: click.Context,
+    ref: str,
+    number: int | None,
+    source: str | None,
+    *,
+    all_files: bool,
+) -> int:
+    """Show which files a round of exploration:N was given, which it reported using and what was left out.
+
+    Reads only the journal. It never marks the brief read. A skipped directory counts as one entry.
+    """
+    exploration_id = _exploration(ref, "files")
+    conn = open_context(click_ctx).conn
+    with db.read_snapshot(conn):
+        if explorations.get(conn, exploration_id) is None:
+            raise CliError(f"canopy has no {_ref(exploration_id)}")
+        if number is None:
+            found = explorations.latest_round(conn, exploration_id)
+            if found is None:
+                click.echo(f"{_ref(exploration_id)} has no round yet.")
+                return 0
+        else:
+            found = exploration_files.by_number(conn, exploration_id, number)
+            if found is None:
+                raise CliError(f"{_ref(exploration_id)} has no round {number}")
+        files = exploration_files.files_of(conn, found)
+    if source is not None:
+        files = [s for s in files if s.name == source]
+        if not files:
+            raise CliError(f"round {found.n} has no record of source {one_line(source)!r}")
+    click.echo(f"{_ref(exploration_id)}  round {found.n}  {found.outcome or 'running'}")
+    if not files:
+        click.echo("No source snapshot recorded.")
+    for group in files:
+        _show_files(group, all_files=all_files)
     return 0
 
 
@@ -334,6 +382,8 @@ def show(ctx: Context, exploration_id: int) -> None:
         _show_round(entry)
     if not rounds:
         click.echo("  none yet")
+    else:
+        click.echo(f"  Files by round: `canopy exploration files {_ref(found.id)} --round N` (--all lists every path)")
     _show_advice(ctx, found, {r.id: r.n for r in rounds})
 
 
@@ -501,6 +551,25 @@ def _show_text(heading: str, text: str) -> None:
     click.echo(f"\n{heading}:")
     for line in printable(text).splitlines():
         click.echo(f"    {line}")
+
+
+def _show_files(files: exploration_files.SourceFiles, *, all_files: bool) -> None:
+    click.echo(f"\n{files.name}  {files.summary}")
+    for label, paths in (
+        ("Reported as used", files.used),
+        ("Given", files.given),
+        ("Waiting for a later round", files.waiting),
+        ("Too large for a round", files.too_large),
+    ):
+        if paths is None:
+            click.echo(f"  {label} — not recorded")
+            continue
+        click.echo(f"  {label} ({len(paths)})")
+        shown = paths if all_files else paths[:SAMPLE]
+        for path in shown:
+            click.echo(f"    {path if all_files else one_line(path)}")
+        if len(shown) < len(paths):
+            click.echo(f"    … {len(paths) - len(shown)} more (--all)")
 
 
 def _show_round(entry: records.ExplorationRound) -> None:

@@ -95,6 +95,23 @@ test('one that ended since it was read says so, with the mark that takes it off 
     await expect(news.getByRole('button', { name: 'Mark as read' })).toBeVisible()
 })
 
+test('the files of a round open without marking the brief read', async ({ page }) => {
+    await page.goto('tasks/explorations/1')
+    await settled(page)
+    const round = page.getByTestId('round-1')
+    await round.getByRole('button', { name: 'Show files of round 1' }).click()
+    const files = round.getByRole('region', { name: 'Files of round 1' })
+    await expect(files).toContainText('1 hidden, 1 not text')
+    await expect(files).toContainText('Given (21)')
+    await expect(files).toContainText('Reported as used (1)')
+    await expect(files).toContainText('funnel/2026-09-weekly.md')
+    await expect(files).toContainText('Waiting for a later round (16)')
+    await expect(files).toContainText('Too large for a round (1)')
+    await round.getByRole('button', { name: 'Hide files of round 1' }).click()
+    await expect(files).toBeHidden()
+    await expect(page.getByTestId('exploration-news').getByRole('button', { name: 'Mark as read' })).toBeVisible()
+})
+
 test('an earlier version of the brief loads when it is opened', async ({ page }) => {
     await page.goto('tasks/explorations/1')
     await settled(page)

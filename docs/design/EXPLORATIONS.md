@@ -57,6 +57,10 @@ round's text proves too little. What is not plain text, and what is past the bou
 counted. A source that cannot be read is named to the round and shown with the exploration; when none can, no run starts
 and the exploration is stuck. The agent never chooses what is copied.
 
+`exploration files` and the page read one round's snapshot and its own reported reads, including repeats. They
+separate files given, reported used, waiting and too large. Entries skipped before hashing leave counts alone,
+by reason where recorded. A skipped directory counts once. Looking at files leaves the brief's read mark alone.
+
 canopy counts UTC days from the first round that saw these bytes at this source and path, even if the file had to
 wait its turn. A copy or checkout can reset the modification date, so canopy shows it for context only. An exact
 first line `Fetched: YYYY-MM-DD` can move the date earlier. The round gets today and each file's age, and puts a

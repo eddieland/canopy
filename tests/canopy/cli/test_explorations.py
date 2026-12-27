@@ -272,6 +272,7 @@ def test_an_exploration_is_shown_with_its_rounds_and_its_advice_answered_or_not(
         "    The cache is rebuilt.\n"
         "  round 2  unchanged  ended 2h ago\n"
         "  round 3  running  started 2h ago\n"
+        "  Files by round: `canopy exploration files exploration:1 --round N` (--all lists every path)\n"
         "\nAdvice (2):\n",
     )
     assert shown.endswith(

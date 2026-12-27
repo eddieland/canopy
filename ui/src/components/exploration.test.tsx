@@ -212,8 +212,45 @@ describe('ExplorationActions', () => {
 })
 
 describe('ExplorationRounds', () => {
+    it('loads only the round opened, keeps names as text and refreshes a running round when it ends', async () => {
+        const [round] = mockExploration.rounds
+        if (round === undefined) {
+            throw new Error('no mock rounds')
+        }
+        const path = '<b>notes</b>.md'
+        const files = {
+            name: 'notes',
+            summary: '2 left out',
+            given: [path],
+            waiting: ['later.md'],
+            too_large: ['big.md'],
+        }
+        answers = { files: Response.json([{ ...files, used: null }]) }
+        const client = new QueryClient()
+        const rounds = (running: boolean) => (
+            <QueryClientProvider client={client}>
+                <ExplorationRounds exploration={1} rounds={[running ? { ...round, outcome: null } : round]} />
+            </QueryClientProvider>
+        )
+        const view = render(rounds(true))
+        expect(sent).toEqual([])
+        fireEvent.click(screen.getByRole('button', { name: 'Show files of round 3' }))
+        expect(await screen.findByText('Reported as used — not recorded')).toBeTruthy()
+        expect(screen.getByText(path)).toBeTruthy()
+        expect(screen.getByText('Given (1)')).toBeTruthy()
+        expect(screen.getByText('Waiting for a later round (1)')).toBeTruthy()
+        expect(screen.getByText('Too large for a round (1)')).toBeTruthy()
+        const request = 'GET /api/explorations/1/rounds/3/files'
+        expect(sent).toEqual([request])
+        answers = { files: Response.json([{ ...files, used: [path] }]) }
+        view.rerender(rounds(false))
+        expect(await screen.findByText('Reported as used (1)')).toBeTruthy()
+        expect(screen.getAllByText(path)).toHaveLength(2)
+        expect(sent).toEqual([request, request])
+    })
+
     it('lists each round with how it ended, its step, and canopy’s reason for a refused one', () => {
-        show(<ExplorationRounds rounds={mockExploration.rounds} />)
+        show(<ExplorationRounds exploration={1} rounds={mockExploration.rounds} />)
         const refused = within(screen.getByTestId('round-2'))
         expect(refused.getByText('refused')).toBeTruthy()
         expect(refused.getByText('step prune: The brief repeats itself.')).toBeTruthy()
@@ -233,7 +270,12 @@ describe('ExplorationRounds', () => {
             throw new Error('no mock rounds')
         }
         const asked = 'Which gateway do you mean: <b>the old one</b>?'
-        show(<ExplorationRounds rounds={[{ ...newest, outcome: 'stuck', version: null, said: asked }, ...earlier]} />)
+        show(
+            <ExplorationRounds
+                exploration={1}
+                rounds={[{ ...newest, outcome: 'stuck', version: null, said: asked }, ...earlier]}
+            />,
+        )
         const line = screen.getByTestId('round-3-said')
         // As text: markup in a model's words is shown, never rendered.
         expect(line.textContent).toBe(`The round asks: ${asked}`)
@@ -250,14 +292,19 @@ describe('ExplorationRounds', () => {
         if (newest === undefined) {
             throw new Error('no mock rounds')
         }
-        show(<ExplorationRounds rounds={[{ ...newest, outcome: 'done', said: 'The gateway client is the cause.' }]} />)
+        show(
+            <ExplorationRounds
+                exploration={1}
+                rounds={[{ ...newest, outcome: 'done', said: 'The gateway client is the cause.' }]}
+            />,
+        )
         expect(screen.getByTestId('round-3-said').textContent).toBe(
             'The round concludes: The gateway client is the cause.',
         )
     })
 
     it('says none has run yet', () => {
-        show(<ExplorationRounds rounds={[]} />)
+        show(<ExplorationRounds exploration={1} rounds={[]} />)
         expect(screen.getByText('none yet: a tick starts its first when one is due')).toBeTruthy()
     })
 })

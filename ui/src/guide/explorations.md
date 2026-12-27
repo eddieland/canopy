@@ -85,6 +85,10 @@ finishes.
 canopy's words. A round that asked you something, or said it was done, shows its question or its conclusion under
 that, labelled as the round's: those words are a model's, not canopy's.
 
+**Show files** lists what that round received, what it said it used, what waited and what was too large. Entries
+skipped during copying count by reason where known. A skipped directory counts once. The shell gives a short list
+with `canopy exploration files exploration:1 --round 2`, or every path with `--all`. Neither marks the brief read.
+
 **Sources** lists the files and directories you named, with how many files the newest round's copy held and how many
 it left out (hidden files, anything that isn't text, anything past a bound). A round holds about 256 KiB of text, so
 with a larger source the line also says how many files the last round was given; the rest take their turn in later

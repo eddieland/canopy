@@ -54,7 +54,10 @@ def test_an_exploration_is_shown_with_its_brief_its_digest_and_its_history(backe
     brief = shown["brief"]
     assert (brief["version"], brief["max_size"]) == (mock_explorations.OPEN_VERSIONS, exploration_brief.MAX_BRIEF_CHARS)
     assert brief["markdown"].startswith("## What we think now\n\n> Declined cards")
-    assert brief["size"] == len(brief["markdown"])
+    # The size bound is on the brief as written, before canopy adds ages and claim numbers for display.
+    original = mock_explorations.briefs()[mock_explorations.OPEN][-1]
+    assert brief["size"] == len(exploration_brief.render(original))
+    assert "d old)" in brief["markdown"]
     # What is new is what version 6 changed from version 5, the one the operator last read.
     digest = shown["digest"]
     assert (digest["since"], digest["version"]) == (5, 6)
@@ -74,6 +77,23 @@ def test_an_exploration_is_shown_with_its_brief_its_digest_and_its_history(backe
         ("web", 7),
         ("web", None),
     ]
+
+
+def test_files_of_a_round_are_read_only_and_belong_to_that_round(backend: Backend) -> None:
+    c = client(None, backend)
+    page = f"/api/explorations/{mock_explorations.OPEN}"
+    notes, tickets = c.get(f"{page}/rounds/1/files").json()
+    assert (notes["name"], tickets["name"]) == ("notes", "tickets")
+    assert notes["summary"] == "19 left out, 2 skipped before hashing (1 hidden, 1 not text)"
+    assert (len(notes["given"]), len(notes["waiting"]), len(notes["too_large"])) == (21, 16, 1)
+    assert notes["used"] == ["funnel/2026-09-weekly.md"]
+    assert notes["used"][0] in notes["given"]
+    assert tickets["used"] == ["export-0926.md"]
+    assert tickets["used"][0] in tickets["given"]
+    assert c.get(f"{page}/rounds/6/files").json()[0]["used"] is None
+    assert c.get(f"{page}/rounds/10/files").status_code == 404
+    assert c.get(f"/api/explorations/{mock_explorations.NEW}/rounds/1/files").status_code == 404
+    assert c.get(page).json()["exploration"]["unread"] is True
 
 
 def test_each_standing_says_why_and_a_new_one_has_no_brief(backend: Backend) -> None:

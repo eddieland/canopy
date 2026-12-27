@@ -19,6 +19,7 @@ import os
 import re
 import shutil
 import stat
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -82,6 +83,8 @@ class Copied:
     too_large: Collection[str] = frozenset()
     #: Modification and claimed fetch dates from the same open file whose bytes were hashed.
     origins: Mapping[str, tuple[str | None, str | None]] = field(default_factory=dict)
+    #: Why entries were left out at copy time. Keep counts alone, never skipped names.
+    skipped: Mapping[str, int] = field(default_factory=dict)
 
     @property
     def digest(self) -> str:
@@ -145,7 +148,7 @@ class Snapshot:
         Returns:
             A JSON array with, for each source, its `name`, `digest`, the count of its `files`, its `bytes`, its
             `left_out`, its `problem`, `hashes`, each file's sha256 by its path, and the paths `given` and `too_large`,
-            and the files' dates.
+            the files' dates and counts by reason for entries skipped at copy time.
         """
         return json.dumps(
             [
@@ -155,6 +158,7 @@ class Snapshot:
                     "files": len(s.files),
                     "bytes": s.bytes,
                     "left_out": s.left_out,
+                    "skipped": dict(s.skipped),
                     "problem": s.problem,
                     "hashes": dict(sorted(s.files.items())),
                     "dates": {path: dates[s.name, path].stored() for path in s.files},
@@ -285,7 +289,7 @@ class _Taken:
     origins: dict[str, tuple[str | None, str | None]] = field(default_factory=dict)
     too_large: set[str] = field(default_factory=set)
     bytes: int = 0
-    left_out: int = 0
+    skipped: Counter[str] = field(default_factory=Counter)
 
 
 def _copy_source(source: explorations.Source, into: Path, budget: _Budget) -> Copied:
@@ -295,10 +299,11 @@ def _copy_source(source: explorations.Source, into: Path, budget: _Budget) -> Co
         source.name,
         taken.files,
         taken.bytes,
-        taken.left_out,
+        taken.skipped.total(),
         problem,
         frozenset(taken.too_large),
         taken.origins,
+        taken.skipped,
     )
 
 
@@ -360,27 +365,27 @@ def _walk(fd: int, prefix: str, into: Path, taken: _Taken, budget: _Budget, *, d
     room = budget.entries_left
     listed = _listing(fd, room) if room > 0 and depth <= MAX_DEPTH else None
     if listed is None:
-        taken.left_out += 1
+        taken.skipped["limit" if room <= 0 or depth > MAX_DEPTH else "unreadable"] += 1
         return
     if len(listed) > room:
-        taken.left_out += 1
+        taken.skipped["limit"] += 1
     for entry in sorted(listed[:room], key=lambda entry: entry.name):
         if budget.entries_left <= 0:
             # A directory beneath this one used the rest up: what is left of this one is counted once.
-            taken.left_out += 1
+            taken.skipped["limit"] += 1
             return
         budget.entries_left -= 1
         name = entry.name
         walked = _walked(entry)
         if walked is None:
-            taken.left_out += 1
+            taken.skipped["hidden" if name.startswith(".") else "excluded"] += 1
         elif not walked:
             _copy_file(fd, name, f"{prefix}{name}", into=into, taken=taken, budget=budget)
         else:
             try:
                 child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             except OSError:
-                taken.left_out += 1
+                taken.skipped["unreadable"] += 1
                 continue
             with contextlib.closing(_Fd(child)):
                 _walk(child, f"{prefix}{name}/", into, taken, budget, depth=depth + 1)
@@ -420,8 +425,8 @@ def _copy_file(fd: int, name: str, rel: str, *, into: Path, taken: _Taken, budge
     One no round's message could hold is hashed and not copied, and takes nothing of what the others may.
     """
     text = _read(fd, name, rel, taken, budget)
-    if text is None:
-        taken.left_out += 1
+    if isinstance(text, str):
+        taken.skipped[text] += 1
         return
     taken.files[rel] = hashlib.sha256(text).hexdigest()
     taken.bytes += len(text)
@@ -437,43 +442,58 @@ def _copy_file(fd: int, name: str, rel: str, *, into: Path, taken: _Taken, budge
         f.write(text)
 
 
-def _read(fd: int, name: str, rel: str, taken: _Taken, budget: _Budget) -> bytes | None:  # noqa: PLR0911  (a rule each)
+def _read(fd: int, name: str, rel: str, taken: _Taken, budget: _Budget) -> bytes | str:  # noqa: PLR0911  (a rule each)
     """Read the file `name` of the directory open at `fd`, if a round may be given it.
 
     Returns:
-        Its bytes; None for a hidden name, one the runtime reads as config or instructions, a path a brief could not
-        cite, anything but a regular file, one past a bound, or one that is not UTF-8 text.
+        Its bytes or the reason the copy skipped it, for the count alone.
     """
-    if name.startswith(".") or project_config.reads(name, version=budget.version):
-        return None
-    if len(taken.files) >= MAX_SOURCE_FILES or not _citable(rel):
-        return None
+    if name.startswith("."):
+        return "hidden"
+    if project_config.reads(name, version=budget.version) or not _citable(rel):
+        return "excluded"
+    if len(taken.files) >= MAX_SOURCE_FILES:
+        return "limit"
     try:
         # Never through a link; non-blocking, so a FIFO cannot hold the read open: it is refused below.
         opened = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     except OSError:
-        return None
+        return "unreadable"
     with os.fdopen(opened, "rb") as f:
         found = os.fstat(opened)
-        if not stat.S_ISREG(found.st_mode) or found.st_size > MAX_FILE_BYTES:
-            return None
+        if not stat.S_ISREG(found.st_mode):
+            return "excluded"
+        if found.st_size > MAX_FILE_BYTES:
+            return "too_large"
         try:
             # One byte past the bound tells a file that grew since from one within it; never the whole of a large file.
             raw = f.read(MAX_FILE_BYTES + 1)
         except OSError:
-            return None
-    left = budget.hashed_left if len(raw) > MAX_TEXT_BYTES else budget.bytes_left - budget.kept
-    if len(raw) > min(MAX_FILE_BYTES, left) or b"\0" in raw:
-        return None
-    try:
-        raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
+            return "unreadable"
+    reason = _skip(raw, budget)
+    if reason:
+        return reason
     modified = None
     with contextlib.suppress(OverflowError, OSError, ValueError):
         modified = datetime.fromtimestamp(found.st_mtime, UTC).date().isoformat()
     taken.origins[rel] = modified, _fetched(raw)
     return raw
+
+
+def _skip(raw: bytes, budget: _Budget) -> str | None:
+    """Return why these bytes cannot be kept, or None for text within the bounds."""
+    left = budget.hashed_left if len(raw) > MAX_TEXT_BYTES else budget.bytes_left - budget.kept
+    if len(raw) > MAX_FILE_BYTES:
+        return "too_large"
+    if len(raw) > left:
+        return "limit"
+    if b"\0" in raw:
+        return "not_text"
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return "not_text"
+    return None
 
 
 def _fetched(raw: bytes) -> str | None:
