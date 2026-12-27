@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from canopy.core import agent_models, cards, checklist_answers, checklists, conversation, db, notice, pools, prompts
+from canopy.core.pool import CanopyPool
 from canopy.core.vocab import Decider, RunStatus
 from canopy.infra import lock, logs, procs
 from canopy.runs import attachments, check_ins, tasks
@@ -170,7 +171,12 @@ def _start(
         return None
     pool = ctx.pool(repo.name)
     try:
-        lease = pool.lease(f"{tasks.HOLDER_KEY}{task.id}")
+        key = f"{tasks.HOLDER_KEY}{task.id}"
+        if returning and isinstance(pool, CanopyPool):
+            previous = tasks.get_run(ctx.conn, returning.parent_id or 0)
+            lease = pool.lease(key, prefer=previous.slot_path if previous else None)
+        else:
+            lease = pool.lease(key)
     except pools.PoolError as e:
         if returning:
             check_ins.held(ctx.conn, returning, "no_slot")

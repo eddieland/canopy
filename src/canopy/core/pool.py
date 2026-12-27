@@ -107,10 +107,11 @@ class CanopyPool:
         """
         return [self._slot(row) for row in self._rows()]
 
-    def lease(self, key: str, *, base: str | None = None) -> Lease:
+    def lease(self, key: str, *, base: str | None = None, prefer: str | None = None) -> Lease:
         """Lease a slot for ticket `key`, based on `base` or the default branch, within the pool's declared size.
 
-        With a declared size, a pool with that many slots busy refuses without making one.
+        With a declared size, a pool with that many slots busy refuses without making one. Try `prefer` first
+        among the existing slots, with the same checks as every other slot.
 
         Returns:
             The leased slot.
@@ -119,7 +120,10 @@ class CanopyPool:
             PoolError: The declared slots are all busy, none can be reused and the pool is at its bound, or the slot
                 could not be fetched, reset, made, or seeded.
         """
-        return taken(PoolKind.CANOPY, self._lease(holder_for(key), base=base, fetch=True, refuse_busy=True))
+        return taken(
+            PoolKind.CANOPY,
+            self._lease(holder_for(key), base=base, fetch=True, refuse_busy=True, prefer=prefer),
+        )
 
     def lease_as(self, holder: str, *, base: str | None = None, fetch: bool = True) -> Lease:
         """Lease any slot for `holder`, making one if none can be reused, up to the pool's bound.
@@ -279,7 +283,15 @@ class CanopyPool:
             freed.where("path = ?", str(path)).run(self.conn)
         return ReturnOutcome.RETURNED
 
-    def _lease(self, holder: str, *, base: str | None, fetch: bool, refuse_busy: bool) -> Lease:
+    def _lease(
+        self,
+        holder: str,
+        *,
+        base: str | None,
+        fetch: bool,
+        refuse_busy: bool,
+        prefer: str | None = None,
+    ) -> Lease:
         manifest = self._manifest_file()
         if fetch and self._git.ok(self.clone, "remote", "get-url", "origin"):
             # --prune: a run in the slot fetches nothing more (`checkpoint.check_out`), and a remote-tracking ref kept
@@ -295,6 +307,8 @@ class CanopyPool:
                 if busy >= self.slots:
                     raise PoolError(f"{busy} of its slots are busy, and capacity declares {self.slots} for this pool")
             want = _Want(holder, base, branch, commit, manifest)
+            if prefer:
+                rows.sort(key=lambda row: row.path != prefer)
             for row in rows:
                 if row.lease_holder is None and self._reusable(row, branch, commit):
                     return self._reuse(row, want)
