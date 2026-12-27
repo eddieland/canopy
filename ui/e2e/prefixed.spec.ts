@@ -1297,6 +1297,12 @@ test.describe('Source decisions on a phone', () => {
         await expect(page.getByText('waiting for 3 source decisions')).toBeVisible()
         await panel.getByRole('button', { name: 'Preview file' }).click()
         await expect(panel.getByText(/Three teams asked about setup/u)).toBeVisible()
+        // Every address, preview and decision fits across the phone without panning.
+        const fits = await panel.evaluate((element) => {
+            const box = element.getBoundingClientRect()
+            return box.left >= 0 && box.right <= window.innerWidth && element.scrollWidth <= element.clientWidth
+        })
+        expect(fits).toBe(true)
         await panel.getByRole('button', { name: 'Yes, use minutes' }).press('Enter')
         await expect(page.getByText('waiting for 2 source decisions')).toBeVisible()
         await panel.getByRole('button', { name: 'No, reject handbook' }).tap()

@@ -483,7 +483,7 @@ export function ExplorationSources({
                             {source.state}
                         </span>
                         <span className="text-xs">{source.kind}</span>
-                        <span className="font-mono text-xs">{source.name}</span>
+                        <span className="font-mono text-xs wrap-anywhere">{source.name}</span>
                         <bdi
                             dir="ltr"
                             className="min-w-0 font-mono text-xs break-all whitespace-pre-wrap text-muted-foreground"
@@ -529,7 +529,7 @@ export function DraftPanel({ id, draft }: { id: number; draft: NonNullable<Explo
         <Panel>
             <PanelHeader label="Scoping draft" />
             <div className="flex flex-col gap-3 p-3 text-sm">
-                <p>
+                <p className="wrap-anywhere">
                     <strong>Gaps</strong> {draft.missing}
                 </p>
                 <label htmlFor="scope-question" className="flex flex-col gap-1">
@@ -634,7 +634,7 @@ function DecideSource({ id, source }: { id: number; source: ExplorationSource })
                 {source.kind === 'file' && (
                     <Button
                         variant="outline"
-                        className="min-h-11"
+                        className="min-h-11 max-sm:basis-full"
                         disabled={preview.isPending || decide.isPending}
                         onClick={() => preview.mutate()}
                     >

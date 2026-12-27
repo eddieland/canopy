@@ -231,7 +231,8 @@ Rules:
   from it closes it. The breakpoint is the viewport's, as the rail's place is the window's; every layout step inside
   the pane is its own width's (Primitives). The UI is made for the operator's window, about 1720px wide
   (`PRODUCT.md`), where its screenshots are taken. Down to about 820px it holds up, the rail a strip, and two
-  screenshots hold how it looks there. A phone's window it does not.
+  screenshots hold how it looks there. Source decisions also fit on a phone. Below `md` the header scrolls
+  sideways on its own so the controls across the top cannot widen the review beneath them.
 - **Sizes are in rem, and rem grows with the window**: the browser's size up to a 1600px window, rising to a quarter
   larger at 2560px (`font-size` on `html` in `src/index.css`). Write sizes in rem so a large screen scales them; px
   only for hairlines and the like. Breakpoints are not scaled.
