@@ -93,6 +93,11 @@ any OpenCode upgrade, and before relying on a permission they check.
   naming the same call. A row that shows nothing until the run ends means OpenCode is buffering its events, not
   printing them as they happen. Once it ends, and on a tick's page, expect the tool calls the export shows for the same
   session id, and, for a failed run, its runtime error.
+- **S99. Opening an old session** (M82). Repeat [both runs](MEASUREMENTS.md#2026-12-27-m82-opening-a-session-again)
+  on each runtime upgrade with the installed plugin and the local stand-in, including under the sandbox. Check the
+  actual second read, the first request's tools and model after a change, and what an absent id does. Compare the
+  two event bills with the export. Record whether an explicit cache lifetime reached the wire. Keep continuation
+  off on a combination that cannot prove the history, working directory, permissions and cost of the new turn.
 - **S61. The clock** (M57). Give a worker a 5-minute `runtime.worker_timeout_minutes` and a toy ticket it cannot finish
   in that time, once unsandboxed and once under `canopy-sandbox`. Expect canopy's `[canopy]` line in its transcript in
   its last minute, first in a tool's result, a built-in's and an MCP tool's alike, the longer wording once, and a push

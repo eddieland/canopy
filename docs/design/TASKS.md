@@ -29,7 +29,8 @@ A submitted task waits for the next tick, which starts it in code, before the ov
 starts nothing (D036). Guards in code hold it (§4): one run per task at a time, and task runs count against
 `capacity.max_workers` with everything else, of which `capacity.max_tasks` may be tasks, so tickets are not starved. A
 task the guards hold waits, rather than being refused; the operator's submission or reply ends the loop's wait (§22).
-Each run follows an operator's word, so a task never retries: a run that fails stays failed until the operator replies.
+Each run follows an operator's word. [§50](CHECK_INS.md) proposes letting that word cover a bounded return after a
+wait. A run that fails stays failed until the operator replies.
 
 ### The run
 
