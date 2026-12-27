@@ -64,6 +64,7 @@ This is a dry run. `canopy_dispatch` checks its guards and records what it would
           "branch": "agent/PROJ-1-retry",
           "pr_url": "https://example.test/acme/repo/pull/7",
           "phase": "ci_red",
+          "head_reviewed": true,
           "cursors": {
             "ci": 1
           },

@@ -8,7 +8,7 @@ from typing import Any, Final
 import pytest
 
 from canopy.core import db
-from canopy.core.vocab import Decider
+from canopy.core.vocab import Decider, Phase
 from tests.canopy.conftest import Ws
 from tests.canopy.helpers import present, review_comment, ticket_sets, waits
 from tests.canopy.review_helpers import CLEAN, FINDINGS, PR, REPORT, THEIRS, head, reviewer_reports
@@ -146,3 +146,31 @@ def test_a_pr_the_review_query_finds_is_said_reviewed_however_long_ago(
     github_holds(github_state, {PR: green("b" * 40), THEIRS: green(sha)})
     scenario.tick(*waits(KEY), dry_run=True)
     assert reviewed(scenario) == []
+
+
+@pytest.mark.usefixtures("reviewing")
+def test_reviewed_head_beside_another_unit_still_pending(
+    ws: Ws,
+    ws_scenario: Scenario,
+    github_state: Path,
+) -> None:
+    """The recorded phase predates the review. Only web still needs one at this tick (#2681)."""
+    sha = git("rev-parse", "main", cwd=ws.origins["api"])
+    for repo, url in (("api", PR), ("web", WEB)):
+        db.set_unit(ws_scenario.conn, KEY, str(ws.root), repo, pr_url=url, phase=Phase.REVIEW_PENDING)
+    github_holds(github_state, {PR: green(sha), WEB: green("b" * 40)})
+    ask = reviews(sha, ticket=KEY, repo="api")
+    ws_scenario.review(ask, reviewer=reviewer_reports(CLEAN))
+    ticked = ws_scenario.tick(ask, dry_run=True)
+    assert "refused:reviewed" in ticked.actions
+    block = ws_scenario.state()
+    [pr] = block["reviews"]["prs"]
+    api, web = block["tickets"][0]["units"]
+    assert api["repo"] == pr["repo"] == "api"
+    assert api["phase"] == web["phase"] == Phase.REVIEW_PENDING
+    assert api["head_reviewed"] is pr["head_reviewed"] is True
+    assert "head_reviewed" not in web
+    assert [u["derived"] for u in block["observations"]["tickets"][0]["units"]] == [
+        [Phase.GREEN_UNREVIEWED],
+        [Phase.REVIEW_PENDING, Phase.GREEN_UNREVIEWED],
+    ]
