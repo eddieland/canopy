@@ -195,6 +195,9 @@ def prepare(
     started_at = db.format_time(now) if now is not None else db.now()
     today = db.parse_time(started_at).date()
     turns = exploration_rounds.turns_of(ctx.conn, exploration.id)
+    latest = explorations.latest_round(ctx.conn, exploration.id)
+    updates = exploration_age.page_updates(ctx.conn, exploration.id, latest, db.parse_time(started_at))
+    changed = {name for name, update in updates.items() if update.changed}
     try:
         snapshot = sources.snapshot(proposals, desk, version=ctx.config.runtime.version)
         dates = snapshot.dates(turns, started_at)
@@ -202,6 +205,7 @@ def prepare(
             snapshot,
             desk,
             turns=turns,
+            changed=changed,
             ages=exploration_age.days_by_file(dates, today),
             advice="\n".join(m.body for m in explorations.pending_advice(ctx.conn, exploration.id)),
         )
@@ -234,7 +238,12 @@ def prepare(
                 run_id=run_id,
                 tick_id=tick_id,
                 proposals=proposals,
-                sources_json=snapshot.to_json(dates=dates, given=chosen.given, too_large=chosen.too_large),
+                sources_json=snapshot.to_json(
+                    dates=dates,
+                    given=chosen.given,
+                    too_large=chosen.too_large,
+                    changed=changed,
+                ),
                 started_at=started_at,
             )
     except exploration_rounds.NotStarted as e:
@@ -433,6 +442,7 @@ def _sources(
         shown.append(
             {
                 "name": name,
+                **({"changed": True} if source.get("changed") else {}),
                 "files": source["files"],
                 "bytes": source["bytes"],
                 "left_out": source["left_out"],

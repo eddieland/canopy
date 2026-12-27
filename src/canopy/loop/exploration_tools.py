@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Annotated, Final, Literal, assert_never
 
 from pydantic import Field, StrictBool, StrictFloat, StrictInt, StrictStr
 
-from canopy.core import conversation, exploration_budget, exploration_rounds, explorations, reports
+from canopy.core import conversation, db, exploration_age, exploration_budget, exploration_rounds, explorations, reports
 from canopy.core.exploration_result import Suggestion  # noqa: TC001  (Pydantic schema)
 from canopy.explorations import pages
 
@@ -158,6 +158,7 @@ def browse(ctx: Context, request: Browse) -> str:
     scope = explorations.pending_scope(ctx.conn, e.id)
     version, brief = exploration_rounds.current(ctx.conn, e.id)
     last = explorations.latest_round(ctx.conn, e.id)
+    ages = exploration_age.summaries(ctx.conn, e.id, last, db.parse_time(db.now()))
     return json.dumps(
         {
             **_summary(ctx, e),
@@ -181,6 +182,7 @@ def browse(ctx: Context, request: Browse) -> str:
                     "sha256": s.sha256,
                     "fetch_note": s.fetch_note,
                     "refresh_at": s.refresh_at,
+                    "age": ages.get(s.name),
                 }
                 for s in explorations.resources(ctx.conn, e.id)
             ],

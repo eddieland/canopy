@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 
-from canopy.core import conversation, db, exploration_rounds, explorations, records
+from canopy.core import conversation, db, exploration_age, exploration_items, exploration_rounds, explorations, records
 from canopy.core.context import Context
 from canopy.explorations import pages, start, texts
 from canopy.infra import procs
@@ -77,6 +77,10 @@ def test_changed_copy_only_and_the_agent_gets_it_marked_as_untrusted(ctx: Contex
         assert pages.refresh(ctx, e.id, s.id) == "unchanged"
         assert not start.due(ctx.conn, db.parse_time(clock.return_value))
         clock.return_value = "2026-12-28T13:01:00.000Z"
+        [due] = exploration_items.items(ctx.conn)
+        assert due.reason == exploration_items.STALE
+        assert "1 daily check overdue" in due.detail
+        assert "manual" not in due.detail
         run.return_value = _result(text="new text")
         pages.check_due(ctx)
         [updated] = explorations.resources(ctx.conn, e.id)
@@ -86,6 +90,50 @@ def test_changed_copy_only_and_the_agent_gets_it_marked_as_untrusted(ctx: Contex
         assert explorations.new_input(ctx.conn, e.id, 1)
         history = records.select(records.ExplorationFetch).order_by("id").all(ctx.conn)
         assert [r.after_sha for r in history] == [copy.sha256, copy.sha256, updated.sha256]
+        clock.return_value = "2026-12-28T13:02:00.000Z"
+        assert pages.refresh(ctx, e.id, s.id) == "unchanged"
+        [changed] = exploration_items.items(ctx.conn)
+        assert "1 page changed" in changed.detail
+        assert "manual" not in changed.detail
+        assert "new text" not in changed.detail
+        summary = exploration_age.summaries(ctx.conn, e.id, ready.round, db.parse_time(clock.return_value))
+        assert "page changed" in summary["manual"]
+        following = start.prepare(ctx, e, tick_id=None)
+        assert '"changed": true' in following.prompt
+        assert not exploration_items.items(ctx.conn)
+
+
+def test_changed_pages_that_do_not_fit_stay_marked_until_given(ctx: Context) -> None:
+    e = explorations.open_(
+        ctx.conn,
+        QUESTION,
+        sources=[
+            explorations.parse_source("manual=" + ADDRESS),
+            explorations.parse_source("notes=https://example.net/notes"),
+        ],
+    )
+    sources = explorations.resources(ctx.conn, e.id)
+    with (
+        mock.patch.object(procs.SubprocessRunner, "run", autospec=True, return_value=_result(text="old")) as run,
+        mock.patch.object(db, "now", autospec=True, return_value="2026-12-27T13:00:00.000Z") as clock,
+    ):
+        for source in sources:
+            explorations.decide(ctx.conn, e.id, source.id, accept=True)
+            pages.refresh(ctx, e.id, source.id)
+        clock.return_value = "2026-12-27T13:01:00.000Z"
+        run.return_value = _result(text="a" * pages.MAX_BYTES)
+        for source in sources:
+            pages.refresh(ctx, e.id, source.id)
+        first = start.prepare(ctx, e, tick_id=None)
+        assert first.standing.sources["manual"]
+        assert not first.standing.sources.get("notes")
+        exploration_rounds.settle(ctx.conn, first.round.id, report("unchanged"))
+        [changed] = exploration_items.items(ctx.conn)
+        assert "1 page changed" in changed.detail
+        second = start.prepare(ctx, e, tick_id=None)
+        assert second.standing.sources["notes"]
+        assert explorations.snapshot_of(second.round)["notes"]["changed"]
+        assert not exploration_items.items(ctx.conn)
 
 
 def test_timeout_keeps_last_copy_and_refuses_early_retry(ctx: Context) -> None:

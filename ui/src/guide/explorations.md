@@ -43,7 +43,9 @@ fits, up to 512 KiB and 128 KiB of extracted text. The model sees the text as a 
 
 **Refresh page** checks again. **Check daily** asks live ticks to check while the exploration is open.
 The page shows the last successful time and hash, and the latest attempt. Checks of one host are a minute apart.
-A failure keeps the previous copy. An unchanged copy spends no round.
+A failure keeps the previous copy. An unchanged copy spends no round. Attention counts changed pages and
+overdue checks. Run `canopy show exploration:1` to see which ones. A changed page goes first in the next
+round, marked as changed. If several change together, any that do not fit keep their place for the next round.
 
 Set the pace and budget with `--every`, `--rounds` and `--usd`. Change the budget later with
 `canopy exploration budget`.
@@ -119,10 +121,10 @@ that, labelled as the round's: those words are a model's, not canopy's.
 skipped during copying count by reason where known. A skipped directory counts once. The shell gives a short list
 with `canopy exploration files exploration:1 --round 2`, or every path with `--all`. Neither marks the brief read.
 
-**Sources** lists the files and directories you named, with how many files the newest round's copy held and how many
+**Sources** lists the files, directories and pages proposed, with how many files the newest round's copy held and how many
 it left out (hidden files, anything that isn't text, anything past a bound). A round holds about 256 KiB of text, so
 with a larger source the line also says how many files the last round was given; the rest take their turn in later
-rounds, and a waiting file you name by its path in your advice goes first. A file too large for any round is counted as
+rounds. After changed pages, files you name by path in advice go first. A file too large for any round is counted as
 that: split it if it matters. A source canopy couldn't read says why.
 
 The age beside a source is its oldest file's, in days since canopy first saw those bytes or an earlier first line

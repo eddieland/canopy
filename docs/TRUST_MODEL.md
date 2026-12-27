@@ -740,13 +740,13 @@ Controls in code, not prompts:
   run; at most `capacity.max_explorations` rounds at once (0 by default, which starts none; the key is private, T7, so
   no repository's file sets it), within `capacity.max_chores`; each with a timeout in code and within
   `runtime.max_run_cost_usd` where the operator set it (unset by default). A round starts no sooner than the
-  time between rounds after the last start, which has a floor in code, unless the operator advised or edited it
-  since; and never once its rounds reach its bound in rounds (20 unless the operator says, 500 at most) or their
-  recorded cost its bound in dollars, which holds only where the operator gave one. The bounds are checked when a round
+  configured interval after the last start unless the operator gave advice, edited the question or stopping
+  rule, approved a draft or source, or a refresh brought new text. No round starts once an exploration reaches
+  its limit in rounds (20 by default, 500 at most) or the dollar limit the operator set. The bounds are checked when a round
   would start, so spend passes the dollar bound by at most one round's; a round that reported no cost still counts as a
   round, so the bound in rounds always holds. Only the operator raises a bound. A run of rounds that bring nothing new,
   a failed or refused round among them, leaves the exploration stuck, and a stuck one starts no round until the operator
-  replies or edits it, so a broken source costs a few rounds per intervention. canopy copies sources
+  replies, edits it or approves a new source, or a refresh brings new text. canopy copies sources
   in code: regular files of UTF-8 text only, never through a link, in a source or on the way to it, never a hidden file
   or one the runtime would read as its config or instructions, each file, each source, and the round bounded in files
   and bytes, and what is left out counted. The text of the copies a round's message holds is bounded in bytes too, a
@@ -1179,8 +1179,10 @@ Controls:
   run does (T4). Its result tool takes an exploration's report in place of a chore's, chosen by the round's environment,
   and writes nothing. So what a round read leaves the machine by one way, to the model provider, which is sent its whole
   message (§7); the runtime keeps that message in its session, as it keeps every run's, while canopy keeps the prompt
-  without the sources' text. canopy itself sends the brief, its versions, and what was read to no tracker, PR, or sink,
-  and an item names the exploration and what canopy counted. A reminder can include the operator's source name,
+  without the sources' text. The journal separately keeps the last usable copy of each accepted page.
+  canopy itself sends the brief, its versions, and what was read to no tracker, PR, or sink,
+  and an item counts pending decisions, changed pages or overdue daily checks without naming sources.
+  A reminder the operator set by source name can include that name,
   age and claim numbers, never a path, question, key, title or words from a file or round. A file's first-line
   `Fetched: YYYY-MM-DD` can only increase its computed age. It cannot trigger a fetch, tool or round. A chore the
   operator lets read canopy's reports reads a round's page as it does any run's.
@@ -1612,7 +1614,7 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
 - Run a chore more often than its `every_minutes`, or more than `capacity.max_chores` chore runs at once, but for a
   try the operator starts from the shell or the web UI (DESIGN §19).
 - Start an exploration's round past its budget, beyond `capacity.max_explorations` rounds at once, or sooner than its
-  time between rounds unless the operator advised or edited it since (a source Yes counts as an edit), or
+  time between rounds without new input (including accepted sources and changed page text), or
   open, edit, advise, reopen, or raise its
   budget on any word but the operator's (DESIGN §47).
 - Listen on a wildcard or public address, or serve journal data or take the operator's input without the operator's
@@ -1644,7 +1646,7 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
   holds for a `tracker` source's `operators`: those accounts steer a private ticket's worker, as you, by commenting.
 - If you allow a tool in a chore's agent definition, you are responsible for what that tool can do. canopy's controls
   assume chore tools only read.
-- Name as an exploration's sources only files you would have an agent read and quote back to you, and that you would
+- Approve only files and pages you would have an agent read and quote back to you, and that you would
   send to your model provider: a round sends what it reads there, as every run does. What those files say can shape
   the brief; read a brief as a model's reading of them, never as their author's word or yours. A
   rule of your own for the agent `canopy-exploration`, a plugin, or the sharing of sessions in your runtime config is

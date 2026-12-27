@@ -43,8 +43,9 @@ Existing explorations have no draft to approve.
 
 A tick starts a due round in code, as it starts a task (§36); a dry run starts none (D036). A round is due when the
 exploration is open, none of its rounds is running, and either the time between rounds has passed since the last one
-started or the operator has advised or edited it since. Code allows one round per exploration at a time and at most
-`capacity.max_explorations` rounds at once, 0 by default. It checks the budget against the journal at each start.
+started or there is new advice, wording, an approved source or changed page text. Code allows one round per
+exploration at a time and at most `capacity.max_explorations` rounds at once, 0 by default. It checks the budget
+against the journal at each start.
 An exploration whose rounds have reached their bound, or whose rounds' recorded
 cost has reached its dollar bound, is spent, and starts no round until the operator raises the budget. A round that
 reported no cost still counts as a round, so the bound in rounds is the one that always holds. A round a guard
@@ -73,14 +74,16 @@ no redirect. Even a same-host target needs a fresh decision if new and eligible.
 
 Keep just the latest usable text in the private journal, up to 128 KiB after extracting HTML text. Record each
 attempt with times, before and after SHA-256 of the text and line counts on change. Failure leaves the last good
-copy intact. Only a changed copy brings work forward. A page enters the same rotation as a file called
-`page.txt`, with the same bounds and markings. No round sees an address as a tool it can call.
+copy intact. Only a changed copy brings work forward. A page enters the rotation as `page.txt`, under the same
+bounds. Changed pages go first and stay marked until a round receives their text. Attention counts changes
+and overdue daily checks without naming the pages. No round sees an address as a tool it can call.
 
 Before each round canopy copies each accepted local source,
 up to 400 files apiece, 512 KiB each and 16 MiB in all, into that directory, records what it copied by content,
 puts the copies' text into the round's message,
 marked as somebody else's, and removes them before the agent starts. One message holds 256 KiB of source text, so canopy
-gives a round whole files, those earlier rounds used least and then those that waited longest first, and names or counts
+gives a round whole files. After changed pages and files named in advice, those earlier rounds used least and
+then those that waited longest go first. Canopy names or counts
 for it every file it was not given: a cut never reads as the whole, and a source larger than one round is read over
 several. Rejected: a tool that returns the copies by name, a second tool for the agent to be steered through, until one
 round's text proves too little. What is not plain text, and what is past the bounds of the copy, is left out and

@@ -140,6 +140,7 @@ class Snapshot:
         dates: Files,
         given: Collection[tuple[str, str]],
         too_large: Collection[tuple[str, str]],
+        changed: Collection[str] = (),
     ) -> str:
         """Write it as the journal keeps a round's snapshot (`exploration_rounds.sources_json`).
 
@@ -155,6 +156,7 @@ class Snapshot:
             [
                 {
                     "name": s.name,
+                    **({"changed": True} if s.name in changed else {}),
                     "digest": s.digest,
                     "files": len(s.files),
                     "bytes": s.bytes,
