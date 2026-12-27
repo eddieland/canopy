@@ -44,7 +44,12 @@ def see(conn: sqlite3.Connection, config: Config, pr: str, sha: str, *, record: 
         return None
     at = db.format_time(now)
     stamp = review_runs.see_review_head(conn, pr, sha, at) if record else review_runs.review_head_seen_at(conn, pr, sha)
-    return _head(config, pr, sha, db.parse_time(stamp or at))
+    return head_at(config, pr, sha, db.parse_time(stamp or at))
+
+
+def head_at(config: Config, pr: str, sha: str, seen_at: datetime) -> Head:
+    """Return when the head seen at `seen_at` settles."""
+    return Head(pr, sha, seen_at, seen_at + timedelta(minutes=config.review.settle_minutes))
 
 
 def settling(conn: sqlite3.Connection, config: Config, now: datetime) -> list[Head]:
@@ -57,7 +62,7 @@ def settling(conn: sqlite3.Connection, config: Config, now: datetime) -> list[He
         return []
     since = db.format_time(now - timedelta(minutes=config.review.settle_minutes))
     rows = review_runs.review_heads_seen_after(conn, since)
-    return [_head(config, r.pr_url, r.sha, db.parse_time(r.seen_at)) for r in rows]
+    return [head_at(config, r.pr_url, r.sha, db.parse_time(r.seen_at)) for r in rows]
 
 
 def next_settle(conn: sqlite3.Connection, config: Config, now: datetime) -> datetime | None:
@@ -67,7 +72,3 @@ def next_settle(conn: sqlite3.Connection, config: Config, now: datetime) -> date
         The earliest settle time after `now`, or None if no head is settling.
     """
     return min((h.settles_at for h in settling(conn, config, now)), default=None)
-
-
-def _head(config: Config, pr: str, sha: str, seen_at: datetime) -> Head:
-    return Head(pr, sha, seen_at, seen_at + timedelta(minutes=config.review.settle_minutes))

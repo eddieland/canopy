@@ -13,7 +13,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -37,7 +37,7 @@ from canopy.core import (
     ticket_models,
 )
 from canopy.core import review_result as result
-from canopy.core.vocab import RecordedKind, ReviewRunStatus
+from canopy.core.vocab import OverrideKind, RecordedKind, ReviewRunStatus
 from canopy.infra import lock, logs, procs
 from canopy.infra.text import quoted
 from canopy.reviews import findings, grants, review_requests, settle
@@ -161,7 +161,7 @@ def holder(run_id: int) -> str:
     return pools.holder_for(f"{HOLDER_KEY}{run_id}")
 
 
-def due(ctx: Context, request: Request) -> list[Request]:
+def due(ctx: Context, request: Request, *, journal: ReviewJournal | None = None) -> list[Request]:
     """Return the reviews `request` starts now: one in each persona, or on each model, chosen for the PR still owed one.
 
     The operator chooses several personas for one of the loop's own PRs in `[personas] reviewers`, and for another PR
@@ -180,17 +180,25 @@ def due(ctx: Context, request: Request) -> list[Request]:
     since: str | None = None
     models: list[str] = []
     if request.ticket is not None:
-        chosen = personas.reviewers_of(ctx.conn, ctx.config, request.ticket)
+        chosen = (
+            personas.reviewers_of(ctx.conn, ctx.config, request.ticket)
+            if journal is None
+            else []
+            if request.ticket in journal.overrides
+            else list(ctx.config.personas.reviewers)
+        )
     else:
-        found = review_requests.open_request(ctx.conn, request.pr)
+        found = (
+            review_requests.open_request(ctx.conn, request.pr) if journal is None else journal.requests.get(request.pr)
+        )
         chosen: list[str] = review_requests.personas_of(ctx.conn, found.id) if found is not None else []
         models = review_requests.models_of(ctx.conn, found.id) if found is not None else []
         since = found.created_at if found is not None else None
-    if models:
-        return _due_on_models(ctx, request, chosen, models, since=since)
-    if not chosen:
+    if not chosen and not models:
         return [request]
-    runs = review_runs.review_runs_of(ctx.conn, request.pr)
+    runs = review_runs.review_runs_of(ctx.conn, request.pr) if journal is None else journal.runs.get(request.pr, ())
+    if models:
+        return _due_on_models(runs, request, chosen, models, since=since)
     owed = owed_by(runs, request.sha, chosen, since=since)
     if not owed:
         since_request = " or has since the request" if since is not None else ""
@@ -205,7 +213,7 @@ def due(ctx: Context, request: Request) -> list[Request]:
 
 
 def _due_on_models(
-    ctx: Context,
+    runs: Sequence[records.ReviewRun],
     request: Request,
     chosen: Sequence[str],
     models: Sequence[str],
@@ -220,7 +228,6 @@ def _due_on_models(
     Raises:
         Refusal: (`reviewed`) each model has had its review.
     """
-    runs = review_runs.review_runs_of(ctx.conn, request.pr)
     owed = models_owed_by(runs, request.sha, models, since=since)
     if not owed:
         raise Refusal(
@@ -307,6 +314,86 @@ def check(ctx: Context, *, tick_id: int, request: Request, reserved: Reserved = 
         _persona(ctx, request)
         _check_model(ctx, request)
         return repo
+
+
+@dataclass(frozen=True)
+class ReviewJournal:
+    """The journal facts shared by the first review ask for each observed PR in an overseer message."""
+
+    now: datetime
+    enabled: bool
+    runs: Mapping[str, Sequence[records.ReviewRun]]
+    grants: Mapping[str, int]
+    heads: Mapping[tuple[str, str], records.ReviewHead]
+    requests: Mapping[str, records.ReviewRequest]
+    overrides: AbstractSet[str]
+    units: AbstractSet[tuple[str, str, str]]
+    held: Sequence[records.RecordedRun]
+    running: Sequence[records.Run]
+    reviewing: Sequence[records.ReviewRun]
+    started_today: int
+    slot_runs: int
+
+
+def review_journal(
+    ctx: Context,
+    urls: Sequence[str],
+    *,
+    now: datetime,
+    asking_tick: int | None,
+) -> ReviewJournal:
+    """Read the review guards' journal facts in bulk, without recording a decision or starting a settle clock.
+
+    Returns:
+        A read-only view of the journal facts the review guards share.
+    """
+    conn = ctx.conn
+    requests = {r.pr_url: r for r in review_requests.open_requests(conn)}
+    granted: dict[str, int] = {}
+    for g in records.select(records.ReviewGrant).where_in("pr_url", urls).all(conn):
+        granted[g.pr_url] = granted.get(g.pr_url, 0) + g.runs
+    heads = records.select(records.ReviewHead).where_in("pr_url", urls).all(conn) if settle.on(ctx.config) else []
+    overrides = records.select(records.TicketOverride).where("agent = ? AND kind = ?", "reviewer", OverrideKind.PERSONA)
+    units = records.select(records.TicketUnit).where_in("pr_url", urls).all(conn)
+    return ReviewJournal(
+        now=now,
+        enabled=review_requests.reviews_on(conn, ctx.config),
+        runs=review_runs.review_runs_of_prs(conn, urls),
+        grants=granted,
+        heads={(h.pr_url, h.sha): h for h in heads},
+        requests=requests,
+        overrides=frozenset(r.ticket_key for r in overrides.all(conn)),
+        units=frozenset((u.ticket_key, u.repo, u.pr_url) for u in units if u.repo is not None and u.pr_url is not None),
+        held=recorded_runs.holding(conn, asking_tick=asking_tick),
+        running=db.running_runs(conn, "runs", held_tick=asking_tick),
+        reviewing=db.running_runs(conn, "review_runs", held_tick=asking_tick),
+        started_today=_started_today(conn, now),
+        slot_runs=_slot_runs(conn),
+    )
+
+
+def offer(
+    ctx: Context,
+    request: Request,
+    journal: ReviewJournal,
+    *,
+    reserved: Reserved,
+    planned: Collection[records.Decision] = (),
+) -> str:
+    """Return the first review ask's journal guard, or `owed` if it passes those guards.
+
+    The tool still checks the model and repeats the guards against the then-current journal.
+
+    Returns:
+        The review disposition shown to the overseer.
+    """
+    try:
+        first = due(ctx, request, journal=journal)[0]
+        _guard(ctx, first, planned=planned, dry_run=True, reserved=reserved, journal=journal)
+        _persona(ctx, first)
+    except Refusal as refusal:
+        return refusal.guard
+    return "owed"
 
 
 def room_for(ctx: Context, prs: Iterable[Iterable[Request]], *, planned: Collection[records.Decision] = ()) -> int:
@@ -786,6 +873,7 @@ def _guard(
     spawning: int | None = None,
     reserved: Reserved = UNRESERVED,
     asking_tick: int | None = None,
+    journal: ReviewJournal | None = None,
 ) -> str:
     """Refuse unless a review of `request` may start now. Returns the repository it leases in.
 
@@ -800,17 +888,18 @@ def _guard(
         Refusal: reviews are off, or one of the shape, repository, ownership, running, limit, and settle checks
             refused.
     """
-    if not review_requests.reviews_on(ctx.conn, ctx.config):
+    enabled = review_requests.reviews_on(ctx.conn, ctx.config) if journal is None else journal.enabled
+    if not enabled:
         raise Refusal(
             "reviews_off",
             "reviews are off: no [review] agent_prs or query and no open review request, or capacity.max_reviews is 0",
         )
     _check_shape(request)
     repo = check_repo(ctx, request.repo)
-    _check_ours(ctx, request, repo)
+    _check_ours(ctx, request, repo, journal=journal)
     planned_reviews, planned_runs = split_planned(planned or [])
-    held = recorded_runs.holding(ctx.conn, but=spawning, asking_tick=asking_tick)
-    _check_running(ctx, request, planned_reviews, planned_runs, held, asking_tick=asking_tick)
+    held = recorded_runs.holding(ctx.conn, but=spawning, asking_tick=asking_tick) if journal is None else journal.held
+    _check_running(ctx, request, planned_reviews, planned_runs, held, asking_tick=asking_tick, journal=journal)
     _check_limits(
         ctx,
         request,
@@ -820,6 +909,7 @@ def _guard(
         record=not dry_run,
         reserved=reserved,
         asking_tick=asking_tick,
+        journal=journal,
     )
     return repo
 
@@ -838,7 +928,7 @@ def split_planned(
     return reviews, runs
 
 
-def _check_ours(ctx: Context, request: Request, repo: str) -> None:
+def _check_ours(ctx: Context, request: Request, repo: str, *, journal: ReviewJournal | None) -> None:
     """`not_ours`: a review names a ticket only for the PR that ticket's unit in `repo` opened.
 
     The overseer's `ticket` is a claim; the unit's PR is the journal's record of what the loop opened, from the worker
@@ -847,7 +937,14 @@ def _check_ours(ctx: Context, request: Request, repo: str) -> None:
     Raises:
         Refusal: (`not_ours`) `ticket` names a ticket whose unit in `repo` has not opened the PR.
     """
-    if request.ticket is not None and not review_runs.is_unit_pr(ctx.conn, request.ticket, request.pr, repo=repo):
+    if request.ticket is None:
+        return
+    ours = (
+        review_runs.is_unit_pr(ctx.conn, request.ticket, request.pr, repo=repo)
+        if journal is None
+        else (request.ticket, repo, request.pr) in journal.units
+    )
+    if not ours:
         raise Refusal(
             "not_ours",
             f"{request.ticket}'s unit in {repo} did not open {request.pr}; ticket is only for the loop's own PR",
@@ -862,6 +959,7 @@ def _check_running(
     held: Iterable[records.RecordedRun],
     *,
     asking_tick: int | None,
+    journal: ReviewJournal | None,
 ) -> None:
     """`running`: a review of this PR, or a worker on its ticket, is running, or recorded to start (DESIGN §40).
 
@@ -870,12 +968,11 @@ def _check_running(
     """
     # Reviews in the personas, or on the models, chosen for the PR run side by side, each blocking only another in its
     # own persona or on its own model.
+    reviewing = (
+        db.running_runs(ctx.conn, "review_runs", held_tick=asking_tick) if journal is None else journal.reviewing
+    )
     running = next(
-        (
-            r
-            for r in db.running_runs(ctx.conn, "review_runs", held_tick=asking_tick)
-            if r.pr_url == request.pr and _blocks(request, r.persona, r.model)
-        ),
+        (r for r in reviewing if r.pr_url == request.pr and _blocks(request, r.persona, r.model)),
         None,
     )
     if running is not None:
@@ -897,12 +994,13 @@ def _check_running(
         raise Refusal("running", "this dry run already reviewed this PR")
     if request.ticket is None:
         return
-    worker = next(
-        (r for r in db.running_runs(ctx.conn, "runs", held_tick=asking_tick) if r.ticket_key == request.ticket),
-        None,
-    )
+    workers = db.running_runs(ctx.conn, "runs", held_tick=asking_tick) if journal is None else journal.running
     recorded = any(r.kind is RecordedKind.DISPATCH and r.ticket_key == request.ticket for r in held)
-    if worker is not None or recorded or any(d.ticket_key == request.ticket for d in planned_runs):
+    if (
+        recorded
+        or any(r.ticket_key == request.ticket for r in workers)
+        or any(d.ticket_key == request.ticket for d in planned_runs)
+    ):
         # A review must not race the push it is meant to judge.
         raise Refusal("running", f"a worker run for {request.ticket} is running; review its PR once it ends")
 
@@ -939,6 +1037,7 @@ def _check_limits(
     record: bool,
     reserved: Reserved,
     asking_tick: int | None,
+    journal: ReviewJournal | None,
 ) -> None:
     """`reviewed`, `review_limit`, and `settling`, then `check_room`'s, in that order.
 
@@ -950,7 +1049,7 @@ def _check_limits(
             their capacity, or the review would take what `reserved` holds.
     """
     cfg = ctx.config
-    runs = review_runs.review_runs_of(ctx.conn, request.pr)
+    runs = review_runs.review_runs_of(ctx.conn, request.pr) if journal is None else journal.runs.get(request.pr, ())
     done = next(
         (
             r
@@ -972,16 +1071,20 @@ def _check_limits(
             + (f" per persona, and it was in {request.persona}" if request.persona is not None else "")
             + (f" per model, and it was on {request.model}" if request.model is not None else ""),
         )
-    limit = grants.limit(ctx.conn, cfg, request.pr)
+    limit = (
+        grants.limit(ctx.conn, cfg, request.pr)
+        if journal is None
+        else (cfg.policy.max_reviews_per_pr + journal.grants.get(request.pr, 0))
+    )
     # A recorded review of the PR counts against its limit, as one that started does.
     reviewed = len(runs) + sum(r.kind is RecordedKind.REVIEW and r.pr_url == request.pr for r in held)
     if reviewed >= limit:
         raise Refusal("review_limit", f"this PR has had {reviewed} review runs and the limit is {limit}")
-    _check_settled(ctx, request, record=record, now=datetime.now(UTC))
-    check_room(ctx, planned_reviews, planned_runs, held, reserved=reserved, asking_tick=asking_tick)
+    _check_settled(ctx, request, record=record, journal=journal)
+    check_room(ctx, planned_reviews, planned_runs, held, reserved=reserved, asking_tick=asking_tick, journal=journal)
 
 
-def _check_settled(ctx: Context, request: Request, *, record: bool, now: datetime) -> None:
+def _check_settled(ctx: Context, request: Request, *, record: bool, journal: ReviewJournal | None) -> None:
     """`settling`: the commit must have been the PR's head, as the overseer saw it, for `review.settle_minutes`.
 
     A PR the operator asked to have reviewed (`canopy start URL --review`) does not wait: the ask is for a review now.
@@ -989,9 +1092,17 @@ def _check_settled(ctx: Context, request: Request, *, record: bool, now: datetim
     Raises:
         Refusal: (`settling`) the commit was first seen less than the settle time ago, or is first seen now.
     """
-    if _purpose(ctx.conn, request) == REQUEST:
-        return
-    head = settle.see(ctx.conn, ctx.config, request.pr, request.sha, record=record, now=now)
+    if journal is None:
+        if _purpose(ctx.conn, request) == REQUEST:
+            return
+        now = datetime.now(UTC)
+        head = settle.see(ctx.conn, ctx.config, request.pr, request.sha, record=record, now=now)
+    else:
+        if not settle.on(ctx.config) or (request.ticket is None and request.pr in journal.requests):
+            return
+        now = journal.now
+        seen = journal.heads.get((request.pr, request.sha))
+        head = settle.head_at(ctx.config, request.pr, request.sha, db.parse_time(seen.seen_at) if seen else now)
     if head is None or head.settles_at <= now:
         return
     seen_at = db.format_time(head.seen_at)
@@ -1011,6 +1122,7 @@ def check_room(
     *,
     reserved: Reserved = UNRESERVED,
     asking_tick: int | None = None,
+    journal: ReviewJournal | None = None,
 ) -> None:
     """`daily_limit`, `review_capacity`, `capacity`, and `reserved`, in that order: what holds a review and a revision.
 
@@ -1022,31 +1134,36 @@ def check_room(
             together fill their capacity, or this one would leave fewer of either free than `reserved` holds.
     """
     cfg = ctx.config
-    since = db.format_time(datetime.now(UTC) - _DAY)
     held_reviews = sum(r.kind in recorded_runs.HOLDS_REVIEW for r in held)
-    today = len(review_runs.review_runs_since(ctx.conn, since, revisions=True)) + len(planned_reviews) + held_reviews
+    started = _started_today(ctx.conn, datetime.now(UTC)) if journal is None else journal.started_today
+    today = started + len(planned_reviews) + held_reviews
     if today >= cfg.capacity.max_reviews_per_day:
         per_day = cfg.capacity.max_reviews_per_day
         raise Refusal("daily_limit", f"{today} review runs started in the last 24 hours; the limit is {per_day}")
-    busy_reviews = (
-        len(db.running_runs(ctx.conn, "review_runs", held_tick=asking_tick)) + len(planned_reviews) + held_reviews
+    reviewing = (
+        db.running_runs(ctx.conn, "review_runs", held_tick=asking_tick) if journal is None else journal.reviewing
     )
+    busy_reviews = len(reviewing) + len(planned_reviews) + held_reviews
     if busy_reviews >= cfg.capacity.max_reviews:
         raise Refusal("review_capacity", f"{busy_reviews} of {cfg.capacity.max_reviews} review runs are running")
     # A task's run holds a slot too (DESIGN §36), and an epic's plan run one per repository it names (§43).
-    slot_runs = len(db.running_runs(ctx.conn, "task_runs")) + len(db.running_runs(ctx.conn, "epic_runs"))
+    slot_runs = _slot_runs(ctx.conn) if journal is None else journal.slot_runs
+    workers = db.running_runs(ctx.conn, "runs", held_tick=asking_tick) if journal is None else journal.running
     held_runs = sum(r.kind is RecordedKind.DISPATCH for r in held)
-    busy = (
-        len(db.running_runs(ctx.conn, "runs", held_tick=asking_tick))
-        + busy_reviews
-        + slot_runs
-        + len(planned_runs)
-        + held_runs
-    )
+    busy = len(workers) + busy_reviews + slot_runs + len(planned_runs) + held_runs
     if busy >= cfg.capacity.max_workers:
         raise Refusal("capacity", f"{busy} of {cfg.capacity.max_workers} workers, reviews, and tasks are running")
     _check_reserved(busy_reviews, cfg.capacity.max_reviews, reserved.reviews, "review runs")
     _check_reserved(busy, cfg.capacity.max_workers, reserved.workers, "workers")
+
+
+def _started_today(conn: sqlite3.Connection, now: datetime) -> int:
+    since = db.format_time(now - _DAY)
+    return len(review_runs.review_runs_since(conn, since, revisions=True))
+
+
+def _slot_runs(conn: sqlite3.Connection) -> int:
+    return len(db.running_runs(conn, "task_runs")) + len(db.running_runs(conn, "epic_runs"))
 
 
 def _check_reserved(busy: int, most: int, reserved: int, what: str) -> None:

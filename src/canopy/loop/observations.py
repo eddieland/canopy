@@ -34,14 +34,12 @@ from canopy.core.vocab import CheckStatus, Phase, ReviewItem, ReviewState, Sourc
 from canopy.core.workspace import CheckRole, CheckRules
 from canopy.loop import attention, harness_items, harness_reviews, phases
 from canopy.reviews import review_requests
-from canopy.runs import artifact_authority, drafts
 
 if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Set as AbstractSet
 
     from canopy.core.context import Context
-    from canopy.reviews.view import ReviewsSection
 
 #: How many new items a subject shows, oldest first, before the rest are counted: a ticket's comments, and a unit's
 #: reviews and review comments together. The rest stay new, so a later tick shows them. Chosen conservatively, for the
@@ -179,6 +177,8 @@ class ReviewPrObservation(TypedDict):
     observed_at: NotRequired[str]
     pr: NotRequired[PrObservation]
     checks: NotRequired[ChecksState]
+    head_review: NotRequired[str]
+    settles_at: NotRequired[str]
 
 
 class PrObservation(TypedDict):
@@ -299,69 +299,7 @@ def section(
     return found
 
 
-def reopen_review_feedback(ctx: Context, reviews: ReviewsSection) -> None:
-    """Leave an old review refusal out once the ticket has new feedback or an operator reply."""
-    for pr in reviews["prs"]:
-        at, key, url = pr.get("refused_at"), pr["ticket"], pr["url"]
-        if at is None or key is None:
-            continue
-        if _reply_after(ctx, key, at) or _feedback_after(ctx, url, at):
-            pr.pop("refused_at")
-
-
-def _reply_after(ctx: Context, key: str, at: str) -> bool:
-    after = db.forgotten_message_id(ctx.conn, key)
-    replies = conversation.operator_messages_after(ctx.conn, key, after)
-    if any(m.at > at and conversation.answers_questions(m) for m in replies):
-        return True
-    authors = frozenset(ctx.config.artifacts.authorized_authors)
-    if any(m.at > at for m in artifact_authority.authorized(ctx.conn, key, authors, after=after)):
-        return True
-    repliers = set(ctx.config.trust.authorized_repliers)
-    if not repliers:
-        return False
-    numbered = sql.select("number").from_("item_numbers").where("subject = ? AND numbered_at > ?", key, at)
-    return (
-        records.select(records.ObservedComment)
-        .where("ticket = ? AND source = 'tracker' AND NOT ignored AND number IN ({})", key, numbered)
-        .where_in("author", sorted(repliers))
-        .exists(ctx.conn)
-    )
-
-
-def _feedback_after(ctx: Context, url: str, at: str) -> bool:
-    numbered = (
-        sql.select("number")
-        .from_("item_numbers")
-        .where("subject = ? AND numbered_at > ?", url, at)
-        .where(
-            "number NOT IN ({})",
-            sql.select("number").from_("passed_reviews").where("pr_url = ? AND reason = 'optional'", url),
-        )
-    )
-    newer = records.select(records.ObservedReview).where("pr_url = ? AND number IN ({})", url, numbered).all(ctx.conn)
-    if not newer:
-        return False
-    pr = records.select(records.ObservedPr).where("url = ?", url).one(ctx.conn)
-    author = ((pr.author or "") if pr is not None else "").lower()
-    trust = ctx.config.trust
-    sent = drafts.sent_by_pr(ctx.conn, [url])
-    return any(
-        not r.ignored
-        and not r.resolved
-        and phases.is_feedback(r)
-        and (not author or (r.author or "").lower() != author)
-        and not conversation.worker_marked(r.body, trust.comment_prefix, trust.comment_suffix)
-        and not drafts.was_sent(r, sent)
-        for r in newer
-    )
-
-
-def rendered(
-    found: ObservationsState,
-    titles: Mapping[str, str | None] | None = None,
-    reviewed: AbstractSet[str] = frozenset(),
-) -> dict[str, object]:
+def rendered(found: ObservationsState, titles: Mapping[str, str | None] | None = None) -> dict[str, object]:
     """`found` as the state block renders it: without the PR URLs and the titles the block says already.
 
     A unit's PR is the `pr_url` of its unit in `tickets`, and a PR a review asks about has its `url` beside its `pr`.
@@ -373,7 +311,7 @@ def rendered(
         A copy of `found` without those URLs and titles.
     """
     listed = titles or {}
-    tickets = [_said_once(t, listed, reviewed) for t in found["tickets"]]
+    tickets = [_said_once(t, listed) for t in found["tickets"]]
     shown: dict[str, object] = {**found, "tickets": tickets}
     if "review_prs" in found:
         shown["review_prs"] = [_without_url(p) for p in found["review_prs"]]
@@ -832,22 +770,10 @@ def _pr(url: str, pr: records.ObservedPr) -> PrObservation:
     }
 
 
-def _said_once(
-    ticket: TicketObservation,
-    titles: Mapping[str, str | None],
-    reviewed: AbstractSet[str],
-) -> dict[str, object]:
+def _said_once(ticket: TicketObservation, titles: Mapping[str, str | None]) -> dict[str, object]:
     shown: dict[str, object] = dict(ticket)
     if "units" in ticket:
-        units = []
-        for unit in ticket["units"]:
-            entry = _without_url(unit)
-            derived = unit.get("derived", [])
-            pr = unit.get("pr")
-            if Phase.REVIEW_PENDING in derived or (pr is not None and pr["url"] in reviewed):
-                entry["derived"] = [row for row in derived if row != Phase.GREEN_UNREVIEWED]
-            units.append(entry)
-        shown["units"] = units
+        shown["units"] = [_without_url(u) for u in ticket["units"]]
     key = ticket["key"]
     if "title" in ticket and key in titles and ticket["title"] == titles[key]:
         del shown["title"]

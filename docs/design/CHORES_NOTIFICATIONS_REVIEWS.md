@@ -282,11 +282,10 @@ past the per-PR limit and grants (§22), the daily limit, review capacity, or `m
 dry run checks the same (D036). With `review.settle_minutes`, a head is reviewed only once it has been the PR's head
 that long, so a PR pushed to often is reviewed once it goes quiet.
 
-The state block carries review limits, running reviews, open requests, settling heads, and each PR's review state,
-however long ago its review ran. A reviewed head has one disposition with any findings still relevant. A `reviewed`
-refusal records the exact head and reason, and later ticks show it until a new head, actionable feedback, or an
-operator reply. An operator review request remains its own authorization. With `agent_prs` on, §7 puts
-`review_pending` and `review_findings`
+The state block carries review limits, running reviews, open requests, settling heads, and the latest review of each PR
+the overseer may act on, however long ago it ran. For each ticket's observed head, and for reviews without a ticket, it
+shows whether a review is owed, done, or held by a guard, using the same journal checks as the review tool.
+With `agent_prs` on, §7 puts `review_pending` and `review_findings`
 (D089) before `green_unreviewed`, which a clean review or a PR at its limit moves on to; a review never counts toward
 `changes_requested`. A `resume` carries only its ticket's own findings neither dismissed nor held, each persona's under
 `[personas] reviewers` (§31), and a prompt override that drops them fails to render. Other PRs the overseer only

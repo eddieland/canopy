@@ -745,14 +745,15 @@ def test_the_state_block_says_a_reviewed_head_is_owed_no_review_until_a_new_head
     scenario.review(reviews(sha, ticket="PROJ-1"), reviewer=reviewer_reports(CLEAN))
     scenario.tick(*waits("PROJ-1"), dry_run=True)
     [pr] = scenario.state()["reviews"]["prs"]
-    assert pr["head_review"] == "Head reviewed clean."
+    assert (pr["latest"]["sha"], pr["latest"]["verdict"]) == (sha, "clean")
+    assert scenario.ticket_state()["units"][0]["head_review"] == "reviewed"
     assert [a for a, _ in scenario.refuses(reviews(sha, ticket="PROJ-1"))] == ["refused:reviewed"]
     # A push is a new head, owed its review again.
     github_state.write_text(json.dumps({"prs": {PR: {"pr": {"head_sha": "b" * 40} | conflicts}}}))
     scenario.tick(*waits("PROJ-1"), dry_run=True)
     [pr] = scenario.state()["reviews"]["prs"]
     assert pr["latest"]["sha"] == sha
-    assert "head_review" not in pr
+    assert scenario.ticket_state()["units"][0]["head_review"] == "owed"
 
 
 def test_attention_about_a_pr_without_a_ticket(reviewing: CanopyEnv, scenario: Scenario) -> None:
@@ -1776,14 +1777,14 @@ def test_a_commit_waits_on_each_reviewer_and_counts_each_review_against_the_limi
     assert actions == ["refused:review_capacity", "dispatch:review"]
     scenario.tick(dry_run=True, code=1)
     [pr] = scenario.state()["reviews"]["prs"]
-    assert (pr["latest"]["run_id"], pr["owed"]) == (first.id, ["explainer"])
+    assert pr["latest"]["run_id"] == first.id
+    assert scenario.ticket_state()["units"][0]["head_review"] == "owed"
     second = scenario.review(reviews(sha, ticket="PROJ-1"), reviewer=reviewer_reports(FINDINGS))
     assert second.row.persona == "explainer"
     # Reviewed in each: the commit's reviews read as one, their findings together, at the number the last took.
     scenario.tick(dry_run=True, code=1)
     [pr] = scenario.state()["reviews"]["prs"]
     assert "owed" not in pr
-    assert pr["head_review"] == "Head reviewed, findings held for the operator."
     assert (pr["latest"]["run_id"], pr["latest"]["verdict"]) == (second.id, "findings")
     assert pr["latest"]["findings"] == ["retry never stops", "retry never stops"]
     assert pr["latest"]["number"] == max(first.row.number or 0, second.row.number or 0)

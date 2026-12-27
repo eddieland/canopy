@@ -33,7 +33,7 @@ AFFINITY: Final[dict[str, frozenset[object]]] = {
 }
 PR: Final = "https://github.com/acme/api/pull/7"
 DECISION_COLUMNS: Final = (
-    "id, tick_id, ticket_key, action, rationale, created_at, repo, chore, pr, decider, kept, item, kind, review_head"
+    "id, tick_id, ticket_key, action, rationale, created_at, repo, chore, pr, decider, kept, item, kind"
 )
 
 
@@ -348,10 +348,7 @@ def test_a_value_is_not_read_as_a_type_or_none(conn: sqlite3.Connection) -> None
     [
         (
             "SELECT id, tick_id FROM decisions",
-            (
-                "missing action, chore, created_at, decider, item, kept, kind, pr, rationale, repo, "
-                "review_head, ticket_key"
-            ),
+            "missing action, chore, created_at, decider, item, kept, kind, pr, rationale, repo, ticket_key",
         ),
         (f"SELECT {DECISION_COLUMNS}, 1 AS extra FROM decisions", "no field for extra"),  # noqa: S608
         (f"SELECT {DECISION_COLUMNS}, id FROM decisions", "a column is repeated"),  # noqa: S608

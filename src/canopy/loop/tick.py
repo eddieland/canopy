@@ -376,15 +376,14 @@ def _render(
     observed = observations.section(ctx, tick_id, now, tickets, decided=decided)
     # The PRs the overseer may ask to review: its tickets', and those `review_prs` names (DESIGN §21).
     ours = [u.pr_url for t in tickets for u in units.get(t.key, []) if u.pr_url is not None]
+    taken = harness_reviews.taken(ctx.conn, tick_id)
     reviews = review_view.state_section(
         ctx.conn,
         ctx.config,
         now,
-        taken=harness_reviews.taken(ctx.conn, tick_id),
+        taken=taken,
         acted_on=[*ours, *(p["url"] for p in observed.get("review_prs", []))],
     )
-    if reviews is not None:
-        observations.reopen_review_feedback(ctx, reviews)
     built = state.build(
         ctx.config,
         ctx.repo_root,
@@ -425,6 +424,10 @@ def _render(
         observations=observed,
         numbered=item_numbers.named(ctx.conn, [c for c in cursors if c is not None]),
     )
+    display = built
+    if reviews is not None:
+        reserved = harness_dispatches.reserved_for_rank(ctx, tick_id, harness_dispatches.Rank.REVIEW)
+        display = state.review_offers(ctx, built, now=now, reserved=reserved, taken=taken)
     owed = duties.owed(
         ctx.conn,
         tick_id,
@@ -442,7 +445,7 @@ def _render(
         open_items=len(attention.current(ctx.conn)),
     )
     left = _left(ctx.conn, tick_id, owed, reviews)
-    return _Rendered(state.render(built), built, owed, left, title, observations.shown_bodies(observed))
+    return _Rendered(state.render(display), built, display, owed, left, title, observations.shown_bodies(observed))
 
 
 @dataclass(frozen=True)
@@ -451,8 +454,10 @@ class _Rendered:
 
     #: The `## State` section, the overseer's whole message.
     block: str
-    #: The block's JSON before it was rendered, which a tick that runs the overseer once per subject cuts (§40).
+    #: The block's journal facts, for the harness's subject ordering and carried waits.
     state: state.OverseerState
+    #: What the overseer sees, including each review's offer, cut to its subject when it runs per subject (§40).
+    display: state.OverseerState
     #: What the overseer owes this tick (DESIGN §6 step 5).
     owed: duties.Duties
     #: What the block leaves the overseer to judge, a phrase each; with none, the tick runs no overseer (DESIGN §39).
@@ -1600,7 +1605,7 @@ def _subject_part(rendered: _Rendered, subject: subjects.Subject, left: state.Ca
         Its `## Subject` section.
     """
     return state.subject_block(
-        rendered.state,
+        rendered.display,
         name=subject.name,
         ticket=subject.ticket,
         prs=subject.prs,

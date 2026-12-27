@@ -236,7 +236,7 @@ def reserved(ctx: Context, tick_id: int, kind: RunKind, reasons: Iterable[Resume
     Returns:
         How many, to leave free.
     """
-    return _holding(ctx, tick_id, rank_of(kind, reasons)).workers
+    return reserved_for_rank(ctx, tick_id, rank_of(kind, reasons)).workers
 
 
 def reserved_for_review(ctx: Context, tick_id: int, pr_url: str, ticket: str | None) -> review_start.Reserved:
@@ -248,7 +248,7 @@ def reserved_for_review(ctx: Context, tick_id: int, pr_url: str, ticket: str | N
     Returns:
         The workers, and of them the review runs, to leave free.
     """
-    return _holding(ctx, tick_id, review_rank(ctx.conn, pr_url, ticket))
+    return reserved_for_rank(ctx, tick_id, review_rank(ctx.conn, pr_url, ticket))
 
 
 def review_rank(conn: sqlite3.Connection, pr_url: str, ticket: str | None) -> Rank:
@@ -426,7 +426,7 @@ def _cursors(ctx: Context, tick_id: int, run: TicketRun) -> dict[str, str]:
     return found
 
 
-def _holding(ctx: Context, tick_id: int, rank: Rank) -> review_start.Reserved:
+def reserved_for_rank(ctx: Context, tick_id: int, rank: Rank) -> review_start.Reserved:
     """What the harness's runs and reviews to come in tick `tick_id` ranked above `rank` hold.
 
     Returns:

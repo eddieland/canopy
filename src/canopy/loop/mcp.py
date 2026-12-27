@@ -180,9 +180,9 @@ TOOLS: Final = (
     ),
     tool(
         "review-run",
-        "Record a review owed at the observed head: `review_pending` with its ticket, an eligible query match, or "
-        "an open operator review request. Skip `head_review` unless the operator requested a review. Use the full "
-        f"head SHA. {_STARTS_LATER} A PR given several personas gets a review in each still owed one. Returns each "
+        "Record a review of a PR at its head commit by canopy's reviewer: one of the loop's own PRs, named with its "
+        "ticket, or one the review query found or the operator asked for. Name the full head sha you read on the PR "
+        f"just now. {_STARTS_LATER} A PR given several personas gets a review in each still owed one. Returns each "
         f"review run recorded, and any persona a guard held off for a later tick. {_REFUSED}",
         review_tools.ReviewRun,
         review_tools.ReviewsStarted,

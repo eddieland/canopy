@@ -170,8 +170,6 @@ class Decision(Row):
     #: The kind of run a refused dispatch asked for; None on any other decision, and on a refusal from before canopy
     #: recorded it.
     kind: RunKind | None
-    #: The exact head an overseer's request to review was refused `reviewed` for, when recorded.
-    review_head: str | None = None
 
 
 @dataclass(frozen=True)
