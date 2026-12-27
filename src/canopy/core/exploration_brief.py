@@ -283,8 +283,10 @@ def size(brief: Brief) -> int:
     return len(render(brief))
 
 
-def render(brief: Brief) -> str:
-    """Render `brief` as the Markdown the operator reads, the same text for the same brief.
+def render(brief: Brief, *, ages: Mapping[tuple[str, str], int] | None = None) -> str:
+    """Render `brief` as Markdown, adding claim numbers and file ages only for display.
+
+    The brief's size and pruning rules use the undated rendering so the passage of time changes neither.
 
     The headings, the labels, the lists, and each `(source: path)` are canopy's; everything else is the model's text,
     shown as text, so it makes no heading, code block, quote, table, link, image, or tag of its own, and hides no
@@ -302,7 +304,10 @@ def render(brief: Brief) -> str:
         _prose(brief.thinking) or "Nothing yet.",
         _leading(brief),
         "## Candidates",
-        *([part for candidate in brief.candidates for part in _candidate(candidate)] or ["None yet."]),
+        *(
+            [part for n, candidate in enumerate(brief.candidates, 1) for part in _candidate(candidate, n, ages)]
+            or ["None yet."]
+        ),
         "## Open questions",
         "\n".join(f"- {_shown(question.text, opens=True)}" for question in brief.open_questions) or "None.",
         "## Dead ends",
@@ -524,19 +529,25 @@ def _title(candidates: Mapping[str, Candidate], key: str | None) -> str | None:
     return found.title if found is not None else None
 
 
-def _candidate(candidate: Candidate) -> list[str]:
+def _candidate(candidate: Candidate, number: int, ages: Mapping[tuple[str, str], int] | None) -> list[str]:
+    label = f"Claim {number}. " if ages else ""
     return [
-        f"### {_shown(candidate.title)} (`{_shown(candidate.key)}`)",
+        f"### {label}{_shown(candidate.title)} (`{_shown(candidate.key)}`)",
         _shown(candidate.claim, opens=True),
-        *_evidence("For", candidate.supports),
-        *_evidence("Against", candidate.against),
+        *_evidence("For", candidate.supports, ages),
+        *_evidence("Against", candidate.against, ages),
     ]
 
 
-def _evidence(label: str, evidence: Sequence[Evidence]) -> list[str]:
+def _evidence(label: str, evidence: Sequence[Evidence], ages: Mapping[tuple[str, str], int] | None) -> list[str]:
     if not evidence:
         return [f"{label}: nothing yet."]
-    listed = "\n".join(f"- {_shown(e.text, opens=True)} ({_shown(e.source)}: {_shown(e.path)})" for e in evidence)
+    lines: list[str] = []
+    for e in evidence:
+        days = ages.get((e.source, e.path)) if ages is not None else None
+        age = f", {days}d old" if days is not None else ""
+        lines.append(f"- {_shown(e.text, opens=True)} ({_shown(e.source)}: {_shown(e.path)}{age})")
+    listed = "\n".join(lines)
     return [f"{label}:", listed]
 
 

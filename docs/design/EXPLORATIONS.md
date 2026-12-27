@@ -57,6 +57,12 @@ round's text proves too little. What is not plain text, and what is past the bou
 counted. A source that cannot be read is named to the round and shown with the exploration; when none can, no run starts
 and the exploration is stuck. The agent never chooses what is copied.
 
+canopy counts UTC days from the first round that saw these bytes at this source and path, even if the file had to
+wait its turn. A copy or checkout can reset the modification date, so canopy shows it for context only. An exact
+first line `Fetched: YYYY-MM-DD` can move the date earlier. The round gets today and each file's age, and puts a
+claim the leading idea rests on in open questions if its support is old. A citation shows the age today of the
+last read by that version. A source shows its oldest file in the latest copy.
+
 Each round takes one step of its own choosing, the most valuable it sees, and says which and why, on a prompt of
 canopy's own that sets the operator's words apart from everything else, which is data.
 
@@ -104,12 +110,15 @@ and one the operator stopped stays stopped.
 
 ### Speaking up
 
-An exploration reaches the operator through the attention list (§14), keyed `exploration:N`, in three cases:
-`exploration_changed`, when the brief's leading idea or its confidence differs from the version the operator last
-read; `exploration_stuck`; and `exploration_ended`, when a round concluded or the budget is spent. Each names the
-exploration and what canopy counted, never its question or a round's words. The first and the last go once the
-operator has read the brief's newest version, a mark only the operator writes; a stuck one stays until they reply
-or stop it. A round that only reads, refines, or prunes raises nothing.
+The attention list (§14) carries an exploration's news under `exploration:N`. A change of leading idea or
+confidence since the version last read raises `exploration_changed`. A conclusion or spent budget raises
+`exploration_ended`. Reading the newest version clears either. Only the operator can mark it read.
+An `exploration_stuck` item stays until they reply or stop it. No item quotes the question, a round or a file.
+
+For an open or stuck exploration the operator can set a limit per source. Past it, one `exploration_source_stale`
+item names the source and its age and numbers the current claims citing it, leading idea first. It stays until a
+round sees no file over the limit. The operator can put it off for this copy or remove the limit. No reminder
+starts a round or renews a source.
 
 What is new since the operator last read is a digest canopy builds in code from the versions between. No model
 writes it (D035), and no round decides whether to speak.

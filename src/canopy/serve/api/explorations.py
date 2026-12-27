@@ -57,7 +57,7 @@ def listed(backend: BackendDep) -> ExplorationList:
 def exploration(exploration_id: ExplorationId, backend: BackendDep) -> ExplorationDetail:
     """One exploration: what `canopy show exploration:N` prints, with its brief, its versions, and its rounds."""
     with backend.open() as ctx:
-        found = exploration_views.exploration_detail(ctx, exploration_id)
+        found = exploration_views.exploration_detail(ctx, exploration_id, backend.clock())
     if found is None:
         raise HTTPException(status_code=404, detail=f"canopy has no exploration:{exploration_id}")
     return found
@@ -72,7 +72,7 @@ def exploration(exploration_id: ExplorationId, backend: BackendDep) -> Explorati
 def brief(exploration_id: ExplorationId, version: BriefVersion, backend: BackendDep) -> ExplorationBrief:
     """One version of the brief, as `canopy exploration brief --version N` prints it; reading it marks nothing."""
     with backend.open() as ctx:
-        found = exploration_views.exploration_brief_at(ctx, exploration_id, version)
+        found = exploration_views.exploration_brief_at(ctx, exploration_id, version, backend.clock())
     if found is None:
         raise HTTPException(
             status_code=404,

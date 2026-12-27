@@ -80,7 +80,7 @@ class Item:
     finding: bool = False
     #: Whether it is about a PR whose latest reviewed commit has a `high` review, or that PR's ticket (DESIGN §21).
     high: bool = False
-    #: A rate-limit episode's journal id, when the item reports a connector hold.
+    #: The journal id of a rate-limit episode or an exploration's per-source reminder, when present.
     episode: int | None = None
 
     @property

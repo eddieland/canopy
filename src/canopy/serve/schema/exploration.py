@@ -85,6 +85,8 @@ class ExplorationSource(Model):
     """What a round cites it by."""
     path: str
     """Where it is on the operator's machine."""
+    age: str | None = None
+    """The oldest file's age in UTC days, its dates and any reminder, as shown by the CLI."""
     files: int | None = None
     """How many files the newest round's copy of it held; None while no round has copied it."""
     left_out: int | None = None
@@ -107,7 +109,7 @@ class ExplorationBrief(Model):
     markdown: str
     """The brief as Markdown, rendered by canopy from the structure it checked, so no text of it is markup."""
     size: int
-    """Its characters as rendered."""
+    """Its characters as counted for the size limit, before adding claim numbers and ages."""
     max_size: int
     """The most characters a brief may hold."""
 
@@ -138,7 +140,7 @@ class ExplorationVersion(Model):
     confidence: ExplorationConfidence
     """How sure it said it was of that idea."""
     size: int
-    """Its characters as rendered."""
+    """Its characters as counted for the size limit, before adding claim numbers and ages."""
 
 
 class ExplorationRound(Model):

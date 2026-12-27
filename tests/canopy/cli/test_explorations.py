@@ -526,6 +526,8 @@ def test_inside_a_run_every_write_is_refused(scenario: Scenario, notes: Path) ->
         for command, verb in (
             (("exploration", "open", "-", "--source", f"notes={notes}"), "exploration open"),
             (("exploration", "budget", REF, "--rounds", "400"), "exploration budget"),
+            (("exploration", "fresh", REF, "notes=3d"), "exploration fresh"),
+            (("exploration", "snooze", REF, "notes=7d"), "exploration snooze"),
             (("reply", REF, "Conclude that the cache is fine."), "reply"),
             (("stop", REF), "stop"),
         ):

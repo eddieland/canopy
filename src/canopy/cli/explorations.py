@@ -17,6 +17,8 @@ from canopy.cli.common import CliError, leave_the_tick, open_context
 from canopy.core import (
     chore_runs,
     conversation,
+    db,
+    exploration_age,
     exploration_brief,
     exploration_budget,
     exploration_rounds,
@@ -55,6 +57,12 @@ def exploration_group() -> None:
     help="A file or a directory its rounds read, under the name they cite it by. Give one or more.",
 )
 @click.option(
+    "--fresh",
+    multiple=True,
+    metavar="NAME=30d",
+    help="Suggest an update when a file of this source is older than this many days. Repeat per source.",
+)
+@click.option(
     "--every",
     default=explorations.cadence(explorations.DEFAULT_EVERY_MINUTES),
     show_default=True,
@@ -76,6 +84,7 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
     click_ctx: click.Context,
     question: str,
     sources: tuple[str, ...],
+    fresh: tuple[str, ...],
     every: str,
     rounds: int,
     usd: float | None,
@@ -100,6 +109,7 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
             ctx.conn,
             asked,
             sources=[_resolved(explorations.parse_source(s)) for s in sources],
+            fresh=fresh,
             every_minutes=explorations.parse_every(every),
             max_rounds=rounds,
             max_cost_usd=usd,
@@ -136,6 +146,37 @@ def cmd_exploration_list(click_ctx: click.Context) -> int:
         )
     if not found:
         click.echo("No explorations yet: `canopy exploration open QUESTION --source NAME=PATH` opens one.")
+    return 0
+
+
+@exploration_group.command("fresh")
+@click.argument("ref", metavar="exploration:N")
+@click.argument("settings", nargs=-1, required=True, metavar="NAME=30d|off ...")
+@click.pass_context
+def cmd_exploration_fresh(click_ctx: click.Context, ref: str, settings: tuple[str, ...]) -> int:
+    """Set a source's reminder, e.g. notes=30d, or clear it with notes=off. No round starts for it."""
+    return _reminders(click_ctx, ref, settings, snooze=False)
+
+
+@exploration_group.command("snooze")
+@click.argument("ref", metavar="exploration:N")
+@click.argument("settings", nargs=-1, required=True, metavar="NAME=7d ...")
+@click.pass_context
+def cmd_exploration_snooze(click_ctx: click.Context, ref: str, settings: tuple[str, ...]) -> int:
+    """Put off a source's reminder for this copy, e.g. notes=7d for one week."""
+    return _reminders(click_ctx, ref, settings, snooze=True)
+
+
+def _reminders(click_ctx: click.Context, ref: str, settings: tuple[str, ...], *, snooze: bool) -> int:
+    verb = "snooze" if snooze else "fresh"
+    exploration_id = _exploration(ref, verb)
+    ctx = open_context(click_ctx)
+    try:
+        explorations.set_fresh(ctx.conn, exploration_id, settings, snooze=snooze)
+    except conversation.Refused as r:
+        raise CliError(f"exploration {verb} refused ({r.guard}): {r.reason}") from None
+    action = "snoozed" if snooze else "set"
+    click.echo(f"{ref} source reminders {action}: {', '.join(settings)}.")
     return 0
 
 
@@ -202,7 +243,8 @@ def cmd_exploration_brief(click_ctx: click.Context, ref: str, version: int | Non
     marked = ", now marked read" if marks else ""
     click.echo(f"{_ref(exploration_id)}'s brief, version {shown} of {newest}{marked}\n")
     # The brief is a model's text, rendered as text; no character of it moves the cursor.
-    click.echo(printable(exploration_brief.render(brief)), nl=False)
+    ages = exploration_age.citations(ctx.conn, exploration_id, shown, brief, db.parse_time(db.now()).date())
+    click.echo(printable(exploration_brief.render(brief, ages=ages)), nl=False)
     return 0
 
 
@@ -238,9 +280,11 @@ def show(ctx: Context, exploration_id: int) -> None:
             click.echo(f"  {one_line(line)}")
     sources = explorations.sources_of(found)
     click.echo(f"\nSources ({len(sources)}):")
-    for source in sources:
-        click.echo(f"  {source.name}  {printable(source.path)}")
     rounds = explorations.rounds_of(ctx.conn, found.id)
+    summaries = exploration_age.summaries(ctx.conn, found.id, rounds[-1] if rounds else None, db.parse_time(db.now()))
+    for source in sources:
+        note = f"  {summaries[source.name]}" if source.name in summaries else ""
+        click.echo(f"  {source.name}  {printable(source.path)}{note}")
     click.echo(f"\nRounds ({len(rounds)}):")
     for entry in rounds:
         _show_round(entry)

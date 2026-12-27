@@ -21,6 +21,7 @@ import math
 import re
 import sqlite3
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import PurePath
 from typing import TYPE_CHECKING, Final
 
@@ -73,6 +74,7 @@ def open_(
     question: str,
     *,
     sources: Sequence[Source],
+    fresh: Sequence[str] = (),
     every_minutes: int = DEFAULT_EVERY_MINUTES,
     max_rounds: int = DEFAULT_ROUNDS,
     max_cost_usd: float | None = None,
@@ -88,6 +90,7 @@ def open_(
         conn: The journal.
         question: The operator's words: what its rounds work on.
         sources: The files and directories its rounds read, each under the name a round cites it by.
+        fresh: Optional reminders by source, each like `notes=30d`.
         every_minutes: Its cadence: a round is due this long after the one before it started.
         max_rounds: The most rounds it runs.
         max_cost_usd: The most dollars its rounds may cost; None for no limit in dollars.
@@ -101,7 +104,7 @@ def open_(
             characters, or holds a hidden character or what looks like a secret, and `bad_until` for such a stopping
             rule, over `MAX_UNTIL`; `bad_source` for no source, more than `MAX_SOURCES`, a name that is not a slug or
             is given twice, or a path that is not absolute, plain, and at most `MAX_PATH` characters; `bad_cadence`
-            and `bad_budget` for a cadence or a budget out of its bounds.
+            and `bad_budget` for a cadence or a budget out of its bounds, or `bad_freshness` for an invalid limit.
         DatabaseError: the row was not recorded, which nothing but a broken journal does.
     """
     conversation.check_operator()
@@ -129,9 +132,12 @@ def open_(
         channel=CHANNEL,
         opened_at=now,
     )
-    found = get(conn, int(insert.run(conn).lastrowid or 0))
-    if found is None:
-        raise sqlite3.DatabaseError("the exploration's row was not recorded")
+    with db.transaction(conn):
+        found = get(conn, int(insert.run(conn).lastrowid or 0))
+        if found is None:
+            raise sqlite3.DatabaseError("the exploration's row was not recorded")
+        if fresh:
+            set_fresh(conn, found.id, fresh)
     return found
 
 
@@ -148,6 +154,80 @@ def every(conn: sqlite3.Connection) -> list[records.Exploration]:
 def sources_of(exploration: records.Exploration) -> tuple[Source, ...]:
     """Return the sources the operator named for `exploration`, in the order they gave them."""
     return tuple(Source(str(s["name"]), str(s["path"])) for s in json.loads(exploration.sources_json))
+
+
+def set_fresh(
+    conn: sqlite3.Connection,
+    exploration_id: int,
+    settings: Sequence[str],
+    *,
+    snooze: bool = False,
+) -> None:
+    """Set, remove or put off reminders for named sources, without advising or reopening the exploration.
+
+    Raises:
+        Refused: inside a tick or run, for an unknown exploration or source, a duplicate or bad setting, or an
+            attempt to snooze a source with no reminder or no snapshot.
+    """
+    conversation.check_operator()
+    with db.transaction(conn):
+        found = _known(conn, exploration_id)
+        names = {s.name for s in sources_of(found)}
+        seen: set[str] = set()
+        now = db.now()
+        for setting in settings:
+            name, _, value = setting.partition("=")
+            if name not in names or name in seen:
+                raise Refused("bad_source", f"unknown or repeated source {name[:80]!r} for {PREFIX}{exploration_id}")
+            seen.add(name)
+            if value == "off" and not snooze:
+                records.delete(records.ExplorationFreshness).where(
+                    "exploration_id = ? AND source = ?",
+                    exploration_id,
+                    name,
+                ).run(conn)
+                continue
+            if not re.fullmatch(r"[1-9][0-9]{0,5}d", value):
+                raise Refused("bad_freshness", "give a source and a whole number of days, such as notes=30d")
+            days = int(value[:-1])
+            if snooze:
+                digest = snapshot_of(latest_round(conn, exploration_id)).get(name, {}).get("digest")
+                if not isinstance(digest, str):
+                    raise Refused("bad_freshness", f"{name} has no copy yet")
+                until = db.format_time(db.parse_time(now) + timedelta(days=days))
+                update = records.update(records.ExplorationFreshness).set(snoozed_until=until, snoozed_digest=digest)
+                if not update.where("exploration_id = ? AND source = ?", exploration_id, name).run(conn).rowcount:
+                    raise Refused("bad_freshness", f"{name} has no reminder")
+            else:
+                records.insert(
+                    records.ExplorationFreshness,
+                    exploration_id=exploration_id,
+                    source=name,
+                    days=days,
+                    set_at=now,
+                ).on_conflict(
+                    "(exploration_id, source) DO UPDATE SET days = excluded.days, set_at = excluded.set_at, "
+                    "snoozed_until = NULL, snoozed_digest = NULL",
+                ).run(conn)
+
+
+def freshness(conn: sqlite3.Connection, exploration_id: int) -> dict[str, records.ExplorationFreshness]:
+    """Return only the operator's reminders for this exploration, keyed by the name they gave the source."""
+    query = records.select(records.ExplorationFreshness).where("exploration_id = ?", exploration_id)
+    return {row.source: row for row in query.order_by("id").all(conn)}
+
+
+def snapshot_of(found: records.ExplorationRound | None) -> dict[str, dict[str, object]]:
+    """Return a round's snapshot by source name, empty when none was recorded."""
+    if found is None:
+        return {}
+    try:
+        entries = json.loads(found.sources_json)
+    except ValueError:
+        return {}
+    if not isinstance(entries, list):
+        return {}
+    return {str(e["name"]): e for e in entries if isinstance(e, dict) and "name" in e}
 
 
 def parse_source(text: str) -> Source:

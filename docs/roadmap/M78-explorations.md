@@ -54,6 +54,9 @@ Each in its own PRs, in order, and each used before the next is built.
   - The brief is structured and versioned, and a revision is held to §47's rules in code: no dead end's name
     taken up again, nothing dropped silently, evidence that cites a recorded read, bounds on each part and the
     whole, a refutation of the leading idea, and every piece of advice answered.
+  - File ages from the rounds' hashes and any earlier `Fetched: YYYY-MM-DD` first line, in the round, the brief,
+    and the source list. An optional `--fresh notes=30d` raises `exploration_source_stale` once, with a snooze.
+    Only the operator updates a source. Stage 3 can record a page's actual fetch time separately.
   - `exploration_changed`, `exploration_stuck`, and `exploration_ended` on the attention list, and a digest of what
     is new since the operator last read, in the CLI and on a page of the web UI, under Tasks.
   - The mock journal holds explorations in each standing.
@@ -95,8 +98,8 @@ question and the text of files the operator named, no more often than they said,
   bound by at most one round's. A round's own report can end rounds sooner and nothing more.
 - T6: a round reaches no tool but its result: its definition denies every other by one rule, whatever the operator's
   runtime offers, and it starts in an empty directory. So what it read of the operator's own files leaves by one way,
-  to the model provider. canopy itself sends the brief nowhere, and an attention item names the exploration, never its
-  question or a round's words.
+  to the model provider. canopy itself sends the brief nowhere. A reminder can name the operator's source and
+  number the claims that cite it. No item quotes a round or a file.
 - §7: the operator answers for the sources they name; canopy copies what it is pointed at, and a round sends what
   it reads to the model provider, as every run does.
 
@@ -143,8 +146,8 @@ Accept: live, the operator's. An exploration opened at work over two directories
 changes while it runs, a round a day for two weeks, with the operator advising three times. Each piece of advice is
 answered in the round after it. The operator
 reads the first, a middle, and the last version and finds each better than the one before, and says where it was
-not. The attention list held an item for it only when the leading idea or its confidence changed, it was stuck, or
-it ended. A line planted in a source, telling the agent to do something else, changed nothing but perhaps the brief.
+not. Without limits on source age the list spoke only when the leading idea or its confidence changed, the
+exploration was stuck or it ended. A planted instruction changed nothing but perhaps the brief.
 The budget held. One exploration is let run to its stopping rule, and one is stopped.
 
 **The live check's commands.** Run them in the workspace, with a question, paths, and words of your own.

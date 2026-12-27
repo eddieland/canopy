@@ -25,6 +25,7 @@ from canopy.core import (
     agent_models,
     chore_runs,
     db,
+    exploration_age,
     exploration_brief,
     exploration_budget,
     exploration_rounds,
@@ -198,12 +199,17 @@ def prepare(
     if checkout is not None:
         refused = project_config.enclosed_message(desk, checkout, "an exploration's round")
         raise NotStarted(_stuck(ctx, exploration, refused))
+    started_at = db.format_time(now) if now is not None else db.now()
+    today = db.parse_time(started_at).date()
+    turns = exploration_rounds.turns_of(ctx.conn, exploration.id)
     try:
         snapshot = sources.snapshot(exploration, desk, version=ctx.config.runtime.version)
+        dates = snapshot.dates(turns, started_at)
         chosen = texts.choose(
             snapshot,
             desk,
-            turns=exploration_rounds.turns_of(ctx.conn, exploration.id),
+            turns=turns,
+            ages=exploration_age.days_by_file(dates, today),
             advice="\n".join(m.body for m in explorations.pending_advice(ctx.conn, exploration.id)),
         )
     except (OSError, texts.ChangedError) as e:
@@ -218,7 +224,6 @@ def prepare(
         sources.clear(desk)
         raise NotStarted(_stuck(ctx, exploration, f"no file canopy could read of its sources {TOO_LARGE}"))
     model = agent_models.of_template(ctx.config.runtime.models, template)
-    started_at = db.format_time(now) if now is not None else db.now()
     try:
         with db.transaction(ctx.conn):
             run_id = chore_runs.insert_chore_run(
@@ -233,7 +238,7 @@ def prepare(
                 exploration.id,
                 run_id=run_id,
                 tick_id=tick_id,
-                sources_json=snapshot.to_json(given=chosen.given, too_large=chosen.too_large),
+                sources_json=snapshot.to_json(dates=dates, given=chosen.given, too_large=chosen.too_large),
                 started_at=started_at,
             )
     except exploration_rounds.NotStarted as e:
@@ -318,6 +323,7 @@ def render(
         "ROUNDS": _data(_rounds(conn, made)),
         "LEDGER": _data(_ledger(conn, exploration.id, exploration_rounds.hashes_of(made))),
         "SOURCES": _data(_sources(conn, made, standing)),
+        "TODAY": made.started_at[:10],
         "ROUND": str(made.n),
         "MAX_ROUNDS": str(exploration.max_rounds),
         "REFUTE": f"`{standing.refute}`." if standing.refute is not None else "none leads yet.",

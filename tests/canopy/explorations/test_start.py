@@ -183,7 +183,7 @@ def test_the_exploration_prompt(ctx: Context, tmp_path: Path, markdown_snapshot:
     exploration = explorations.open_(ctx.conn, QUESTION, sources=[source], until="When one fix is costed.")
     run_round(ctx, exploration.id, revised(the_brief(), reads=reads("a.md")))
     advised(ctx.conn, exploration.id, "Look at the disk before anything else.")
-    prepared = start.prepare(ctx, exploration, tick_id=None)
+    prepared = start.prepare(ctx, exploration, tick_id=None, now=datetime(2026, 12, 27, tzinfo=UTC))
     assert prepared.prompt_path.read_text(encoding="utf-8") == prepared.prompt + start.NOT_KEPT
     assert prepared.prompt.replace(source.path, "/srv/docs") == markdown_snapshot
 

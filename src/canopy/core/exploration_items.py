@@ -1,21 +1,22 @@
 """When an exploration speaks up: its items on the attention list, read from the journal (DESIGN §47, §14).
 
-An exploration reaches the operator in three cases, each decided here from what the journal holds, never by a round:
+An exploration reaches the operator when a source passes the operator's age limit, or when
 its view changed since the version of its brief they last read, it is stuck, or it ended and they have not read it
 since. This module writes nothing: a changed view and an end go when the operator reads the brief, a stuck one
 when they advise it, and any when they stop it.
 
-An item's words are canopy's, around the exploration's reference, counts, version numbers, and a brief's confidence:
-never its question, an idea's key or title, or anything else an agent or a source wrote. A sink may carry an item's
-text off the machine (TRUST_MODEL T6).
+An item's words are canopy's, around the exploration's reference, operator-given source names, counts, version
+numbers, and a brief's confidence. No question, idea's key or title, or words an agent or source wrote may reach a
+sink (TRUST_MODEL T6).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Final, assert_never
 
-from canopy.core import exploration_brief, exploration_versions, explorations, records
+from canopy.core import db, exploration_age, exploration_brief, exploration_versions, explorations, records
 from canopy.core.exploration_brief import EMPTY
 from canopy.core.explorations import PREFIX
 from canopy.core.items import Item
@@ -33,8 +34,10 @@ CHANGED: Final = "exploration_changed"
 STUCK: Final = "exploration_stuck"
 #: A round concluded, or its budget is spent, and the operator has not read it since.
 ENDED: Final = "exploration_ended"
+#: A source the operator asked to hear about has files past their limit.
+STALE: Final = "exploration_source_stale"
 #: Every reason an exploration raises, each the harness's alone.
-REASONS: Final = frozenset({CHANGED, STUCK, ENDED})
+REASONS: Final = frozenset({CHANGED, STUCK, ENDED, STALE})
 
 
 @dataclass(frozen=True)
@@ -54,7 +57,7 @@ class Standing:
         return bool(self.open or self.stuck or self.ended)
 
 
-def items(conn: sqlite3.Connection) -> list[Item]:
+def items(conn: sqlite3.Connection, *, now: datetime | None = None) -> list[Item]:
     """Return the attention items the explorations raise now, the oldest exploration's first (DESIGN §47).
 
     `exploration_changed` for an open one whose brief's view differs between the version the operator last read, the
@@ -63,10 +66,16 @@ def items(conn: sqlite3.Connection) -> list[Item]:
     operator reads it. A stopped one raises nothing.
 
     Returns:
-        The items, each keyed `exploration:<id>`; at most one for an exploration.
+        The items, each keyed `exploration:<id>`. An open or stuck one may also have a reminder for each old source.
     """
-    found = (_item(conn, exploration) for exploration in _standing(conn))
-    return [item for item in found if item is not None]
+    when = now or db.parse_time(db.now())
+    found: list[Item] = []
+    for exploration in _standing(conn):
+        if item := _item(conn, exploration):
+            found.append(item)
+        if exploration.status in {ExplorationStatus.OPEN, ExplorationStatus.STUCK}:
+            found.extend(_stale(conn, exploration, when))
+    return found
 
 
 def standing(conn: sqlite3.Connection) -> Standing:
@@ -130,6 +139,52 @@ def _item(conn: sqlite3.Connection, exploration: records.Exploration) -> Item | 
             return None
         case _:
             assert_never(exploration.status)
+
+
+def _stale(conn: sqlite3.Connection, exploration: records.Exploration, now: datetime) -> list[Item]:
+    """Return one item per overdue source, even when several files or claims are involved."""
+    limits = explorations.freshness(conn, exploration.id)
+    if not limits:
+        return []
+    latest = explorations.latest_round(conn, exploration.id)
+    snapshot = explorations.snapshot_of(latest)
+    files = exploration_age.files_of(conn, latest)
+    ref = _ref(exploration)
+    found: list[Item] = []
+    current = None
+    for source, limit in limits.items():
+        dates = exploration_age.oldest(files, source)
+        if dates is None or dates.days(now.date()) <= limit.days:
+            continue
+        if exploration_age.snoozed(limit, snapshot[source], now):
+            continue
+        current = current or exploration_versions.current(conn, exploration.id)
+        version, brief = current
+        detail = (
+            f"{ref} source {source} has material {dates.days(now.date())}d old (limit {limit.days}d). "
+            f"{_claims(brief, version, source)} Check for updates or put it off with "
+            f"`canopy exploration snooze {ref} {source}=7d`."
+        )
+        # A claimed fetch before the exploration opened cannot make its item older than the observation.
+        past = dates.since + timedelta(days=limit.days + 1)
+        since = max(db.parse_time(limit.set_at), db.parse_time(dates.seen), datetime.combine(past, time.min, UTC))
+        # The reminder's row distinguishes sources without putting a path, a digest or the changing age in the key.
+        found.append(Item(ref, STALE, detail, db.format_time(since), episode=limit.id))
+    return found
+
+
+def _claims(brief: Brief, version: int, source: str) -> str:
+    """Return citing claims by their position in this version. No key or title may reach a sink (T6)."""
+    cited: list[str] = []
+    for number, candidate in enumerate(brief.candidates, 1):
+        if any(e.source == source for e in (*candidate.supports, *candidate.against)):
+            if candidate.key == brief.leading:
+                cited.insert(0, f"{number} (leading)")
+            else:
+                cited.append(str(number))
+    if not cited:
+        return "No current claim cites it."
+    return f"Brief v{version} cites it in {'claim' if len(cited) == 1 else 'claims'} {', '.join(cited)}."
 
 
 def _changed(conn: sqlite3.Connection, exploration: records.Exploration) -> Item | None:

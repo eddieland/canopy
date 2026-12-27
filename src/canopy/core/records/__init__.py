@@ -104,6 +104,7 @@ from canopy.core.records.explorations import (
     Exploration,
     ExplorationAnswer,
     ExplorationBrief,
+    ExplorationFreshness,
     ExplorationRead,
     ExplorationRound,
 )
@@ -237,6 +238,7 @@ __all__ = [
     "Exploration",
     "ExplorationAnswer",
     "ExplorationBrief",
+    "ExplorationFreshness",
     "ExplorationRead",
     "ExplorationRound",
     "FeedbackPlan",

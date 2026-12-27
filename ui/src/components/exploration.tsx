@@ -423,6 +423,9 @@ export function ExplorationSources({ sources }: { sources: ExplorationSource[] }
                         <span className="min-w-0 font-mono text-xs break-all text-muted-foreground">{source.path}</span>
                         <span className="flex-1" />
                         <span className="text-xs text-muted-foreground">{copiedText(source)}</span>
+                        {source.age !== null && (
+                            <span className="basis-full readout text-xs text-muted-foreground">{source.age}</span>
+                        )}
                         {source.problem !== null && (
                             <span className="basis-full text-xs text-status-failed">
                                 {`not read: ${source.problem}`}

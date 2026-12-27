@@ -47,6 +47,21 @@ class Exploration(Row):
 
 
 @dataclass(frozen=True)
+class ExplorationFreshness(Row):
+    """How long the operator trusts one source, and when to remind them again about this copy."""
+
+    TABLE: ClassVar[LiteralString] = "exploration_freshness"
+
+    id: int
+    exploration_id: int
+    source: str
+    days: int
+    set_at: str
+    snoozed_until: str | None
+    snoozed_digest: str | None
+
+
+@dataclass(frozen=True)
 class ExplorationRound(Row):
     """A round of an exploration (DESIGN §47): the run that did it, what it was given, and what came of it."""
 
@@ -63,7 +78,7 @@ class ExplorationRound(Row):
     #: The newest of the operator's advice when it started; None when there was none.
     message_id: int | None
     #: The snapshot of its sources, a JSON array of `{"name", "digest", "files", "bytes", "left_out", "problem",
-    #: "hashes", "given", "too_large"}`: what canopy copied, and which files' text the round was given.
+    #: "hashes", "given", "too_large", "dates"}`: what canopy copied, and which files' text the round was given.
     sources_json: str
     #: What it had to do beside its own next step, `{"answer": [message ids], "refute": key or null, "prune": bool}`.
     duties_json: str

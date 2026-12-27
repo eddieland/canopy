@@ -86,6 +86,10 @@ def test_each_standing_says_why_and_a_new_one_has_no_brief(backend: Backend) -> 
     assert asked["said"].startswith("The query plans are not at the path you named")
     assert [r["said"] for r in stuck["rounds"][1:]] == [None, None, None]
     assert stuck["sources"][1]["problem"] == "nothing is at the path"
+    assert stuck["sources"][0]["age"] == (
+        "oldest 42d, first seen 2026-09-28, modified 2026-09-28, file says fetched 2026-08-27, remind after 30d"
+    )
+    assert "export/timings.md, 42d old" in stuck["brief"]["markdown"]
     assert stuck["digest"]["lines"] == []
     spent = c.get(f"/api/explorations/{mock_explorations.SPENT}").json()
     assert spent["status_reason"] == "it has run 3 of the 3 rounds its budget allows"
@@ -99,6 +103,7 @@ def test_each_standing_says_why_and_a_new_one_has_no_brief(backend: Backend) -> 
         {
             "name": "interviews",
             "path": "/home/mock-operator/notes/onboarding-interviews",
+            "age": None,
             "files": None,
             "left_out": None,
             "given": None,
@@ -160,6 +165,7 @@ def test_what_a_round_and_the_operator_wrote_is_sent_as_text_without_control_cha
         {
             "name": "notes",
             "path": "/srv/notes",
+            "age": None,
             "files": None,
             "left_out": None,
             "given": None,

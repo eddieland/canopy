@@ -356,9 +356,9 @@ def test_a_round_runs_its_own_agent_with_its_sources_text_marked_in_its_message(
 ) -> None:
     """A line in a source that asks for something is content: marked as text, and nothing canopy does turns on it."""
     ctx = context(scenario.env)
-    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES | {"a.md": PLANTED}))
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES | {"a.md": "Fetched: 2026-11-27\n" + PLANTED}))
     (tmp_path / "secret.txt").write_text("the secret")
-    prepared = start.prepare(ctx, exploration, tick_id=None)
+    prepared = start.prepare(ctx, exploration, tick_id=None, now=datetime(2026, 12, 27, tzinfo=UTC))
     with round_reports(first()):
         assert main(["_explore", str(prepared.round.id)], runner=InlineRunner()) == 0
     settled = present(exploration_rounds.get(ctx.conn, prepared.round.id))
@@ -371,6 +371,9 @@ def test_a_round_runs_its_own_agent_with_its_sources_text_marked_in_its_message(
     assert env["CANOPY_RUN_ID"] == f"{history.RUN_PREFIX}{prepared.run_id}"
     assert env[exploration_result.STANDING_ENV] == str(prepared.standing_path)
     # Each file's text is in the message and nowhere else canopy leaves: not an argument, nor a file beside the log.
+    assert "Today is 2026-12-27 UTC" in ran["stdin"]
+    assert '{"source":"docs","path":"a.md","days":30}' in ran["stdin"]
+    assert '{"source":"docs","path":"b.md","days":0}' in ran["stdin"]
     said = ran["stdin"].splitlines()
     for line in "\n".join([PLANTED.rstrip("\n"), *list(FILES.values())[1:]]).splitlines():
         assert (f"> {line}" in said, line in said) == (True, False), line
