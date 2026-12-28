@@ -299,6 +299,7 @@ def segment(
     model: str,
     prompt: str,
     previous: tuple[str, ...] = (),
+    earlier: tuple[str, ...] = (),
 ) -> SessionModels | None:
     """Match a standalone launch to exactly its priced replies in the existing session export.
 
@@ -313,10 +314,18 @@ def segment(
     if not exported or not _same_session(exported.info, session_id, project, cwd):
         return None
     messages = exported.messages
-    if previous:
-        if tuple(m.id for m in messages[1 : 1 + len(previous)]) != previous:
+    for boundary in (earlier, previous):
+        if not boundary:
+            continue
+        end = 1 + len(boundary)
+        if (
+            len(messages) <= end
+            or messages[0].type != "user"
+            or messages[end].type != "idle"
+            or tuple(m.id for m in messages[1:end] if m.type == "assistant") != boundary
+        ):
             return None
-        messages = messages[2 + len(previous) :]
+        messages = messages[end + 1 :]
     if not messages or messages[0].type != "user" or messages[0].text != prompt or messages[-1].type != "idle":
         return None
     replies = messages[1:-1]
@@ -325,7 +334,12 @@ def segment(
     ):
         return None
     models, ids = _models(replies)
-    if len(models) != 1 or models[0].model != model or len(ids) != len(replies) or set(previous).intersection(ids):
+    if (
+        len(models) != 1
+        or models[0].model != model
+        or len(ids) != len(replies)
+        or set(earlier + previous).intersection(ids)
+    ):
         return None
     return SessionModels("found", models, replies=ids, compactions=0) if _priced(stdout, session_id, replies) else None
 
