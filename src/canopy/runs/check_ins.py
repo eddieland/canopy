@@ -84,17 +84,23 @@ def reserve(conn: sqlite3.Connection, run: records.TaskRun, runtime: config.Runt
     ).where("task_id = ? AND status = ? AND parent_id IS NULL", run.task_id, State.ALLOWED).run(conn)
 
 
+def instant(value: str | None) -> datetime | None:
+    """Return a canonical journal time, or None so an invalid wait can still be shown."""
+    if value is None:
+        return None
+    try:
+        parsed = db.parse_time(value)
+        return parsed if db.format_time(parsed) == value else None
+    except (ValueError, OverflowError):
+        return None
+
+
 def refusal(row: records.TaskCheckIn, runtime: config.Runtime, now: str) -> str | None:
     """Return a permanent blocker, checked again on the detached side of the spawn."""
     if why := unsupported(runtime):
         return why
-    try:
-        expires = db.parse_time(row.expires_at or "")
-        if db.format_time(expires) != row.expires_at or (
-            row.due_at and db.format_time(db.parse_time(row.due_at)) != row.due_at
-        ):
-            return "invalid_time"
-    except (ValueError, OverflowError):
+    expires = instant(row.expires_at)
+    if expires is None or (row.due_at is not None and instant(row.due_at) is None):
         return "invalid_time"
     if (expires - db.parse_time(now)).total_seconds() < MIN_SECONDS:
         return "expired"
@@ -604,23 +610,7 @@ def edit(
             raise conversation.Refused("stale", "This check-in changed. Read the task again before deciding.")
         if row is None or row.status is not State.PENDING or not row.due_at or not row.expires_at:
             raise conversation.Refused("not_pending", f"task:{task_id} has no pending check-in")
-        if when is not None and action != "postpone":
-            raise conversation.Refused("bad_edit", "only postpone takes a time")
-        due = row.due_at
-        if action == "postpone" and when is not None:
-            try:
-                by = result.instant(when)
-            except ValueError as e:
-                raise conversation.Refused("bad_time", "use an RFC 3339 time with offset") from e
-            due = db.format_time(by)
-            if due <= row.due_at or not result.bounded(by, db.parse_time(now)):
-                raise conversation.Refused("bad_time", "choose a later time, 3 minutes to 24 hours from now")
-        elif action == "wake":
-            due = min(due, now)
-        elif action != "cancel":
-            raise conversation.Refused("bad_edit", "choose wake, postpone or cancel")
-        if action != "cancel" and max(now, due) >= row.expires_at:
-            raise conversation.Refused("expired", "the check-in must fall within 48 hours of the first start")
+        due = _edited_time(action, when, row.due_at, row.expires_at, now)
         records.insert(
             records.TaskCheckInEdit,
             task_id=task_id,
@@ -637,3 +627,28 @@ def edit(
             revision=row.revision + 1,
             blocker=None,
         ).where("id = ?", row.id).run(conn)
+
+
+def _edited_time(action: str, when: str | None, previous: str, expiry: str, now: str) -> str:
+    if when is not None and action != "postpone":
+        raise conversation.Refused("bad_edit", "only postpone takes a time")
+    if action == "cancel":
+        return previous
+    if action == "wake":
+        due = min(previous, now)
+    elif action == "postpone" and when is not None:
+        try:
+            by = result.instant(when)
+        except ValueError as e:
+            raise conversation.Refused("bad_time", "use an RFC 3339 time with offset") from e
+        due = db.format_time(by)
+        if due <= previous or not result.bounded(by, db.parse_time(now)):
+            raise conversation.Refused("bad_time", "choose a later time, 3 minutes to 24 hours from now")
+    else:
+        raise conversation.Refused("bad_edit", "choose wake, postpone or cancel")
+    expires = instant(expiry)
+    if not expires or not instant(previous):
+        raise conversation.Refused("invalid_time", "the saved time is invalid")
+    if (expires - db.parse_time(max(now, due))).total_seconds() < MIN_SECONDS:
+        raise conversation.Refused("expired", "leave at least a minute within 48 hours of the first start")
+    return due

@@ -93,7 +93,7 @@ def show(ctx: Context, row: records.TaskCheckIn | None) -> None:
         if entry.child_id:
             links += f" -> run {entry.child_id}"
         click.echo(f"    {links}")
-        if entry.due_at:
+        if check_ins.instant(entry.due_at):
             click.echo(f"    by {entry.due_at}")
         if note := check_in_words.launch(entry):
             click.echo(f"    {note}")
@@ -106,20 +106,31 @@ def _which(row: records.TaskCheckIn) -> str:
     return "First return" if row.number == 1 else "Second return"
 
 
+def _span(seconds: int) -> str:
+    days, rest = divmod(seconds, 86400)
+    hours, rest = divmod(rest, 3600)
+    minutes, rest = divmod(rest, 60)
+    parts = ((days, "d"), (hours, "h"), (minutes, "m"), (rest, "s"))
+    return "".join(f"{n}{suffix}" for n, suffix in parts if n) or "0s"
+
+
 def _schedule(row: records.TaskCheckIn) -> None:
     ref = f"task:{row.task_id}"
     state = standing(row, row.status.value).removeprefix("check-in ")
     click.echo(f"{ref} check-in {state}  {_which(row)}")
-    if row.status is CheckInStatus.PENDING and row.due_at:
-        due = db.parse_time(row.due_at)
+    due = check_ins.instant(row.due_at)
+    if row.status is CheckInStatus.PENDING and due:
         seconds = int((due - db.parse_time(db.now())).total_seconds())
-        how_long = f"in {seconds}s" if seconds > 0 else f"{-seconds}s late" if seconds < 0 else "due now"
+        how_long = f"in {_span(seconds)}" if seconds > 0 else f"{_span(-seconds)} late" if seconds < 0 else "due now"
         click.echo(f"    {due.astimezone().isoformat(timespec='seconds')}  {how_long}")
     if row.reason:
         click.echo(f"    Waiting for  {printable(row.reason)}")
         click.echo(f"    Next  {printable(row.intent or '')}")
-    if row.expires_at:
-        click.echo(f"    {row.active_seconds}s active and {row.setup_seconds}s setup left, expires {row.expires_at}")
+    expiry = check_ins.instant(row.expires_at)
+    if expiry and row.active_seconds is not None and row.setup_seconds is not None:
+        budget = f"{_span(row.active_seconds)} active and {_span(row.setup_seconds)} setup left"
+        expires = expiry.astimezone().isoformat(timespec="seconds")
+        click.echo(f"    {budget}, expires {expires}")
     if why := check_in_words.problem(row):
         click.echo(f"    {why}")
     if row.status is CheckInStatus.REFUSED:

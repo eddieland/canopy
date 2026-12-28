@@ -204,7 +204,8 @@ def test_deadline_or_budget_exhaustion_gets_one_attention_item(job: Context, num
     assert "canopy reply task:1" in item.detail
     c, _ = signed_in_client(job)
     [shown] = c.get("/api/attention").json()
-    assert shown["task"] == 1 and shown["detail"] == item.detail
+    assert shown["task"] == 1
+    assert shown["detail"] == item.detail
     [listed] = c.get("/api/tasks").json()
     assert listed["standing"] == "refused"
     assert listed["check_ins"][-1]["problem"] in item.detail
@@ -346,7 +347,10 @@ def test_operator_edits_are_local_and_retain_the_deadlines(job: Context, capsys:
         assert operator("check-in", "postpone", "task:1", when) == 0
         assert state(job).due_at == when
         assert operator("status") == 0
-        assert "check-in waiting" in capsys.readouterr().out
+        waiting = capsys.readouterr().out
+        assert "check-in waiting" in waiting
+        assert "First return" in waiting
+        assert "in 2h" in waiting
         assert operator("check-in", "wake", "task:1") == 0
         assert state(job).due_at == now
         assert operator("show", "task:1") == 0
@@ -354,7 +358,7 @@ def test_operator_edits_are_local_and_retain_the_deadlines(job: Context, capsys:
         assert "task:1: due" in shown
         assert "Rollout 91" in shown
         assert "Compare." in shown
-        assert "1980s active" in shown
+        assert "33m active and 29m56s setup left" in shown
         assert when in shown
         assert present(row.due_at) in shown
         assert not tasks.running(job.conn)
@@ -876,3 +880,26 @@ def test_a_stale_web_page_cannot_edit_a_claim_or_the_next_return(job: Context) -
     assert c.post(url, json={**current, "revision": state(job).revision}, headers=headers).status_code == 200
     assert state(job).status is State.CANCELLED
     assert [e.channel for e in records.select(records.TaskCheckInEdit).all(job.conn)] == ["web", "web"]
+
+
+def test_a_bad_saved_time_cannot_hide_the_refusal_or_the_way_to_reply(job: Context) -> None:
+    row = sleep(job)
+    c, headers = signed_in_client(job)
+    url = "/api/tasks/1/check-in"
+    body = {"id": row.id, "revision": row.revision, "action": "postpone"}
+    due = db.parse_time(present(row.due_at))
+    near = db.format_time(due + timedelta(hours=1))
+    expiry = db.format_time(db.parse_time(near) + timedelta(seconds=59))
+    records.update(records.TaskCheckIn).set(expires_at=expiry).where("id = ?", row.id).run(job.conn)
+    assert refused(c.post(url, json={**body, "when": near}, headers=headers)).startswith("expired")
+    assert not records.select(records.TaskCheckInEdit).all(job.conn)
+    records.update(records.TaskCheckIn).set(expires_at="bad").where("id = ?", row.id).run(job.conn)
+    assert start(job) == []
+    [entry] = c.get("/api/tasks/1").json()["task"]["check_ins"]
+    assert entry["status"] == "refused"
+    assert entry["expires_at"] is None
+    [item] = c.get("/api/attention").json()
+    assert entry["problem"] in item["detail"]
+    assert "Reply to continue" in item["detail"]
+    assert c.post("/api/tasks/1/stop", json={"now": False}, headers=headers).status_code == 200
+    assert not c.get("/api/attention").json()

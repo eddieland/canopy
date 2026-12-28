@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Final
 
 from canopy.core import contract, conversation, db, plans, records, run_models
 from canopy.core.vocab import CheckInStatus, RunStatus
-from canopy.runs import check_in_words, task_tickets, tasks
+from canopy.runs import check_in_words, check_ins, task_tickets, tasks
 from canopy.serve import change_views, checklist_views, views
 from canopy.serve.schema.task import (
     TaskCheckIn,
@@ -299,8 +299,8 @@ def _check_ins(conn: sqlite3.Connection, task_id: int | None = None) -> dict[int
                 status=row.status,
                 parent_id=row.parent_id,
                 child_id=row.child_id,
-                due_at=db.parse_time(row.due_at) if row.due_at else None,
-                expires_at=db.parse_time(row.expires_at) if row.expires_at else None,
+                due_at=check_ins.instant(row.due_at),
+                expires_at=check_ins.instant(row.expires_at),
                 active_seconds=row.active_seconds,
                 setup_seconds=row.setup_seconds,
                 reason=lines(row.reason) if row.reason else None,
