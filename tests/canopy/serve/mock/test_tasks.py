@@ -53,7 +53,7 @@ def test_attention_and_spend_show_the_tasks(backend: Backend) -> None:
     }
     assert all(i["task"] is None for i in listed if not i["subject"].startswith("task:"))
     totals = c.get("/api/spend/breakdown", params={"days": 7}).json()["totals"]
-    assert totals["tasks"] == pytest.approx(4.51)
+    assert totals["tasks"] == pytest.approx(5.07)
     [mobile] = [p for p in c.get("/api/worktrees").json() if p["repo"] == "mobile"]
     assert [w["state"] for w in mobile["worktrees"]] == ["working", "working"]
     assert mobile["worktrees"][1]["holder"] == "canopy:task:6"

@@ -288,7 +288,7 @@ test('the runs page lists a task by its newest run, counted in the workers it fi
     const filters = page.getByRole('navigation', { name: 'Filter by kind' })
     await expect(filters.getByRole('link', { name: 'tasks' })).toHaveAttribute('data-selected', 'true')
     // Every task that has run, by its newest run; task 7 is queued and has none.
-    await expect(page.getByTestId('runs').locator(':scope > li')).toHaveCount(6)
+    await expect(page.getByTestId('runs').locator(':scope > li')).toHaveCount(8)
     const task = page.getByTestId('task-run-6-6')
     await expect(task).toContainText("Add a dark launch screen to match the app's theme.")
     await task.getByRole('link', { name: 'task:6#6' }).click()

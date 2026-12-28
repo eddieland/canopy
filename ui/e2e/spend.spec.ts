@@ -557,13 +557,13 @@ test("the header's budget says the month is headed over, the numbers on hover, a
     await settled(page)
     // The mock's budget is $40, and its month's pace passes it.
     const readout = page.getByTestId('budget-readout')
-    await expect(readout).toHaveText('51%')
+    await expect(readout).toHaveText('52%')
     await expect(readout).toHaveAttribute('data-state', 'headed')
-    await expect(readout).toHaveAccessibleName(/^Headed over: \$20\.53 of \$40 \(51%\), on pace for \$/u)
+    await expect(readout).toHaveAccessibleName(/^Headed over: \$21\.09 of \$40 \(52%\), on pace for \$/u)
     await readout.hover()
     const card = page.getByTestId('budget-card')
     await expect(card).toContainText('Headed over')
-    await expect(card).toContainText('51%, $20.53 of $40')
+    await expect(card).toContainText('52%, $21.09 of $40')
     await readout.click()
     await expect(page).toHaveURL(/\/reports\/spend$/u)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Spend')
@@ -576,15 +576,15 @@ test('this month reads against the budget whatever the window, and is headed ove
     const budget = page.getByTestId('spend-budget')
     await expect(budget).toContainText('October 2026')
     await expect(page.getByTestId('spend-budget-text')).toContainText('Headed over')
-    await expect(page.getByTestId('spend-budget-text')).toHaveText('Headed over: $20.53 of $40 (51%)')
+    await expect(page.getByTestId('spend-budget-text')).toHaveText('Headed over: $21.09 of $40 (52%)')
     await expect(page.getByTestId('spend-budget-pace')).toHaveText(/^On pace to spend \$[\d.]+ of \$40\.$/u)
     // The mock's loop read the runtime's sessions, so the month is canopy's runs and the sessions outside canopy, as
     // of that read.
     await expect(page.getByTestId('spend-budget-parts')).toHaveText(
-        /^Canopy's runs \$15\.76, outside canopy \$4\.77, as of Oct 8 .+\.$/u,
+        /^Canopy's runs \$16\.32, outside canopy \$4\.77, as of Oct 8 .+\.$/u,
     )
     await page.getByTestId('spend-window-30').click()
-    await expect(page.getByTestId('spend-budget-text')).toContainText('$20.53 of $40 (51%)')
+    await expect(page.getByTestId('spend-budget-text')).toContainText('$21.09 of $40 (52%)')
     // The panel of every session counts them apart from canopy's, and the totals give them a tile.
     await expect(page.getByTestId('spend-sessions')).toContainText('outside canopy')
     await expect(page.getByTestId('spend-total-outside')).toHaveCount(1)

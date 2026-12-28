@@ -497,7 +497,7 @@ def test_the_stream_starts_with_every_list_then_sends_what_changed(served: int) 
     assert isinstance(chores, ChoresUpdated)
     assert [c.name for c in chores.chores] == ["build-health", "deps"]
     assert isinstance(tasks_event, TasksUpdated)
-    assert [t.id for t in tasks_event.tasks] == [7, 6, 5, 4, 3, 2, 1]
+    assert [t.id for t in tasks_event.tasks] == [9, 8, 7, 6, 5, 4, 3, 2, 1]
     assert isinstance(epics_event, EpicsUpdated)
     assert [e.id for e in epics_event.epics] == [4, 3, 2, 1]
     assert isinstance(reviews, ReviewsUpdated)
