@@ -280,6 +280,33 @@ def test_a_kill_on_either_side_of_spawn_cannot_replay_it(job: Context, number: i
         assert start(job) == []
 
 
+@pytest.mark.parametrize("waiting", [True, False])
+def test_the_final_return_retries_a_missing_result_but_never_a_third_wait(
+    job: Context,
+    agent_log: Path,
+    *,
+    waiting: bool,
+) -> None:
+    sleep(job, 2)
+    check_ins.edit(job.conn, 1, "wake")
+    [child] = start(job)
+    # A second invocation would successfully report done, hiding the rejected request.
+    done = json.dumps({"status": "done", "summary": "Compared."})
+    result = wait() if waiting else {"status": "finished"}
+    with private_worker_does(result=result, resent=done, session="ses_last"):
+        outcome = task_run.execute(job, child.run_id, out=io.StringIO())
+    if waiting:
+        assert len(agent_runs(agent_log)) == 3
+        assert outcome.status is RunStatus.UNKNOWN
+        assert (state(job).status, state(job).blocker) == (State.REFUSED, "return_limit")
+        assert len(attention.listed(job)) == 1
+    else:
+        assert len(agent_runs(agent_log)) == 4
+        assert outcome.status is RunStatus.DONE
+        assert state(job).status is State.FINISHED
+    assert start(job) == []
+
+
 @pytest.mark.parametrize("problem", ["third_request", "report_changed"])
 def test_the_final_return_cannot_sleep_or_use_changed_evidence(job: Context, problem: str) -> None:
     row = sleep(job, 2)

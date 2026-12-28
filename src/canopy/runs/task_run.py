@@ -841,7 +841,14 @@ def _run_agent(
 
     # A run that ends with no result is asked once more for it, in its session (DESIGN §13).
     try:
-        done, reported = ask_again.run(start, reports, server=cards.SERVER, version=runtime.version, seconds=seconds)
+        done, reported = ask_again.run(
+            start,
+            reports,
+            server=cards.SERVER,
+            version=runtime.version,
+            seconds=seconds,
+            retry_if=lambda text: not _over_limit(ctx, turn, text),
+        )
     finally:
         if turn is not None:
             turn.ended()
@@ -887,6 +894,19 @@ def _tools(
     return reports
 
 
+def _over_limit(ctx: Context, turn: check_ins.Turn | None, text: str) -> bool:
+    # A rejected wait on the last leg is a refusal, not a missing result to ask the model for again.
+    if turn is None or turn.can_wait:
+        return False
+    watch = Watch(version=ctx.config.runtime.version)
+    for line in text.splitlines(keepends=True):
+        change = watch.read(line)
+        call = change.called if change else None
+        if call and call.tool == run_result.tool_name(cards.SERVER) and call.input.get("status") == "waiting":
+            return True
+    return False
+
+
 def _record(
     ctx: Context,
     run: records.TaskRun,
@@ -910,15 +930,8 @@ def _record(
             if isinstance(validated, check_in_result.Group) and validated.check_in is not None:
                 turn.request = validated.check_in
                 turn.reason = validated.model_dump()["summary"]
-        elif not turn.can_wait and not turn.failure:
-            # A refused tool call can explain a missing result. It can never authorize a return.
-            watch = Watch(version=ctx.config.runtime.version)
-            for line in done.stdout.splitlines(keepends=True):
-                change = watch.read(line)
-                call = change.called if change else None
-                if call and call.tool == run_result.tool_name(cards.SERVER) and call.input.get("status") == "waiting":
-                    turn.failure = "return_limit"
-                    break
+        elif not turn.failure and _over_limit(ctx, turn, done.stdout):
+            turn.failure = "return_limit"
     elif output.session_id is not None or output.usage is not None:
         db.set_run_report(
             ctx.conn,
