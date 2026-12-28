@@ -482,11 +482,17 @@ def keep_report(state_dir: Path, task_id: int, run_id: int, text: str) -> plans.
     return plans.write_new(state_dir / REPORTS_DIR, str(task_id), plans.file_name(run_id), text, what="report")
 
 
-def latest_report(conn: sqlite3.Connection, state_dir: Path, task_id: int) -> tuple[records.TaskRun, str] | None:
+def latest_report(
+    conn: sqlite3.Connection,
+    state_dir: Path,
+    task_id: int,
+    *,
+    from_run: int | None = None,
+) -> tuple[records.TaskRun, str] | None:
     """Return the newest report a run of task `task_id` left, as its file stands, with the run: the next run's copy.
 
     Only a report the journal records is read, never through a link, and one whose file is no longer a report is
-    passed over for an older one.
+    passed over for an older one. A check-in names `from_run`: only that parent may supply the report.
 
     Returns:
         The run and the report's text, or None when no run left one that still reads as one.
@@ -494,6 +500,8 @@ def latest_report(conn: sqlite3.Connection, state_dir: Path, task_id: int) -> tu
     query = (
         records.select(records.TaskRun).where("task_id = ? AND report_sha256 IS NOT NULL", task_id).order_by("id DESC")
     )
+    if from_run is not None:
+        query = query.where("id = ?", from_run)
     for run in query.all(conn):
         reading = plans.read(report_path(state_dir, task_id, run.id))
         if reading.text is not None:

@@ -307,20 +307,47 @@ def test_the_final_return_retries_a_missing_result_but_never_a_third_wait(
     assert start(job) == []
 
 
-@pytest.mark.parametrize("problem", ["third_request", "report_changed"])
-def test_the_final_return_cannot_sleep_or_use_changed_evidence(job: Context, problem: str) -> None:
+@pytest.mark.parametrize("removed", [True, False])
+def test_the_final_return_refuses_a_changed_report_even_if_an_older_copy_matches(
+    job: Context,
+    agent_log: Path,
+    *,
+    removed: bool,
+) -> None:
     row = sleep(job, 2)
-    if problem == "report_changed":
-        tasks.report_path(job.state_dir, 1, present(row.parent_id)).write_text("different")
-    with mock.patch.object(db, "now", autospec=True, return_value=row.due_at):
-        [child] = start(job)
-        with private_worker_does(result=wait()):
-            outcome = task_run.execute(job, child.run_id, out=io.StringIO())
-        assert outcome.status is (RunStatus.UNKNOWN if problem == "third_request" else RunStatus.CRASHED)
-        assert state(job).status is State.REFUSED
-        assert state(job).blocker == ("return_limit" if problem == "third_request" else "report_changed")
-        assert len(attention.listed(job)) == 1
-        assert start(job) == []
+    parent = tasks.report_path(job.state_dir, 1, present(row.parent_id))
+    if removed:
+        parent.unlink()
+    else:
+        parent.write_text("different")
+    check_ins.edit(job.conn, 1, "wake")
+    [child] = start(job)
+    outcome = task_run.execute(job, child.run_id, out=io.StringIO())
+    assert len(agent_runs(agent_log)) == 2
+    assert outcome.status is RunStatus.CRASHED
+    assert (state(job).status, state(job).blocker) == (State.REFUSED, "report_changed")
+    [item] = attention.listed(job)
+    assert item.detail.startswith("Second return refused.")
+    assert start(job) == []
+
+
+@pytest.mark.parametrize("remove", [True, False])
+def test_a_return_without_a_report_does_not_restore_an_older_one(job: Context, *, remove: bool) -> None:
+    before_wait(job, 2)
+    [middle] = start(job)
+    command = f"test -s {tasks.REPORT} && " + (f"rm {tasks.REPORT}" if remove else f": > {tasks.REPORT}")
+    with private_worker_does(["sh", "-c", command], result=wait()):
+        task_run.execute(job, middle.run_id, out=io.StringIO())
+    row = state(job)
+    assert (row.number, row.status) == (2, State.PENDING)
+    assert present(tasks.get_run(job.conn, middle.run_id)).report_sha256 is None
+    assert present(tasks.latest_report(job.conn, job.state_dir, 1))[1].strip() == "baseline"
+    check_ins.edit(job.conn, 1, "wake")
+    [last] = start(job)
+    with private_worker_does(["test", "!", "-s", tasks.REPORT], result={"status": "done", "summary": "Compared."}):
+        outcome = task_run.execute(job, last.run_id, out=io.StringIO())
+    assert outcome.status is RunStatus.DONE, outcome.note
+    assert state(job).status is State.FINISHED
 
 
 def test_clock_jump_past_due_waits_for_resume_and_the_minimum_gap(job: Context) -> None:

@@ -449,7 +449,8 @@ def _prepare(
     start = checkpoint.check_out(git, run.base_branch, run.branch, fetched=fetched)
     if turn is not None:
         turn.saved = check_ins.evidence(git, run)
-    _place_report(ctx, git, run, log)
+    parent_id = turn.row.parent_id if turn and turn.returning else None
+    _place_report(ctx, git, run, log, parent_id=parent_id)
     if turn and turn.returning:
         check_ins.authorize(ctx, turn, run, git, start)
         if turn.parent and plans.read(slot / tasks.REPORT).sha256 != turn.parent.report_sha256:
@@ -635,14 +636,22 @@ def _marks(ctx: Context) -> commit_hooks.Marks:
     return commit_hooks.marks(ctx.config, key=None, model=model.name if model is not None else None)
 
 
-def _place_report(ctx: Context, git: checkpoint.Git, run: records.TaskRun, log: logs.TickAdapter) -> None:
+def _place_report(
+    ctx: Context,
+    git: checkpoint.Git,
+    run: records.TaskRun,
+    log: logs.TickAdapter,
+    *,
+    parent_id: int | None,
+) -> None:
     """Have git ignore the slot's report, and put a copy of the task's latest report there, if it has one (§36).
 
     Raises:
         SetupError: the exclude file or the copy could not be written.
     """
     checkpoint.ignore(git, tasks.REPORT)
-    latest = tasks.latest_report(ctx.conn, ctx.state_dir, run.task_id)
+    # A wait without a report also binds that absence. An older report would contradict its handoff.
+    latest = tasks.latest_report(ctx.conn, ctx.state_dir, run.task_id, from_run=parent_id)
     if latest is None:
         return
     earlier, text = latest

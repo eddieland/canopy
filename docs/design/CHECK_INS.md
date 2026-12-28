@@ -93,9 +93,10 @@ advances, canopy names both commits in the handoff. Only the branchless checkout
 checkout fresh (`base moved`) because the session's observations may describe different files. Even an
 identical tree can have new history. The unchanged task head remains eligible for continuation.
 
-Recheck the local checkout, report hash and project config on either path. Tasks have one repository and no
-desk, PR cursor or plan approval to restore. canopy's pool tries the old slot first if reusable. Treehouse
-chooses its own slot. Neither waits for the old one.
+Recheck the local checkout, report hash and project config on either path. Copy only the report from the
+run that asked to return. If it left none, restore none, even when an older run kept one. Tasks have one
+repository and no desk, PR cursor or plan approval to restore. canopy's pool tries the old slot first if
+reusable. Treehouse chooses its own slot. Neither waits for the old one.
 
 The narrow continuation path uses a private standalone OpenCode 2.6.7 database from the first launch, under
 the operator's runtime data directory in `canopy-tasks`. Use it only with a fixed non-router model, a provider
