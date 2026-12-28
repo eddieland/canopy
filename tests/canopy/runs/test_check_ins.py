@@ -191,6 +191,9 @@ def test_deadline_or_budget_exhaustion_gets_one_attention_item(job: Context, num
     [item] = attention.listed(job)
     assert item.reason == "check_in_refused"
     assert "Rollout" not in str(item)
+    assert "canopy reply task:1" in item.detail
+    conversation.reply(job.conn, conversation.Ref(conversation.TASK, "1"), "Try again.", channel="cli")
+    assert not attention.listed(job)
 
 
 def intercept[**P, T](call: Callable[P, T], then: Callable[[], object]) -> Callable[P, T]:
