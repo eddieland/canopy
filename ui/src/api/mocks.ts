@@ -802,6 +802,7 @@ export const mockTasks: TaskSummary[] = [
         channel: 'cli',
         submitted_at: '2026-10-08T11:59:00Z',
         stopped_at: null,
+        check_ins: [],
         standing: 'queued',
         question_id: null,
         latest: null,
@@ -816,6 +817,7 @@ export const mockTasks: TaskSummary[] = [
         channel: 'cli',
         submitted_at: '2026-10-08T11:58:00Z',
         stopped_at: null,
+        check_ins: [],
         standing: 'running',
         question_id: null,
         latest: mockTaskRun({
@@ -842,6 +844,7 @@ export const mockTasks: TaskSummary[] = [
         channel: 'cli',
         submitted_at: '2026-10-08T11:20:00Z',
         stopped_at: null,
+        check_ins: [],
         standing: 'awaiting_reply',
         question_id: 41,
         latest: mockTaskRun({
@@ -868,6 +871,7 @@ export const mockTasks: TaskSummary[] = [
         channel: 'web',
         submitted_at: '2026-10-08T05:00:00Z',
         stopped_at: null,
+        check_ins: [],
         standing: 'done',
         question_id: null,
         latest: mockTaskRun(),

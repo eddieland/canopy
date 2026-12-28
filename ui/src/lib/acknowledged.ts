@@ -29,6 +29,9 @@ export function answered(
 ): boolean {
     if (item.task !== null) {
         const task = tasks?.find((t) => t.id === item.task)
+        if (item.reason === 'check_in_refused') {
+            return task !== undefined && task.standing !== 'refused'
+        }
         return item.reason === 'awaiting_reply' && task !== undefined && task.standing !== 'awaiting_reply'
     }
     if (item.ticket_key === null) {

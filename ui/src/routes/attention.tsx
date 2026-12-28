@@ -1241,7 +1241,7 @@ function TaskAction({ item, task }: { item: AttentionItem; task: number }) {
             <Button asChild variant="outline">
                 <Link to="/tasks/$id" params={{ id: String(task) }}>
                     {answer ? <MessageSquareReply /> : <Sprout />}
-                    {answer ? 'Answer on' : 'Open'} {taskRef(task)}
+                    {item.reason === 'check_in_refused' ? 'Reply on' : answer ? 'Answer on' : 'Open'} {taskRef(task)}
                 </Link>
             </Button>
         </div>

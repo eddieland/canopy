@@ -36,7 +36,7 @@ function TasksPage() {
         <>
             <PageHeader title="Tasks">
                 One-off work you handed canopy in your own words, about no ticket: a question to explore, an approach to
-                try, the tickets to plan. A worker runs each once in a worktree of its repository and leaves a report, a
+                try, the tickets to plan. By default a worker runs each once in a worktree and leaves a report, a
                 branch, and perhaps a draft PR or some tickets. Those waiting on your reply come first.
             </PageHeader>
             <Panel>

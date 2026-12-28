@@ -49,6 +49,7 @@ const REVIEW_DRAFT_REASONS = new Set(['review_waiting', 'review_unsettled'])
 // they advise it (§47).
 const WAITING = new Set([
     'awaiting_reply',
+    'check_in_refused',
     'flaky_rerun',
     'run_question',
     'untrusted_review',

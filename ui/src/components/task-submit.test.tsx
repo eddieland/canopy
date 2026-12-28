@@ -93,7 +93,9 @@ describe('TaskSubmitForm', () => {
         await waitFor(() => {
             expect(router.state.location.pathname).toBe('/tasks/9')
         })
-        expect(sent).toEqual([{ text: 'Find out why the build is slow.', repo: null, project: null }])
+        expect(sent).toEqual([
+            { text: 'Find out why the build is slow.', repo: null, project: null, allow_check_in: false },
+        ])
         expect(toasts).toEqual([
             { title: 'Submitted task:9; the next tick starts it.', detail: 'web on agent/task/9', tone: 'done' },
         ])
@@ -104,12 +106,15 @@ describe('TaskSubmitForm', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Runs in: web' }))
         fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'mobile' }))
         expect(screen.getByRole('button', { name: 'Runs in: mobile' })).toBeTruthy()
+        const grant = screen.getByRole('checkbox', { name: 'Allow check-ins' })
+        expect(grant.getAttribute('aria-checked')).toBe('false')
+        fireEvent.click(grant)
         write('Plan the offline mode.', '  MOB ')
         submit()
         await waitFor(() => {
             expect(router.state.location.pathname).toBe('/tasks/9')
         })
-        expect(sent).toEqual([{ text: 'Plan the offline mode.', repo: 'mobile', project: 'MOB' }])
+        expect(sent).toEqual([{ text: 'Plan the offline mode.', repo: 'mobile', project: 'MOB', allow_check_in: true }])
     })
 
     it('starts at the one repository the list is narrowed to', async () => {

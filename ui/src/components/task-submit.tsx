@@ -13,6 +13,7 @@ import { Notice } from '@/components/notice'
 import { RepoSelect } from '@/components/repo-picker'
 import { SendKeycap } from '@/components/send-keycap'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { useToast } from '@/hooks/use-toast'
 import { taskSubmittedToast } from '@/lib/outcomes'
 import { useSendKeys } from '@/lib/send-key'
@@ -36,12 +37,13 @@ export function TaskSubmitForm({ tasks, filter }: { tasks: readonly TaskSummary[
     const { data: meta } = useQuery(metaQuery)
     const repos = meta?.repos ?? []
     const [text, setText] = useState('')
+    const [allowCheckIn, setAllowCheckIn] = useState(false)
     const [project, setProject] = useState('')
     // The repository picked for this task, or null for the one it starts at.
     const [picked, setPicked] = useState<string | null>(null)
     const repo = picked ?? submitRepo(repos, filter, tasks)
     const mutation = useMutation({
-        mutationFn: () => submitTask(text, repo, project.trim() === '' ? null : project.trim()),
+        mutationFn: () => submitTask(text, repo, project.trim() === '' ? null : project.trim(), allowCheckIn),
         onSuccess: (submitted) => {
             toast(taskSubmittedToast(submitted))
             void navigate({ to: '/tasks/$id', params: { id: String(submitted.id) } })
@@ -99,6 +101,20 @@ export function TaskSubmitForm({ tasks, filter }: { tasks: readonly TaskSummary[
                     <SendKeycap keys={sendKeys.shortcut} />
                 </Button>
             </div>
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs">
+                <Checkbox
+                    aria-label="Allow check-ins"
+                    checked={allowCheckIn}
+                    disabled={mutation.isPending}
+                    onCheckedChange={(checked) => setAllowCheckIn(checked === true)}
+                />
+                <span>
+                    <span className="font-medium">Allow check-ins</span>{' '}
+                    <span className="text-muted-foreground">
+                        The task can return up to twice within 48 hours using the time left from its first run.
+                    </span>
+                </span>
+            </label>
             <Notice error={mutation.error}>
                 It opens a draft PR only if your text asks for one, and files tickets only in the project you name, none
                 without one.

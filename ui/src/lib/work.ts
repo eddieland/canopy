@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 
-import type { AttentionItem, EpicSummary, RunState, TaskSummary, TicketSummary } from '@/api/types'
+import type { AttentionItem, EpicSummary, RunState, TaskCheckIn, TaskSummary, TicketSummary } from '@/api/types'
 import { answered } from '@/lib/acknowledged'
 import { ask, blocking, severity, shownDetail } from '@/lib/attention'
 import type { Ask } from '@/lib/attention'
@@ -60,6 +60,8 @@ export interface WorkRow {
     may: string | null
     /** The last thing said of it, one line; null when the lists hold none. */
     said: string | null
+    /** The task's current wait or refusal, when its schedule takes the place of the last summary. */
+    checkIn?: TaskCheckIn
     /**
      * The time its age counts from: since it began to wait, for one that waits, else since it last moved. An epic's is
      * when it was submitted or stopped, as its summary carries no activity time.
@@ -105,6 +107,7 @@ const LEAD: Record<Ask, string> = {
 // The same for a task's item or an epic's, where its reason says more than whose it is; any other is `look`.
 const LEAD_BY_REASON: Partial<Record<string, string>> = {
     awaiting_reply: 'answer',
+    check_in_refused: 'reply',
     run_question: 'answer',
     plan_review: 'approve plan',
     // A planner that stopped, most often on a question: a reply settles it.
@@ -156,7 +159,19 @@ export function countKinds(rows: readonly WorkRow[]): Record<WorkKind, number> {
 
 /** Whether the list shows a row: its kind and group are the ones chosen, and what it shows holds every word of `q`. */
 export function workShown(row: WorkRow, filter: WorkFilter): boolean {
-    const text = [row.ref, row.kind, row.may, row.lead, row.title, row.said].join(' ').toLowerCase()
+    const text = [
+        row.ref,
+        row.kind,
+        row.may,
+        row.lead,
+        row.title,
+        row.said,
+        row.checkIn?.reason,
+        row.checkIn?.intent,
+        row.checkIn?.problem,
+    ]
+        .join(' ')
+        .toLowerCase()
     const words = filter.q?.toLowerCase().trim().split(/\s+/u) ?? []
     return (
         (filter.kind === undefined || row.kind === filter.kind) &&
@@ -324,11 +339,13 @@ function taskRow(
     now: number,
 ): WorkRow {
     const look = TASK_LOOK[task.standing]
+    const checkIn = task.check_ins.at(-1)
     const at = task.latest?.ended_at ?? task.latest?.started_at ?? task.submitted_at
     const ended = look.state === 'failed' || task.standing === 'done' || task.standing === 'stopped'
     const base = {
         kind: 'task',
         ref: taskRef(task.id),
+        ...(checkIn?.status === 'pending' || checkIn?.status === 'refused' ? { checkIn } : {}),
         id: String(task.id),
         title: taskTitle(task.text),
         may: ended ? null : 'pushes',

@@ -3,6 +3,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { api, unwrap } from './client'
 import { keys } from './queries'
 import type {
+    CheckInEdit,
     DeskClosed,
     DeskOpened,
     EpicMemberAdded,
@@ -222,8 +223,18 @@ export async function requestReview(
  * `canopy task submit TEXT --repo NAME --project KEY`: the text is queued as a task, run in `repo` (which may be left
  * out in a workspace of one) and filing tickets only in `project`, or none without one; the next tick starts it.
  */
-export async function submitTask(text: string, repo: string | null, project: string | null): Promise<TaskSubmitted> {
-    return unwrap(await api.POST('/api/tasks', { body: { text, repo, project } }))
+export async function submitTask(
+    text: string,
+    repo: string | null,
+    project: string | null,
+    allowCheckIn = false,
+): Promise<TaskSubmitted> {
+    return unwrap(await api.POST('/api/tasks', { body: { text, repo, project, allow_check_in: allowCheckIn } }))
+}
+
+/** Start, postpone or cancel only the wait on this task at the revision the operator read. */
+export async function editCheckIn(id: number, body: CheckInEdit): Promise<void> {
+    unwrap(await api.POST('/api/tasks/{task_id}/check-in', { params: { path: { task_id: id } }, body }))
 }
 
 /** `canopy stop URL`: the PR's review request ends, and a review of it already running finishes. */

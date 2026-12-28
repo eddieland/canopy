@@ -43,7 +43,7 @@ async function row(shown: TaskSummary) {
 async function runRow(run: TaskRun) {
     await renderRouted(
         <ul>
-            <TaskRunRow task={1} run={run} />
+            <TaskRunRow history={[]} task={1} run={run} />
         </ul>,
     )
     return screen.getByTestId(`task-run-${String(run.id)}`)
