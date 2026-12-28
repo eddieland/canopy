@@ -166,7 +166,7 @@ def _choose(
     reason: str | None,
 ) -> Launch:
     if parent and (previous is None or parent.slot_path != run.slot_path):
-        return Launch("different slot" if parent.slot_path != run.slot_path else (reason or "no verified session"))
+        return Launch((reason or "no verified session") if previous is None else "different slot")
     context = _identity(ctx, run, prompt, snapshot, env)
     if context is None:
         return Launch("no isolated store or fixed model")

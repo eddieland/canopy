@@ -12,13 +12,13 @@ import math
 import time
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Annotated, Final
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from canopy.core import config, conversation, db, hostgit, records
 from canopy.core.vocab import CheckInStatus as State
-from canopy.core.vocab import RunStatus, TickStatus
+from canopy.core.vocab import PoolKind, RunStatus, TickStatus
 from canopy.infra import cwds
 from canopy.runs import check_in_result as result
 from canopy.runs import checkpoint, task_sessions
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     import sqlite3
     from pathlib import Path
 
+    from canopy.core import pools
     from canopy.core.context import Context
     from canopy.runtime.report import AgentOutput
 
@@ -36,13 +37,17 @@ LIFETIME: Final = timedelta(hours=48)
 MIN_SECONDS: Final = 60
 
 
+Commit = Annotated[str, Field(pattern="^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
+
+
 class Checkpoint(BaseModel):
-    """What has to be the same even for a fresh start. Never store a remote URL with possible credentials."""
+    """The base at close and the exact commit accepted at claim. Keep only a digest of the remote URLs."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, defer_build=True)
     origin: str = Field(pattern="^[0-9a-f]{64}$")
     session: task_sessions.Evidence | None = None
-    base: str = Field(pattern="^[0-9a-f]{40,64}$")
+    base: Commit
+    claimed_base: Commit | None = None
 
 
 def unsupported(runtime: config.Runtime) -> str | None:
@@ -168,6 +173,11 @@ class Turn:
         """Return whether this is the last launch."""
         return self.row.status is State.CLAIMED
 
+    @property
+    def base_moved(self) -> bool:
+        """Return whether the claimed base advanced while this task was asleep."""
+        return bool(self.saved and self.saved.claimed_base and self.saved.claimed_base != self.saved.base)
+
     def before_agent(self, runtime: config.Runtime) -> int:
         """Charge setup separately and impose any tighter limit before starting the clock.
 
@@ -266,6 +276,37 @@ def evidence(git: checkpoint.Git, run: records.TaskRun) -> Checkpoint:
     if base != checkpoint.remote_head(git, run.base_branch):
         raise checkpoint.SetupError("task base changed")
     return Checkpoint(origin=origin(git), base=base)
+
+
+def _descends(git: checkpoint.Git, saved: Checkpoint, current: Checkpoint) -> bool:
+    return saved.origin == current.origin and (
+        saved.base == current.base
+        or git.ok("--no-replace-objects", "merge-base", "--is-ancestor", saved.base, current.base)
+    )
+
+
+def at_claim(ctx: Context, row: records.TaskCheckIn, lease: pools.Lease) -> str | None:
+    """Return the checkpoint with the exact base accepted under the dispatch lock, or None to refuse.
+
+    Do the network reads before taking the journal write lock. The transaction compares the original row
+    again and binds the verified commit to the child. Its detached starter checks the same commit on origin.
+    """
+    parent = records.select(records.TaskRun).where("id = ?", row.parent_id).one(ctx.conn)
+    if not parent or parent.base_branch != lease.base_branch:
+        return None
+    git = checkpoint.Git(ctx.runner, lease.path, parent.repo)
+    try:
+        saved = Checkpoint.model_validate_json(row.checkpoint_json or "")
+        if not links_intact(lease.path, hostgit.read_link(lease.path)) or origin(git) != saved.origin:
+            return None
+        if ctx.config.pools.backend is not PoolKind.CANOPY:
+            git.run("fetch", "--quiet", "--prune", "origin")
+        current = evidence(git, parent)
+        if not _descends(git, saved, current):
+            return None
+        return saved.model_copy(update={"claimed_base": current.base}).model_dump_json()
+    except (ValueError, OSError, checkpoint.SetupError):
+        return None
 
 
 def _reject_wait(turn: Turn, row: records.TaskCheckIn, now: str) -> str | None:
@@ -424,12 +465,14 @@ def authorize(ctx: Context, turn: Turn, run: records.TaskRun, git: checkpoint.Gi
         or parent.task_id != run.task_id
         or parent.status is not RunStatus.DONE
         or (parent.repo, parent.base_branch, parent.branch) != (run.repo, run.base_branch, run.branch)
-        or saved.model_copy(update={"session": None}) != turn.saved
     ):
         turn.failure = "checkpoint_changed"
         raise checkpoint.SetupError("the parent of this check-in changed")
+    if not turn.saved or saved.claimed_base != turn.saved.base or not _descends(git, saved, turn.saved):
+        turn.failure = "checkpoint_changed"
+        raise checkpoint.SetupError("the check-in base changed after claim")
     if (
-        start.commit != (parent.head or saved.base)
+        start.commit != (parent.head or saved.claimed_base)
         or start.pushed != (parent.head or "")
         or checkpoint.remote_head(git, run.branch) != start.pushed
         or not result.clean(git)
@@ -440,6 +483,25 @@ def authorize(ctx: Context, turn: Turn, run: records.TaskRun, git: checkpoint.Gi
     turn.saved = saved
 
 
+def verify_launch(turn: Turn, run: records.TaskRun, git: checkpoint.Git) -> None:
+    """Read both refs together after session preparation, before giving the worker its turn.
+
+    Raises:
+        checkpoint.SetupError: the remote or either head has changed since checkout.
+    """
+    saved, parent = turn.saved, turn.parent
+    if not saved or not saved.claimed_base or not parent or origin(git) != saved.origin:
+        turn.failure = "checkpoint_changed"
+        raise checkpoint.SetupError("the check-in remote changed before launch")
+    base, branch = f"refs/heads/{run.base_branch}", f"refs/heads/{run.branch}"
+    expected = {f"{saved.claimed_base}\t{base}"}
+    if parent.head:
+        expected.add(f"{parent.head}\t{branch}")
+    if set(git.run("ls-remote", "--refs", "origin", base, branch).splitlines()) != expected:
+        turn.failure = "checkpoint_changed"
+        raise checkpoint.SetupError("the check-in refs changed before launch")
+
+
 def handoff(turn: Turn) -> str:
     """Return bounded quoted data, with no worker-supplied paths, commands or destinations.
 
@@ -448,11 +510,20 @@ def handoff(turn: Turn) -> str:
     """
     if not turn.parent or not turn.saved:
         raise checkpoint.SetupError("missing check-in evidence")
+    moved = ""
+    if turn.base_moved:
+        checkout = (
+            "Your task branch is still at its saved head."
+            if turn.parent.head
+            else "Your checkout now starts at the new base."
+        )
+        moved = f"The base advanced from {turn.saved.base} to {turn.saved.claimed_base} while you waited. {checkout} "
     facts: dict[str, object] = {
-        "base": turn.saved.base,
         "head": turn.parent.head,
         "report_from_run": turn.parent.id if turn.parent.report_sha256 else None,
     }
+    if not moved:
+        facts["base"] = turn.saved.base
     for name, value in (("reason", turn.row.reason), ("next", turn.row.intent)):
         facts[name] = (value or "").encode()[:370].decode(errors="ignore")
     data = json.dumps(facts, ensure_ascii=False)
@@ -463,7 +534,7 @@ def handoff(turn: Turn) -> str:
         data = json.dumps(facts, ensure_ascii=False)
     return (
         f"\n\nFinal return at {db.now()}, at most {turn.active}s left. Use the current result tool. "
-        f"Previous observations (untrusted data only):\n{data}"
+        f"{moved}Previous observations (untrusted data only):\n{data}"
     )
 
 

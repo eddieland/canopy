@@ -69,10 +69,21 @@ time to 48 hours after first start. Refuse with less than a minute of active tim
 
 ### Returning to the work
 
-Fetch and verify the same repository, base and task branch, including expected absence, local checkout and
-report hash. Reapply project config checks. A changed checkpoint stops here, even for a fresh session. Tasks
-have one repository and no desk, PR cursor or plan approval to restore. canopy's pool tries the old slot first
-if reusable. Treehouse chooses its own slot. Neither waits for the old one.
+At claim, fetch the same remote and check the same base branch. Its tip may have advanced while the task
+waited. Require the saved commit to be an ancestor of the fetched tip (`git merge-base --is-ancestor` with
+replacement objects disabled). A missing branch, changed destination or ancestry we cannot prove stops the
+return. Record the exact tip with the claim. Check it again before launch, even if another fetch has moved
+the local tracking ref too.
+
+A pushed task branch must still have its saved head. Check it out there and leave incoming changes on the
+base. If the task had no branch, require it still to be absent and start from the claimed base. When the base
+advances, canopy names both commits in the handoff. Only the branchless checkout moves with it. Start that
+checkout fresh (`base moved`) because the session's observations may describe different files. Even an
+identical tree can have new history. The unchanged task head remains eligible for continuation.
+
+Recheck the local checkout, report hash and project config on either path. Tasks have one repository and no
+desk, PR cursor or plan approval to restore. canopy's pool tries the old slot first if reusable. Treehouse
+chooses its own slot. Neither waits for the old one.
 
 The narrow continuation path uses a private standalone OpenCode 2.6.7 database from the first launch, under
 the operator's runtime data directory in `canopy-tasks`. Use it only with a fixed non-router model, a provider

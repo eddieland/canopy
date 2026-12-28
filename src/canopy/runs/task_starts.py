@@ -198,6 +198,7 @@ def _start(
         model=model.name if model is not None else None,
         runtime=ctx.config.runtime,
         returning=returning,
+        checkpoint_json=check_ins.at_claim(ctx, returning, lease) if returning else None,
     )
     if run_id is None:
         _give_back(pool, lease, log, fields)

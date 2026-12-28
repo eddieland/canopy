@@ -443,7 +443,9 @@ def _prepare(
     slot = git.slot
     if turn and not check_ins.links_intact(slot, link):
         raise SetupError("the task checkout links changed")
-    start = checkpoint.check_out(git, run.base_branch, run.branch, fetched=run.pool is PoolKind.CANOPY)
+    # A check-in fetched on the new lease to verify the base before claiming it.
+    fetched = run.pool is PoolKind.CANOPY or (turn is not None and turn.returning)
+    start = checkpoint.check_out(git, run.base_branch, run.branch, fetched=fetched)
     if turn is not None:
         turn.saved = check_ins.evidence(git, run)
     _place_report(ctx, git, run, log)
@@ -698,6 +700,7 @@ def _timed_launch(
     snapshot: Path,
     env: dict[str, str],
 ) -> tuple[int, str, list[str]]:
+    changed_checkout = turn.base_moved and turn.parent is not None and not turn.parent.head
     turn.launch = task_sessions.prepare(
         ctx,
         run,
@@ -705,9 +708,11 @@ def _timed_launch(
         snapshot=snapshot,
         env=env,
         parent=turn.parent,
-        previous=turn.saved.session if turn.saved else None,
-        reason=turn.row.session_note,
+        previous=turn.saved.session if turn.saved and not changed_checkout else None,
+        reason="base moved" if changed_checkout else turn.row.session_note,
     )
+    if turn.returning:
+        check_ins.verify_launch(turn, run, checkpoint.Git(ctx.runner, Path(run.slot_path), run.repo))
     seconds = turn.before_agent(ctx.config.runtime)
     options = turn.launch.options(env)
     if turn.returning:

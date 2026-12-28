@@ -80,6 +80,10 @@ Wake makes it due. Postpone moves it later, three minutes to a day from now. Can
 A reply replaces the wait. Only a live tick can start it, with the original time left and a free slot.
 Stop also cancels a pending return. After 48 hours from the first start, an unused return expires.
 
+If the base moves forward while the task waits, canopy tells the worker both commits. A pushed task branch
+stays at its saved commit. With no pushed branch, the worker starts at the new base in a fresh session.
+`canopy show task:27` records `fresh (base moved)`. A rewritten or missing base stops the return.
+
 ## The list
 
 [Tasks](/tasks) lists every task you submitted. Those waiting on your reply come first, since they are the only ones

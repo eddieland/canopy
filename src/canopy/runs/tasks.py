@@ -385,6 +385,7 @@ def insert_run(
     model: str | None = None,
     runtime: Runtime | None = None,
     returning: records.TaskCheckIn | None = None,
+    checkpoint_json: str | None = None,
 ) -> int | None:
     """Record task `task`'s run in the slot `lease` holds, logging to `<logs_dir>/<id>.log`, if the task still waits.
 
@@ -403,6 +404,9 @@ def insert_run(
                 or runtime is None
                 or not check_ins.claimable(conn, returning, tick_id, runtime)
             ):
+                return None
+            if checkpoint_json is None:
+                check_ins.refuse(conn, returning, "checkpoint_changed")
                 return None
         elif all(t.id != task.id for t in queued(conn)):
             return None
@@ -434,6 +438,7 @@ def insert_run(
             records.update(records.TaskCheckIn).set(
                 status=CheckInStatus.CLAIMED,
                 child_id=run_id,
+                checkpoint_json=checkpoint_json,
                 changed_at=db.now(),
                 blocker=None,
             ).where("task_id = ?", task.id).run(conn)

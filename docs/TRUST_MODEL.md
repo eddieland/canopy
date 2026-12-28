@@ -1602,12 +1602,15 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
   and advances no cursor. New input supersedes it and stop revokes it. Failure or ambiguity earns no retry.
   Share the original active and setup time, enforce tighter current limits and expire at 48 hours. Decline
   check-ins under a run cost cap because a stop after a priced call cannot bound the next call.
-- **T2 and T4.** Recheck the checkout, remote heads, report and project rules even on a fresh start. Continue
-  only a verified single-model session in the same directory and launch context, in its own private standalone
-  database. This adds a store per eligible task in the operator's runtime data, subject to that account's
-  filesystem access and backups. No copy of a shared login, open server or keep-alive. A process acting as
-  that unsandboxed account could alter files or observe the new path. A prior conversation can still steer
-  its next turn. Where continuity cannot be established, use a fresh session and record why.
+- **T2 and T4.** Recheck the checkout, remote heads, report and project rules even on a fresh start. Only
+  the same remote's base branch may advance during the wait. Require proven ancestry and pin its tip from
+  claim to launch. Keep the task's pushed head unchanged or, if still absent, start from the claimed base
+  with a fresh session when it moved. Continue only a verified single-model session in the same directory
+  and launch context, in its own private standalone database. This adds a store per eligible task in the
+  operator's runtime data, subject to that account's filesystem access and backups. No copy of a shared
+  login, open server or keep-alive. A process acting as that unsandboxed account could alter files or
+  observe the new path. A prior conversation can still steer its next turn. Where continuity cannot be
+  established, use a fresh session and record why.
 - **T5 and T6.** Record authorization, edits, runs, refusal or continuation and each launch's spend once.
   Reason and intent are bounded untrusted data, shown locally and quoted for this task's return. A waiting
   result sends no `task.ended` event. Attention gives the subject and refusal code only.

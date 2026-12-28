@@ -21,11 +21,12 @@ from canopy.core.vocab import CheckInStatus as State
 from canopy.core.vocab import ModelsRead, RunStatus
 from canopy.infra import logs
 from canopy.loop import attention, repeat
-from canopy.runs import check_ins, task_run, task_starts, tasks
+from canopy.runs import check_ins, task_run, task_sessions, task_starts, tasks
 from canopy.runtime.report import ModelUse
 from canopy.runtime.session_models import private
 from tests.canopy.helpers import (
     FakeTime,
+    agent_runs,
     console,
     in_tick,
     inline_context,
@@ -359,7 +360,7 @@ else:
 """
 
 
-@pytest.mark.parametrize("change", ["none", "store", "provider"])
+@pytest.mark.parametrize("change", ["none", "store", "provider", "base", "branch"])
 def test_a_recorded_task_returns_once_and_a_late_read_cannot_double_charge(
     job: Context,
     canopy_env: CanopyEnv,
@@ -386,6 +387,9 @@ def test_a_recorded_task_returns_once_and_a_late_read_cannot_double_charge(
         mock.patch.object(agent_models, "check", autospec=True),
         mock.patch.object(db, "now", autospec=True, return_value="2026-12-27T22:00:28.000Z") as clock,
     ):
+        if change == "branch":
+            branch = tasks.branch(ctx.config.trust.branch_prefix, 1)
+            git("push", "origin", f"HEAD:refs/heads/{branch}", cwd=git_pool.slots[1])
         [started] = start(ctx)
         first = task_run.execute(ctx, started.run_id, out=io.StringIO())
         row = state(ctx)
@@ -398,10 +402,14 @@ def test_a_recorded_task_returns_once_and_a_late_read_cannot_double_charge(
             store.write_bytes(b"an extra turn")
         if change == "provider":
             settings.write_text(settings.read_text().replace("local", "different"))
+        if change in {"base", "branch"}:
+            main_moves(git_pool, "rollout")
         clock.return_value = row.due_at
         [returning] = start(ctx)
         second = task_run.execute(ctx, returning.run_id, out=io.StringIO())
-        if change != "none":
+        if change == "base":
+            assert state(ctx).session_note == "fresh (base moved)"
+        if change not in {"none", "branch"}:
             assert present(state(ctx).session_note).startswith("fresh (")
             assert store.exists()
             assert not start(ctx)  # Even a failed fresh launch has spent the claim.
@@ -421,16 +429,122 @@ def test_a_recorded_task_returns_once_and_a_late_read_cannot_double_charge(
         assert model.cost_usd == run.cost_usd
 
 
-@pytest.mark.parametrize("change", ["new_branch", "lost_branch", "base"])
+@pytest.mark.parametrize(("pushed", "advances"), [(False, 1), (True, 1), (False, 2), (True, 2)])
+def test_a_return_tracks_a_forward_base_only_without_its_own_branch(
+    job: Context,
+    git_pool: GitPool,
+    agent_log: Path,
+    *,
+    pushed: bool,
+    advances: int,
+) -> None:
+    branch = tasks.branch(job.config.trust.branch_prefix, 1)
+    old = present(git_pool.remote_head("main"))
+    if pushed:
+        seed = git_pool.slots[1]
+        (seed / "task.txt").write_text("mine")
+        git("add", "task.txt", cwd=seed)
+        git("commit", "--quiet", "-m", "task work", cwd=seed)
+        git("push", "origin", f"HEAD:refs/heads/{branch}", cwd=seed)
+    head = git_pool.remote_head(branch)
+    row = sleep(job)
+    for step in range(advances):
+        main_moves(git_pool, f"rollout_{step}")
+    new = present(git_pool.remote_head("main"))
+    assert old != new
+    with mock.patch.object(db, "now", autospec=True, return_value=row.due_at):
+        [child] = start(job)
+        claimed = check_ins.Checkpoint.model_validate_json(present(state(job).checkpoint_json))
+        assert (claimed.base, claimed.claimed_base) == (old, new)
+        with private_worker_does(
+            ["sh", "-c", f"git rev-parse HEAD > {tasks.REPORT}"],
+            result={"status": "done", "summary": "Compared."},
+        ):
+            outcome = task_run.execute(job, child.run_id, out=io.StringIO())
+        assert outcome.status is RunStatus.DONE, outcome.note
+        assert not start(job)
+    assert present(tasks.latest_report(job.conn, job.state_dir, 1))[1].strip() == (head if pushed else new)
+    assert git_pool.remote_head(branch) == head
+    assert state(job).status is State.FINISHED
+    if not pushed:
+        assert state(job).session_note == "fresh (base moved)"
+    _, worker = agent_runs(agent_log)
+    assert f"The base advanced from {old} to {new}" in worker["stdin"].split("Previous observations")[0]
+
+
+@pytest.mark.parametrize("change", ["rewritten", "deleted", "other_origin"])
+def test_the_claim_refuses_a_replaced_or_missing_base(job: Context, git_pool: GitPool, change: str) -> None:
+    row = sleep(job)
+    if change == "rewritten":
+        replacement = git("commit-tree", "main^{tree}", "-m", "new root", cwd=git_pool.origin)
+        git("update-ref", "refs/heads/main", replacement, cwd=git_pool.origin)
+    elif change == "deleted":
+        git("update-ref", "-d", "refs/heads/main", cwd=git_pool.origin)
+    else:
+        git("remote", "set-url", "origin", git_pool.origin.as_uri(), cwd=git_pool.slots[0])
+    with (
+        mock.patch.object(db, "now", autospec=True, return_value=row.due_at),
+        mock.patch.object(task_starts, "_spawn", autospec=True) as spawn,
+    ):
+        assert not start(job)
+        spawn.assert_not_called()
+    assert state(job).status is State.REFUSED
+    assert state(job).child_id is None
+    assert state(job).blocker == "checkpoint_changed"
+
+
+@pytest.mark.parametrize("refetched", [False, True])
+def test_another_advance_between_claim_and_launch_does_not_change_the_claim(
+    job: Context,
+    git_pool: GitPool,
+    *,
+    refetched: bool,
+) -> None:
+    row = sleep(job)
+    main_moves(git_pool, "before_claim")
+    accepted = git_pool.remote_head("main")
+    with (
+        mock.patch.object(db, "now", autospec=True, return_value=row.due_at),
+        mock.patch.object(task_run, "_run_agent", autospec=True) as launch,
+    ):
+        [child] = start(job)
+        main_moves(git_pool, "after_claim")
+        if refetched:
+            # Another lease can advance a shared remote-tracking ref as well as origin.
+            git("fetch", "origin", cwd=Path(present(tasks.get_run(job.conn, child.run_id)).slot_path))
+        outcome = task_run.execute(job, child.run_id, out=io.StringIO())
+        launch.assert_not_called()
+        assert outcome.status is RunStatus.CRASHED
+        assert not start(job)
+    assert state(job).status is State.REFUSED
+    saved = check_ins.Checkpoint.model_validate_json(present(state(job).checkpoint_json))
+    assert saved.claimed_base == accepted
+
+
+def test_a_move_during_session_preparation_costs_no_worker(job: Context, git_pool: GitPool, agent_log: Path) -> None:
+    row = sleep(job)
+    move = intercept(task_sessions.prepare, lambda: main_moves(git_pool, "during_setup"))
+    with (
+        mock.patch.object(db, "now", autospec=True, return_value=row.due_at),
+        mock.patch.object(task_sessions, "prepare", autospec=True, side_effect=move),
+    ):
+        [child] = start(job)
+        outcome = task_run.execute(job, child.run_id, out=io.StringIO())
+        assert outcome.status is RunStatus.CRASHED
+        assert not start(job)
+    assert state(job).status is State.REFUSED
+    assert state(job).blocker == "checkpoint_changed"
+    assert len(agent_runs(agent_log)) == 1
+
+
+@pytest.mark.parametrize("change", ["new_branch", "lost_branch"])
 def test_reauthorization_never_falls_back_to_base(job: Context, git_pool: GitPool, change: str) -> None:
     branch = tasks.branch(job.config.trust.branch_prefix, 1)
     if change == "lost_branch":
         git("push", "origin", f"HEAD:refs/heads/{branch}", cwd=git_pool.slots[1])
     row = sleep(job)
     assert row.status is State.PENDING
-    if change == "base":
-        main_moves(git_pool, "base_changed")
-    elif change == "new_branch":
+    if change == "new_branch":
         git("push", "origin", f"HEAD:refs/heads/{branch}", cwd=git_pool.slots[1])
     else:
         git("push", "origin", "--delete", branch, cwd=git_pool.slots[1])
