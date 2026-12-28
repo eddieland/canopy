@@ -72,7 +72,10 @@ The timer promises no free slot.
 Under the dispatch lock the usual guards and a new lease precede the conditional claim. Insert the child and
 claim in one transaction. Never reopen a claim, even for a provable non-start. Reconcile can settle
 the recorded run without guessing which side of spawn a dead starter reached. A permanent refusal raises
-`check_in_refused` until reply or stop. A third request or failed continuation earns no retry.
+`check_in_refused` until reply or stop. If the first return runs but its request for a second is refused,
+the first row keeps the reason prefixed with `next:`. This names the refused request without recording a
+second acceptance or renumbering the run. A third request or failed continuation earns no retry. A rejected
+wait on the final leg rules out the missing-result retry before another model invocation.
 
 Reserve active and setup seconds at the first start. Charge elapsed monotonic seconds, rounded up, including
 both attempts to obtain a result. Subtract checkout and launch preparation from setup separately. The agent,

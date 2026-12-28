@@ -117,7 +117,9 @@ def _span(seconds: int) -> str:
 def _schedule(row: records.TaskCheckIn) -> None:
     ref = f"task:{row.task_id}"
     state = standing(row, row.status.value).removeprefix("check-in ")
-    click.echo(f"{ref} check-in {state}  {_which(row)}")
+    # The explanation names the refused request. Its number can differ from the leg that made it.
+    label = "" if row.status is CheckInStatus.REFUSED else f"  {_which(row)}"
+    click.echo(f"{ref} check-in {state}{label}")
     due = check_ins.instant(row.due_at)
     if row.status is CheckInStatus.PENDING and due:
         seconds = int((due - db.parse_time(db.now())).total_seconds())

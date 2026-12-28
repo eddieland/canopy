@@ -190,7 +190,12 @@ def test_after_downtime_only_one_tick_can_return_the_task(job: Context, number: 
 
 @pytest.mark.parametrize("expired", [True, False])
 @pytest.mark.parametrize("number", [1, 2])
-def test_deadline_or_budget_exhaustion_gets_one_attention_item(job: Context, number: int, *, expired: bool) -> None:
+def test_deadline_or_budget_exhaustion_gets_one_attention_item(
+    job: Context,
+    number: int,
+    *,
+    expired: bool,
+) -> None:
     row = sleep(job, number)
     if not expired:
         records.update(records.TaskCheckIn).set(active_seconds=59).where("id = ?", row.id).run(job.conn)
@@ -200,6 +205,7 @@ def test_deadline_or_budget_exhaustion_gets_one_attention_item(job: Context, num
     assert state(job).status is State.REFUSED
     [item] = attention.listed(job)
     assert item.reason == "check_in_refused"
+    assert item.detail.startswith("First return refused." if number == 1 else "Second return refused.")
     assert "Rollout" not in str(item)
     assert "canopy reply task:1" in item.detail
     c, _ = signed_in_client(job)
@@ -299,7 +305,8 @@ def test_the_final_return_retries_a_missing_result_but_never_a_third_wait(
         assert len(agent_runs(agent_log)) == 3
         assert outcome.status is RunStatus.UNKNOWN
         assert (state(job).status, state(job).blocker) == (State.REFUSED, "return_limit")
-        assert len(attention.listed(job)) == 1
+        [item] = attention.listed(job)
+        assert item.detail.startswith("Third return refused.")
     else:
         assert len(agent_runs(agent_log)) == 4
         assert outcome.status is RunStatus.DONE
@@ -712,7 +719,13 @@ def test_a_due_return_waits_for_capacity_and_a_live_tick(job: Context) -> None:
         assert start(job)[0].task_id == 1
 
 
-def test_clock_jump_past_the_minimum_during_cleanup_cannot_arm_a_wait(job: Context) -> None:
+@pytest.mark.parametrize("number", [1, 2])
+def test_clock_jump_past_the_minimum_during_cleanup_cannot_arm_a_wait(
+    job: Context,
+    number: int,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    before_wait(job, number)
     original = db.now()
     clock = mock.create_autospec(db.now, return_value=original)
     due = wait()
@@ -729,8 +742,16 @@ def test_clock_jump_past_the_minimum_during_cleanup_cannot_arm_a_wait(job: Conte
         outcome = task_run.execute(job, parent.run_id, out=io.StringIO())
     assert outcome.status is RunStatus.FAILED
     assert outcome.status is present(tasks.get_run(job.conn, parent.run_id)).status
-    assert state(job).blocker == "invalid_time"
     assert state(job).status is State.REFUSED
+    [item] = attention.listed(job)
+    which = "First" if number == 1 else "Second"
+    assert item.detail.startswith(f"{which} return refused. The requested time was invalid")
+    assert operator("show", "task:1") == 0
+    assert f"{which} return refused." in capsys.readouterr().out
+    c, _ = signed_in_client(job)
+    [entry] = c.get("/api/tasks/1").json()["task"]["check_ins"]
+    assert entry["number"] == 1
+    assert entry["problem"].startswith(f"{which} return refused.")
 
 
 @pytest.mark.parametrize(
@@ -893,7 +914,9 @@ def test_the_second_request_cannot_replenish_any_limit(job: Context, limit: str)
         ):
             task_run.execute(job, run.run_id, out=io.StringIO())
         assert state(job).status is State.REFUSED
-        assert state(job).blocker == {"setup": "budget", "expiry": "expired", "active": "wind_down"}[limit]
+        assert state(job).blocker == {"setup": "budget", "expiry": "next:expired", "active": "next:wind_down"}[limit]
+        [item] = attention.listed(job)
+        assert item.detail.startswith("First return refused." if limit == "setup" else "Second return refused.")
         assert not start(job)
 
 

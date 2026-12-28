@@ -37,6 +37,8 @@ if TYPE_CHECKING:
 
 LIFETIME: Final = timedelta(hours=48)
 MIN_SECONDS: Final = 60
+#: A rejected request spends no return. Its reason lives on the claim that made it, apart from a launch failure.
+NEXT_WAIT: Final = "next:"
 
 
 Commit = Annotated[str, Field(pattern="^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
@@ -385,12 +387,14 @@ def close(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn | None) -> 
         change = change.set(status=State.STOPPED)
     elif row.child_id and _new_instruction(conn, run.id):
         change = change.set(status=State.SUPERSEDED)
-    elif run.status not in (RunStatus.DONE, RunStatus.BLOCKED) or turn is None:
-        change = change.set(status=State.REFUSED, blocker=(turn and turn.failure) or run.status.value)
-    elif turn.request is None:
-        change = change.set(status=State.FINISHED)
+    elif turn is None or turn.request is None:
+        if turn and run.status in (RunStatus.DONE, RunStatus.BLOCKED):
+            change = change.set(status=State.FINISHED)
+        else:
+            change = change.set(status=State.REFUSED, blocker=(turn and turn.failure) or run.status.value)
     elif turn.failure or turn.saved is None or not turn.can_wait or run.status is not RunStatus.DONE:
-        change = change.set(status=State.REFUSED, blocker=turn.failure or "invalid_request")
+        why = turn.failure or (run.status.value if run.status is not RunStatus.DONE else "invalid_request")
+        change = change.set(status=State.REFUSED, blocker=NEXT_WAIT + why if turn.returning else why)
     else:
         # End the first claim and create its successor in the same close. No edits or launch choice carry over.
         if turn.returning:

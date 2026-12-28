@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Final
 from canopy.core import records
 from canopy.core.items import Item
 from canopy.core.vocab import CheckInStatus
+from canopy.runs import check_ins
 
 if TYPE_CHECKING:
     import sqlite3
@@ -46,7 +47,13 @@ _REASONS: Final = {
 def problem(row: records.TaskCheckIn) -> str | None:
     """Return the reason for a hold or refusal, without printing any worker text."""
     if row.status is CheckInStatus.REFUSED:
-        return _REASONS.get(row.blocker or "", "The run failed.")
+        blocker = row.blocker or ""
+        # The row's number still identifies the leg in run history, even if it asked for another.
+        another = blocker.startswith(check_ins.NEXT_WAIT) or blocker == "return_limit"
+        number = row.number + 1 if another else row.number
+        which = {1: "First", 2: "Second", 3: "Third"}[number]
+        why = _REASONS.get(blocker.removeprefix(check_ins.NEXT_WAIT), "The run failed.")
+        return f"{which} return refused. {why}"
     if row.status is CheckInStatus.PENDING and row.blocker:
         return _REASONS.get(row.blocker, "Waiting for the next tick.")
     return None
@@ -69,7 +76,6 @@ def refusals(conn: sqlite3.Connection) -> list[Item]:
     found: list[Item] = []
     for row in rows:
         ref = f"task:{row.task_id}"
-        which = "First" if row.number == 1 else "Second"
-        detail = f"{which} return refused. {problem(row)} Reply to continue with `canopy reply {ref} TEXT`."
+        detail = f"{problem(row)} Reply to continue with `canopy reply {ref} TEXT`."
         found.append(Item(ref, "check_in_refused", detail, row.changed_at))
     return found

@@ -36,10 +36,11 @@ function Due({ at }: { at: string }) {
 /** A task's timed return on Work, Tasks and its page. Only the pending version shown can be edited. */
 export function CheckIn({ task, entry, className }: { task: number; entry: TaskCheckIn; className?: string }) {
     const clock = useClock()
-    const which = entry.number === 1 ? 'First return' : 'Second return'
     const pending = entry.status === 'pending'
     const refused = entry.status === 'refused'
     const running = entry.status === 'claimed'
+    // A refusal may concern a further request by this leg. Its explanation names the requested return.
+    const which = refused ? 'Check-in' : entry.number === 1 ? 'First return' : 'Second return'
     if (!pending && !refused && !running && entry.status !== 'cancelled') {
         return null
     }
@@ -49,8 +50,8 @@ export function CheckIn({ task, entry, className }: { task: number; entry: TaskC
             className={cn('grid min-w-0 gap-1 text-xs leading-relaxed wrap-anywhere', className)}
         >
             <p>
-                <span className="font-medium">{which}</span> {pending && entry.due_at && <Due at={entry.due_at} />}
-                {refused && <>refused. {entry.problem} Reply to continue.</>}
+                {refused ? <>{entry.problem} Reply to continue.</> : <span className="font-medium">{which}</span>}{' '}
+                {pending && entry.due_at && <Due at={entry.due_at} />}
                 {running && entry.child_id !== null && (
                     <>
                         running · <TaskRunLink task={task} run={entry.child_id} />
