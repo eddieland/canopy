@@ -70,6 +70,7 @@ from canopy.runs import (
 from canopy.runs import task_starts as starts
 from canopy.runs.checkpoint import SetupError
 from canopy.runtime import project_config, servers, stdout
+from canopy.runtime.watch import Watch
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -448,7 +449,8 @@ def _prepare(
     start = checkpoint.check_out(git, run.base_branch, run.branch, fetched=fetched)
     if turn is not None:
         turn.saved = check_ins.evidence(git, run)
-    _place_report(ctx, git, run, log)
+    parent_id = turn.row.parent_id if turn and turn.returning else None
+    _place_report(ctx, git, run, log, parent_id=parent_id)
     if turn and turn.returning:
         check_ins.authorize(ctx, turn, run, git, start)
         if turn.parent and plans.read(slot / tasks.REPORT).sha256 != turn.parent.report_sha256:
@@ -634,14 +636,22 @@ def _marks(ctx: Context) -> commit_hooks.Marks:
     return commit_hooks.marks(ctx.config, key=None, model=model.name if model is not None else None)
 
 
-def _place_report(ctx: Context, git: checkpoint.Git, run: records.TaskRun, log: logs.TickAdapter) -> None:
+def _place_report(
+    ctx: Context,
+    git: checkpoint.Git,
+    run: records.TaskRun,
+    log: logs.TickAdapter,
+    *,
+    parent_id: int | None,
+) -> None:
     """Have git ignore the slot's report, and put a copy of the task's latest report there, if it has one (§36).
 
     Raises:
         SetupError: the exclude file or the copy could not be written.
     """
     checkpoint.ignore(git, tasks.REPORT)
-    latest = tasks.latest_report(ctx.conn, ctx.state_dir, run.task_id)
+    # A wait without a report also binds that absence. An older report would contradict its handoff.
+    latest = tasks.latest_report(ctx.conn, ctx.state_dir, run.task_id, from_run=parent_id)
     if latest is None:
         return
     earlier, text = latest
@@ -719,10 +729,11 @@ def _timed_launch(
         if options:
             message = f"Continue task:{run.task_id} in {run.slot_path}, on {run.branch} against {run.base_branch}."
         message += check_ins.handoff(turn)
-    else:
+    if turn.can_wait:
         env[check_in_result.SLOT] = run.slot_path
         env[check_in_result.WARNING] = str(int(db.parse_time(db.now()).timestamp() + turn.warning))
-        message += f"\n\nIt is {db.now()}. One timed check-in is available in the result tool, within this budget."
+        remaining = turn.row.max_returns - (turn.row.number if turn.returning else 0)
+        message += f"\n\nIt is {db.now()}. Timed check-ins left within this budget: {remaining}. Ask for one at a time."
     turn.launch.message = message
     return seconds, message, options
 
@@ -839,7 +850,14 @@ def _run_agent(
 
     # A run that ends with no result is asked once more for it, in its session (DESIGN §13).
     try:
-        done, reported = ask_again.run(start, reports, server=cards.SERVER, version=runtime.version, seconds=seconds)
+        done, reported = ask_again.run(
+            start,
+            reports,
+            server=cards.SERVER,
+            version=runtime.version,
+            seconds=seconds,
+            retry_if=lambda text: not _over_limit(ctx, turn, text),
+        )
     finally:
         if turn is not None:
             turn.ended()
@@ -874,7 +892,7 @@ def _tools(
     # What it reports with canopy's `result` tool: the tickets it may file, and its answers to a list it was given.
     files = task.project is not None and ctx.config.policy.max_follow_ups > 0
     groups = [*([follow_ups.GROUP] if files else []), *([checklist_answers.GROUP] if held else [])]
-    if turn is not None and not turn.returning:
+    if turn is not None and turn.can_wait:
         groups.append(check_in_result.GROUP)
     reports = CONTRACT.asked(groups)
     env |= reports.env()
@@ -883,6 +901,19 @@ def _tools(
     env[cards.ANSWERS_ENV] = str(answers)
     env |= commit_hooks.env(snapshot, marks, os.environ, held, slots=[slot])
     return reports
+
+
+def _over_limit(ctx: Context, turn: check_ins.Turn | None, text: str) -> bool:
+    # A rejected wait on the last leg is a refusal, not a missing result to ask the model for again.
+    if turn is None or turn.can_wait:
+        return False
+    watch = Watch(version=ctx.config.runtime.version)
+    for line in text.splitlines(keepends=True):
+        change = watch.read(line)
+        call = change.called if change else None
+        if call and call.tool == run_result.tool_name(cards.SERVER) and call.input.get("status") == "waiting":
+            return True
+    return False
 
 
 def _record(
@@ -908,6 +939,9 @@ def _record(
             if isinstance(validated, check_in_result.Group) and validated.check_in is not None:
                 turn.request = validated.check_in
                 turn.reason = validated.model_dump()["summary"]
+        elif _over_limit(ctx, turn, done.stdout):
+            turn.excess_wait = True
+            turn.failure = turn.failure or "return_limit"
     elif output.session_id is not None or output.usage is not None:
         db.set_run_report(
             ctx.conn,

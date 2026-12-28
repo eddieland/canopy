@@ -1,5 +1,6 @@
-import type { TaskRun, TaskSummary } from '@/api/types'
+import type { TaskCheckIn, TaskRun, TaskSummary } from '@/api/types'
 import { Age } from '@/components/age'
+import { CheckIn } from '@/components/check-in'
 import { Copyable } from '@/components/copy-button'
 import { Cost } from '@/components/cost'
 import { LinkedText } from '@/components/linked-text'
@@ -13,7 +14,7 @@ import { TicketTitle } from '@/components/ticket-title'
 import { Clipped } from '@/components/tip'
 import { rowLineFrom } from '@/lib/rows'
 import { RUN_TEXT } from '@/lib/run-state'
-import { TASK_LOOK, taskTitle } from '@/lib/tasks'
+import { TASK_LOOK, taskLeg, taskTitle } from '@/lib/tasks'
 import { cn } from '@/lib/utils'
 
 /**
@@ -23,6 +24,7 @@ import { cn } from '@/lib/utils'
  */
 export function TaskRow({ task }: { task: TaskSummary }) {
     const look = TASK_LOOK[task.standing]
+    const checkIn = task.check_ins.at(-1)
     const said = task.latest?.summary?.split('\n', 1)[0] ?? ''
     return (
         <ListRow kind="task" data-testid={`task-${String(task.id)}`}>
@@ -34,12 +36,18 @@ export function TaskRow({ task }: { task: TaskSummary }) {
             <Clipped text={task.repo} mono className="text-xs text-muted-foreground" />
             <TicketTitle title={taskTitle(task.text)} />
             <Age at={task.submitted_at} variant="ago" className="text-right" />
-            {said !== '' && (
-                <RowLine from="title">
-                    <Clipped text={said} className="block text-xs text-muted-foreground">
-                        <LinkedText text={said} />
-                    </Clipped>
+            {checkIn?.status === 'pending' || checkIn?.status === 'refused' ? (
+                <RowLine from="state">
+                    <CheckIn task={task.id} entry={checkIn} />
                 </RowLine>
+            ) : (
+                said !== '' && (
+                    <RowLine from="title">
+                        <Clipped text={said} className="block text-xs text-muted-foreground">
+                            <LinkedText text={said} />
+                        </Clipped>
+                    </RowLine>
+                )
             )}
         </ListRow>
     )
@@ -50,7 +58,8 @@ export function TaskRow({ task }: { task: TaskSummary }) {
  * its page), cost, and when; under them, what it said, its progress on one line while it runs, the PRs it named, and
  * its session.
  */
-export function TaskRunRow({ task, run }: { task: number; run: TaskRun }) {
+export function TaskRunRow({ task, run, history }: { task: number; run: TaskRun; history: TaskCheckIn[] }) {
+    const leg = taskLeg(history, run.id)
     return (
         <ListRow kind="own-run" className="group/copy" data-testid={`task-run-${String(run.id)}`}>
             <span className={cn('flex items-center gap-1.5 font-mono text-xs', RUN_TEXT[run.state])}>
@@ -62,6 +71,11 @@ export function TaskRunRow({ task, run }: { task: number; run: TaskRun }) {
                 <Cost usd={run.cost_usd} />
             </span>
             <Age variant="span" started={run.started_at} ended={run.ended_at ?? null} className="text-right" />
+            {leg && (
+                <RowLine from="facts" className="text-xs">
+                    {leg}
+                </RowLine>
+            )}
             {run.summary && <RichText text={run.summary} lines={SUMMARY_LINES} className={rowLineFrom('facts')} />}
             {run.card !== null && run.ended_at === null && (
                 <RowLine from="facts">

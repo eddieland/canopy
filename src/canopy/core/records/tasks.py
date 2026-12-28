@@ -130,11 +130,15 @@ class TaskTicket(Row):
 
 @dataclass(frozen=True)
 class TaskCheckIn(Row):
-    """A task's authorization and the remainder of its first run's budget (DESIGN §50)."""
+    """One return under a task's authorization and the remainder of its first run's budget (DESIGN §50)."""
 
     TABLE: ClassVar[LiteralString] = "task_check_ins"
 
+    id: int
     task_id: int
+    number: int
+    max_returns: int
+    revision: int
     status: CheckInStatus
     changed_at: str
     parent_id: int | None
@@ -158,6 +162,8 @@ class TaskCheckInEdit(Row):
 
     id: int
     task_id: int
+    check_in_id: int
+    channel: str
     action: str
     at: str
     previous: str

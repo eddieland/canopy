@@ -20,7 +20,7 @@ from canopy.core.config import Rendered, render_command
 from canopy.runtime import invocation, stdout
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from canopy.infra import procs
@@ -70,10 +70,12 @@ def run(
     server: str,
     version: Version,
     seconds: float,
+    retry_if: Callable[[str], bool] | None = None,
 ) -> tuple[procs.Result, str]:
     """Run an agent with `start`, which `seconds` bound in all, and once more in its session if it reported no result.
 
     `asked` is what the run reports with the `result` tool of its server `server`, on the runtime `version` runs.
+    With no result, `retry_if` may rule out a second start from the first start's output.
 
     Returns:
         The agent's process, its output that of both starts when it was asked again, and the result it reported, as
@@ -82,7 +84,7 @@ def run(
     began = time.monotonic()
     done = start(None)
     found = run_result.reported(done.stdout, asked, server=server, version=version)
-    if found:
+    if found or (retry_if is not None and not retry_if(done.stdout)):
         return done, found
     again = _again(done, server=server, version=version, seconds=seconds - (time.monotonic() - began))
     if again is None:

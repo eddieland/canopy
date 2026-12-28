@@ -1,4 +1,4 @@
-import type { RunState, TaskRun, TaskStanding, TaskSummary } from '@/api/types'
+import type { RunState, TaskCheckIn, TaskRun, TaskStanding, TaskSummary } from '@/api/types'
 import { inRepos, reposIn } from '@/lib/repo-filter'
 
 /** Where a task stands as the tasks list shows it: the run state it is colored as, and the word it reads. */
@@ -16,6 +16,8 @@ export interface TaskLook {
  * color, in its own word.
  */
 export const TASK_LOOK: Record<TaskStanding, TaskLook> = {
+    waiting: { state: 'stopped', word: 'waiting' },
+    refused: { state: 'blocked', word: 'refused' },
     queued: { state: 'stopped', word: 'queued' },
     running: { state: 'running', word: 'running' },
     awaiting_reply: { state: 'blocked', word: 'waiting on you' },
@@ -99,4 +101,14 @@ export function noReport(task: Pick<TaskSummary, 'standing'>, runs: readonly Tas
 /** The PRs a task's runs named, each once, in the order they first named them. */
 export function taskPrs(runs: readonly TaskRun[]): string[] {
     return [...new Set(runs.flatMap((run) => run.prs))]
+}
+
+/** Where this run fits in a task's check-ins, including how the session was chosen. */
+export function taskLeg(history: readonly TaskCheckIn[], run: number): string | null {
+    const leg = history.find((entry) => entry.child_id === run)
+    if (leg === undefined) {
+        return history[0]?.parent_id === run ? 'Initial run' : null
+    }
+    const which = leg.number === 1 ? 'First return' : 'Second return'
+    return leg.launch ? `${which}. ${leg.launch}` : which
 }

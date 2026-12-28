@@ -498,6 +498,7 @@ def a_check_in_belongs_to_its_task(world: World) -> Iterator[str]:
         """
         SELECT c.task_id FROM task_check_ins c
         JOIN tasks t ON t.id = c.task_id
+        LEFT JOIN task_check_ins first ON first.task_id = c.task_id AND first.number = 1
         LEFT JOIN task_runs p ON p.id = c.parent_id
         LEFT JOIN task_runs r ON r.id = c.child_id
         LEFT JOIN ticks k ON k.id = r.tick_id
@@ -505,6 +506,11 @@ def a_check_in_belongs_to_its_task(world: World) -> Iterator[str]:
            OR (c.status = 'pending' AND (p.status <> 'done' OR c.active_seconds < 60 OR c.setup_seconds <= 0))
            OR (p.task_id <> c.task_id OR r.task_id <> c.task_id OR k.dry_run)
            OR (c.child_id IS NOT NULL AND r.started_at < c.due_at)
+           OR (c.number = 2 AND (
+               first.status IS NOT 'finished' OR first.max_returns <> 2 OR first.child_id IS NOT c.parent_id
+               OR c.expires_at IS NOT first.expires_at OR c.active_seconds > first.active_seconds
+               OR c.setup_seconds > first.setup_seconds
+           ))
         """,
     ):
         yield f"task:{row['task_id']} has a check-in without authority"

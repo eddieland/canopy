@@ -506,11 +506,11 @@ test.describe('turned on', () => {
     test('the mock has spent enough for a party hat and nothing dearer', async ({ page }) => {
         await page.goto('settings')
         await settled(page)
-        await expect(page.getByTestId('hats-wallet')).toContainText('$119.47')
+        await expect(page.getByTestId('hats-wallet')).toContainText('$120.03')
         await page.getByTestId('hats-toggle').click()
         await expect(page.getByTestId('hat-party-buy')).toBeEnabled()
         await expect(page.getByTestId('hat-beanie-buy')).toBeDisabled()
-        await expect(page.getByTestId('hat-beanie-buy')).toHaveAttribute('title', '$130.53 short')
+        await expect(page.getByTestId('hat-beanie-buy')).toHaveAttribute('title', '$129.97 short')
     })
 
     for (const theme of THEMES) {

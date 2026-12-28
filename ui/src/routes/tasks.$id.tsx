@@ -6,6 +6,7 @@ import { taskQuery } from '@/api/queries'
 import type { TaskDetail } from '@/api/types'
 import { Age } from '@/components/age'
 import { Attachments } from '@/components/attachments'
+import { CheckIn } from '@/components/check-in'
 import { ListPanel } from '@/components/list-panel'
 import { Notice } from '@/components/notice'
 import { Empty, PageHeader, Panel, PanelLoading, PanelScroll } from '@/components/panel'
@@ -74,6 +75,7 @@ function TaskPage() {
 function Task({ detail }: { detail: TaskDetail }) {
     const { task, runs, tickets } = detail
     const look = TASK_LOOK[task.standing]
+    const latest = task.check_ins.at(-1)
     const runsOrder = useListOrder('task-runs')
     useOpensFailure(task)
     return (
@@ -107,6 +109,7 @@ function Task({ detail }: { detail: TaskDetail }) {
                 )}
             >
                 <Panel className="2xl:col-start-1 2xl:row-start-1" data-testid="task-conversation">
+                    {latest && <CheckIn task={task.id} entry={latest} className="border-b p-3" />}
                     <TaskStory detail={detail} />
                     {/* What you attached for its runs to read; your text and replies say what to do with it (§22). */}
                     <Attachments
@@ -128,7 +131,7 @@ function Task({ detail }: { detail: TaskDetail }) {
                     <PanelScroll label="Runs">
                         <RowList kind="own-run" className="divide-y">
                             {ordered('task-runs', runsOrder, runs).map((run) => (
-                                <TaskRunRow key={run.id} task={task.id} run={run} />
+                                <TaskRunRow key={run.id} task={task.id} run={run} history={task.check_ins} />
                             ))}
                         </RowList>
                     </PanelScroll>

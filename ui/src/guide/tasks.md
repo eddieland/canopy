@@ -15,8 +15,8 @@ The three get confused, so here is the line between them.
   It changes nothing, ever.
 - **A task** is one-off, and it's yours alone. Your text is the instruction, and your submitting it is the whole
   authorization: the overseer never sees it and never decides whether it runs, so nothing a stranger writes in a PR or
-  a ticket can start, steer, or stop one. It runs when you ask, again if you reply, and once more if you allow a
-  [timed return](#one-timed-return) and the worker requests it.
+  a ticket can start, steer, or stop one. It runs when you ask, again if you reply, and up to twice more if you allow
+  [scheduled check-ins](#scheduled-check-ins) and the worker requests them.
 
 If you'd file it in the tracker anyway, it's a ticket. If you'd want it every Monday, it's a chore. If you'd otherwise
 open a terminal and an agent session for twenty minutes, it's a task.
@@ -31,8 +31,9 @@ there's no toolbar here, to keep the panel one line high. Beside the text:
 - **The repository** it runs in, shown only when the workspace has more than one. It starts at the one the list is
   narrowed to, else the one your newest task ran in, so a run of tasks against one repository needs no clicking.
 - **The project**, optional: the tracker project it may file tickets in. Leave it empty and it files none.
+- **Allow check-ins**, off by default. Tick it to let this task come back after a wait.
 
-The line under them is the whole of what a task may do outside its branch: it opens a PR, as a draft, only when your
+The line below says what a task may do outside its branch. It opens a PR, as a draft, only when your
 text asks for one, and files tickets only in the project you name, with no queue label, so none of them is worked until
 you say so. A refusal takes that line's place and names its guard, as the shell would: `bad_project` for a project that
 isn't a plain key, `unknown_repo` for a repository the workspace doesn't have.
@@ -55,9 +56,10 @@ everything else, and `capacity.max_tasks` caps how many of those may be tasks, s
 queue. Its worker works on the branch `agent/task/N` (your `trust.branch_prefix`, then `task/N`), and pushes only if it
 changed something. A task that commits nothing has not failed; sometimes the answer is the report.
 
-## One timed return
+## Scheduled check-ins
 
-If the answer depends on something running elsewhere, allow one check-in from the shell. It's off by default.
+If the rollout takes an hour, the worker can give its slot back and look again in an hour. If it's still
+rolling out, it can look once more. Turn on **Allow check-ins** when you submit the task, or use the shell.
 This takes OpenCode 2, the default private worker command and no per-run cost cap.
 
 ```sh
@@ -66,9 +68,16 @@ canopy status
 canopy show task:27
 ```
 
-The worker can ask to return in three minutes to a day and give back the slot. `status` shows the local time,
-why it's waiting and whether it's due or held. `show` adds the next step, time left and both run ids. The web
-list shows the run that ended. Check the shell for the return.
+[Work](/work), [Tasks](/tasks) and the task's own page show which return is due, when on your clock, how
+long until then, what it's waiting for and what it plans to do next. The setup and active time left come
+from the first run. Both returns must fit within 48 hours of that run's start. A task submitted under the
+old one-return rule still gets just one.
+
+- **Start now** makes it due. The next live tick still needs a free slot and the usual checks to pass.
+- **Postpone** lets you pick a later time on your clock. Choose three minutes to a day from now, before expiry.
+- **Cancel check-in** drops the return. It already counted when canopy accepted it. You can still reply.
+
+The same controls in the shell take the task number. Include the offset when setting a time.
 
 ```sh
 canopy check-in wake task:27
@@ -76,21 +85,21 @@ canopy check-in postpone task:27 2026-12-28T09:40:00-05:00
 canopy check-in cancel task:27
 ```
 
-Wake makes it due. Postpone moves it later, three minutes to a day from now. Cancel drops the return.
-A reply replaces the wait. Only a live tick can start it, with the original time left and a free slot.
-Stop also cancels a pending return. After 48 hours from the first start, an unused return expires.
+A reply replaces the wait with your instruction. Stop ends the task. Once the loop claims a return, open
+the task to see the live run and stop it if necessary. If the return expires or canopy refuses it,
+[Attention](/attention) explains why. Reply on the task to continue or stop it to close the matter.
 
-If the base moves forward while the task waits, canopy tells the worker both commits. A pushed task branch
-stays at its saved commit. With no pushed branch, the worker starts at the new base in a fresh session.
-`canopy show task:27` records `fresh (base moved)`. A rewritten or missing base stops the return.
+**Runs** and `canopy show task:27` give the cost of each run and explain whether it continued the previous
+session or started fresh. A pushed task branch stays at its saved commit even if the base advances.
+With no pushed branch, the worker starts fresh at the new base. A rewritten or missing base stops the return.
 
 ## The list
 
-[Tasks](/tasks) lists every task you submitted. Those waiting on your reply come first, since they are the only ones
-that need you; the rest follow, the newest first. Each row leads with where the task stands: `waiting on you` when its
+[Tasks](/tasks) lists every task you submitted. Tasks with an unanswered question come first, then
+the rest, newest first. A timed return reads `waiting` or `refused`. Other rows read `waiting on you` when the
 run asked a question, `queued` while it waits for a tick, `running`, or how its latest run ended (`done`, `failed`, and
 the rest, in the colors a run's state wears), or `stopped`. Then `task:N`, its repository, the first line of your text,
-and how long ago you submitted it. Under the text is the first line of what its latest run said.
+and how long ago you submitted it. Under the text is the schedule or the first line of what its latest run said.
 
 The repository picker narrows the list once your tasks span more than one, and the count reads `2 of 7` while it does.
 The list moves as the loop does: a task submitted, a run starting or ending, a reply, all show without a reload.

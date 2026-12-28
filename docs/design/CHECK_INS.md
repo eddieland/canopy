@@ -1,6 +1,6 @@
 # Scheduled check-ins
 
-A task can give its slot back while a remote job runs. Allow one return when you submit it in the shell.
+A task can give its slot back while a remote job runs. Allow up to two returns when you submit it.
 The worker can then leave you a time, a reason and a next step. If it needs a decision it still asks you.
 
 ```text
@@ -25,7 +25,8 @@ lifetime to the provider setting. No ping, process, lease, reserved capacity or 
 Use this for something that can finish without the worker. Ordinary PR checks, feedback, blockers, notices and
 cooldowns stay with the loop (§6–8). Ask a person with `blocked` (§36). Running short of time means winding down (§33).
 
-Only `canopy task submit --allow-check-in TEXT` makes the first run eligible. This requires OpenCode 2 and the
+Opt in at submission with **Allow check-ins** or `canopy task submit --allow-check-in TEXT`.
+Both are off by default. This requires OpenCode 2 and the
 default private worker command. Decline under `runtime.max_run_cost_usd` because a stop after a priced call cannot
 enforce a hard ceiling. Monthly spend alerts still only alert.
 
@@ -43,13 +44,24 @@ A clean exit before wind-down, no runtime error or leftover process, intact git 
 report if present. No stash or transfer of ignored files. Failure to keep a report or return the slot prevents
 the wait. Ordinary cleanup recovery still applies.
 
-### One row and one claim
+### One record per return
 
-The task id in the workspace journal is enough. The authorization, first run, pending deadline, claim and child
-share that row. Edits keep the previous deadline. The running-to-terminal transaction records the report hash,
-launch charges and pending return together, checking consent and time again. A waiting run is finished (`done`),
-with a separate pending check-in. It creates no message, cursor movement, question or `task.ended` delivery.
-A new instruction replaces the pending return. A reply after claim uses the ordinary running task inbox. Stop wins.
+The journal keeps one row per return. Reusing the same row would overwrite the previous deadline, checkpoint
+and launch decision, and let an old page mistake a new wait for the one it showed. Each edit names the return
+and keeps the previous deadline. A unique task and ordinal pair limits the history to two rows. A partial
+unique index allows only one grant, wait, claim or unresolved refusal. The second row must start pending,
+from the finished first row's child, with the same expiry and remaining balances. Migration 0070 preserves
+the older grant, waiting checkpoint and CLI edits, using the task id for the first return's id.
+At run close a single transaction checks consent and time again, records the report hash and launch charges,
+and arms the wait.
+A waiting run is finished (`done`), with a separate pending check-in. It creates no message, cursor movement,
+question or `task.ended` delivery.
+A new instruction replaces the pending return. A reply after claim uses the ordinary running task inbox.
+Even a fetched reply wins over another wait. Only a report can answer it (§44). Stop wins.
+
+Spend a return **at acceptance**, including a wait later cancelled. Only the first returning run can ask
+again, once, at its own clean close. Its child starts from this new checkpoint and balance. No reply,
+cancellation, fresh session or failed start restores a return. Earlier one-return submissions keep their limit.
 
 The existing loop wait compares UTC against the journal on its normal steps even without idle pacing. A crossed
 deadline wakes a live tick subject to pause and the minimum gap. A manual tick can still run. Every live tick
@@ -58,9 +70,12 @@ for the next tick without repeated immediate wakes. A dry tick only logs. Change
 The timer promises no free slot.
 
 Under the dispatch lock the usual guards and a new lease precede the conditional claim. Insert the child and
-claim in one transaction. Spend the one return **at claim**, even for a provable non-start. Reconcile can settle
+claim in one transaction. Never reopen a claim, even for a provable non-start. Reconcile can settle
 the recorded run without guessing which side of spawn a dead starter reached. A permanent refusal raises
-`check_in_refused` until reply or stop. Neither a second request nor a failed continuation can launch a retry.
+`check_in_refused` until reply or stop. If the first return runs but its request for a second is refused,
+the first row keeps the reason prefixed with `next:`. This names the refused request without recording a
+second acceptance or renumbering the run. A third request or failed continuation earns no retry. A rejected
+wait on the final leg rules out the missing-result retry before another model invocation.
 
 Reserve active and setup seconds at the first start. Charge elapsed monotonic seconds, rounded up, including
 both attempts to obtain a result. Subtract checkout and launch preparation from setup separately. The agent,
@@ -69,8 +84,8 @@ time to 48 hours after first start. Refuse with less than a minute of active tim
 
 ### Returning to the work
 
-At claim, fetch the same remote and check the same base branch. Its tip may have advanced while the task
-waited. Require the saved commit to be an ancestor of the fetched tip (`git merge-base --is-ancestor` with
+At each claim, fetch the same remote and check the same base branch. Its tip may have advanced while the task
+waited. Require the last saved commit to be an ancestor of the fetched tip (`git merge-base --is-ancestor` with
 replacement objects disabled). A missing branch, changed destination or ancestry we cannot prove stops the
 return. Record the exact tip with the claim. Check it again before launch, even if another fetch has moved
 the local tracking ref too.
@@ -81,20 +96,21 @@ advances, canopy names both commits in the handoff. Only the branchless checkout
 checkout fresh (`base moved`) because the session's observations may describe different files. Even an
 identical tree can have new history. The unchanged task head remains eligible for continuation.
 
-Recheck the local checkout, report hash and project config on either path. Tasks have one repository and no
-desk, PR cursor or plan approval to restore. canopy's pool tries the old slot first if reusable. Treehouse
-chooses its own slot. Neither waits for the old one.
+Recheck the local checkout, report hash and project config on either path. Copy only the report from the
+run that asked to return. If it left none, restore none, even when an older run kept one. Tasks have one
+repository and no desk, PR cursor or plan approval to restore. canopy's pool tries the old slot first if
+reusable. Treehouse chooses its own slot. Neither waits for the old one.
 
 The narrow continuation path uses a private standalone OpenCode 2.6.7 database from the first launch, under
 the operator's runtime data directory in `canopy-tasks`. Use it only with a fixed non-router model, a provider
 configured independently of a shared login, a plain configuration and no sandbox or attachments. Compare
 the canonical directory, git project (one root commit matching the export), prompt including notice, configuration,
 snapshot, tools, model, runtime and canopy build. Match the existing session export to the user turn and all
-priced reply ids from the launch. Bind the entire closed database by digest. Move it to an exclusive new name and
+priced reply ids from each launch. Bind the entire closed database by digest. Move it to an exclusive new name and
 verify again before passing the id to `runtime.invocation.continuing`. This trusts the unsandboxed local account (T4).
 
 Each launch keeps its own token counts and reply ids. A delayed read cannot assign a whole conversation to
-either run. Missing evidence on the second launch leaves unavailable charges unknown. Sessions reads the
+any run. Missing evidence leaves unavailable charges unknown. Sessions reads the
 database once for the combined total. No new reader splits old, partial, compacted or multi-model histories.
 
 If only continuity fails, record why and start fresh with the current instructions. Both paths get the current
@@ -103,10 +119,22 @@ verified heads and report reference. Continuation adds just this turn. Cache hit
 
 ### Controls
 
-`canopy status` shows waiting, due or held, local time with offset, lateness and reason. `canopy show task:N`
-adds UTC, intent, edits, budget, blocker, launch choice and run ids. `canopy check-in wake task:N` makes it due.
-`canopy check-in postpone task:N WHEN` moves it later within the same time bounds from now and before expiry.
-`canopy check-in cancel task:N` retires the return. All three are operator CLI actions on a pending row only.
+The Work board, task list, task page and `canopy status` show the first or second return in local time,
+how soon or late it is, the reason, next step, any hold and both remaining budgets. The task's run history
+shows each cost and session decision. `canopy show task:N` adds UTC, run ids and the edit log.
+
+- **Start now** (`canopy check-in wake task:N`) makes the return due for a live tick.
+- **Postpone** (`canopy check-in postpone task:N WHEN`) moves it later within the same bounds from now,
+  before expiry. The browser converts local time to an instant with offset.
+- **Cancel check-in** (`canopy check-in cancel task:N`) retires the return. It remains spent.
+
+The signed-in browser sends the task, pending id and revision. Compare all three inside the same writer
+transaction that records the previous deadline, action, channel and time. Edits and changed holds advance
+the revision. A replacement wait has its own id even if its revision is the same. A claim removes the
+controls and shows the live run and ordinary stop. Refusal or expiry raises one Attention item with the
+reason and a way to reply. A reply or stop clears it.
+
+OpenCode 1, multi-model continuation, plans, tickets and event-triggered returns remain outside this scope.
 
 [Later stages](../roadmap/M82-check-ins.md) · [Trust](../TRUST_MODEL.md#scheduled-check-ins)
 · [Session trials](../MEASUREMENTS.md#2026-12-27-m82-opening-a-session-again)

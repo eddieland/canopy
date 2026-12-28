@@ -43,13 +43,41 @@ async function row(shown: TaskSummary) {
 async function runRow(run: TaskRun) {
     await renderRouted(
         <ul>
-            <TaskRunRow task={1} run={run} />
+            <TaskRunRow history={[]} task={1} run={run} />
         </ul>,
     )
     return screen.getByTestId(`task-run-${String(run.id)}`)
 }
 
 describe('TaskRow', () => {
+    it('names the refused request even when the first return ran', async () => {
+        const shown = await row({
+            ...task(1),
+            standing: 'refused',
+            check_ins: [
+                {
+                    id: 1,
+                    revision: 0,
+                    number: 1,
+                    status: 'refused',
+                    parent_id: 1,
+                    child_id: 2,
+                    due_at: null,
+                    expires_at: null,
+                    active_seconds: 120,
+                    setup_seconds: 60,
+                    reason: null,
+                    intent: null,
+                    launch: null,
+                    problem: 'Second return refused. The requested time was invalid or outside the allowed window.',
+                },
+            ],
+        })
+        const refusal = within(shown).getByRole('region', { name: 'Check-in for task:1' })
+        expect(refusal.textContent).toMatch(/^Second return refused.*Reply to continue\./u)
+        expect(within(refusal).queryByRole('button')).toBeNull()
+    })
+
     it('says a task whose run asked a question is waiting on you, with what its run said under its text', async () => {
         const shown = await row(task(4))
         expect(within(shown).getByText('waiting on you')).toBeTruthy()

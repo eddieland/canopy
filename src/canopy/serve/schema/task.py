@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
+from canopy.core.vocab import CheckInStatus
 from canopy.serve.schema import (
     Attachments,
     ChecklistAnswer,
@@ -26,6 +27,8 @@ from canopy.serve.schema import (
 type TaskStanding = Annotated[
     Literal[
         "queued",
+        "waiting",
+        "refused",
         "running",
         "awaiting_reply",
         "blocked",
@@ -41,7 +44,7 @@ type TaskStanding = Annotated[
         description="Where a task stands (DESIGN §36): `queued` for a run a tick will start, its first or one a reply "
         "asked for; `awaiting_reply` while its latest run's question waits on the operator, which `canopy task list` "
         "words as the run's `blocked`; `stopped` once the operator stopped it and no run of it runs; else its latest "
-        "run's status.",
+        "run's status. A pending or refused return reads `waiting` or `refused` until a reply or stop.",
     ),
 ]
 type ReportProblem = Annotated[
@@ -92,6 +95,39 @@ class TaskRun(Model):
     asks no question."""
 
 
+class TaskCheckIn(Model):
+    """Local readback for one return. No checkpoint, paths or store identities leave the journal."""
+
+    id: int
+    """The pending return's own id, distinct from the task and the runs."""
+    revision: int
+    """The operator must edit exactly this revision."""
+    number: int
+    """First or second return, counted from one."""
+    status: CheckInStatus
+    """Whether this return is still pending, claimed or retired."""
+    parent_id: int | None
+    """The run that can ask, once it starts."""
+    child_id: int | None
+    """The returning run once claimed."""
+    due_at: datetime | None
+    """When to look again, in UTC."""
+    expires_at: datetime | None
+    """The end of the original 48 hours."""
+    active_seconds: int | None
+    """Whole seconds of worker time left at close."""
+    setup_seconds: int | None
+    """Whole seconds of setup time left at close."""
+    reason: str | None
+    """What the worker is waiting for, untrusted text."""
+    intent: str | None
+    """What the worker intends to do then, untrusted text."""
+    problem: str | None
+    """Why the wait is held or the return was refused."""
+    launch: str | None
+    """Whether the child continued the session or started fresh, and why."""
+
+
 class TaskSummary(Model):
     """A task as `canopy task list` lists it: its text, where it runs, and where it stands."""
 
@@ -119,6 +155,8 @@ class TaskSummary(Model):
     """Its newest run; None before its first starts."""
     runs: int = 0
     """How many runs it has had."""
+    check_ins: list[TaskCheckIn] = []
+    """The returns in order, the current one last. Empty without permission."""
 
 
 class TaskTicket(Model):
@@ -212,6 +250,21 @@ class TaskSubmitRequest(Model):
     """The repository it runs in, as `--repo` names it. Required when the workspace has several."""
     project: Annotated[str, Field(max_length=200)] | None = None
     """The tracker project its tickets may go in, as `--project` names it. None: it files no tickets."""
+    allow_check_in: bool = Field(default=False, strict=True)
+    """Allow at most two check-ins on the first run's time budget."""
+
+
+class CheckInEdit(Model):
+    """A decision on the exact pending return the operator saw."""
+
+    id: int = Field(strict=True, ge=1, le=2**53 - 1)
+    """The check-in id, under the task in the URL."""
+    revision: int = Field(strict=True, ge=0, le=2**53 - 1)
+    """The revision of that wait, from the page."""
+    action: Literal["wake", "postpone", "cancel"]
+    """Make it due, choose a later instant or retire it."""
+    when: str | None = Field(default=None, max_length=64)
+    """Only for postpone. An RFC 3339 instant with offset."""
 
 
 class TaskSubmitted(Model):

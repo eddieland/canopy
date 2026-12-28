@@ -43,7 +43,7 @@ class Request(BaseModel):
 
 
 class Group(BaseModel):
-    """Only the first run of a task with permission may report waiting."""
+    """Only a task with a return left may report waiting."""
 
     model_config = ConfigDict(frozen=True, defer_build=True)
     status: Literal["done", "blocked", "failed", "waiting"] = Field(

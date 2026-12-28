@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 
 import { choresQuery } from '@/api/queries'
 import { Age } from '@/components/age'
+import { CheckIn } from '@/components/check-in'
 import { ChoreLink } from '@/components/chore-link'
 import { EpicLink } from '@/components/epic-link'
 import { FilterField } from '@/components/filter-field'
@@ -241,10 +242,16 @@ function Row({ row }: { row: WorkRow }) {
             </span>
             <TicketTitle title={row.title} />
             <Age at={row.at} variant="ago" className="text-right" />
-            {row.said !== null && (
-                <RowLine from="title">
-                    <Clipped text={row.said} className="block text-xs text-muted-foreground" />
+            {row.checkIn ? (
+                <RowLine from="state">
+                    <CheckIn task={Number(row.id)} entry={row.checkIn} />
                 </RowLine>
+            ) : (
+                row.said !== null && (
+                    <RowLine from="title">
+                        <Clipped text={row.said} className="block text-xs text-muted-foreground" />
+                    </RowLine>
+                )
             )}
         </ListRow>
     )

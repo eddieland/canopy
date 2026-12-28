@@ -53,7 +53,7 @@ def task_group() -> None:
 @click.option(
     "--allow-check-in",
     is_flag=True,
-    help="Allow one timed return within the original budget. Off by default.",
+    help="Allow up to two timed returns within the original budget. Off by default.",
 )
 @click.pass_context
 def cmd_task_submit(
@@ -79,8 +79,6 @@ def cmd_task_submit(
         raise CliError(f"task submit refused ({r.guard}): {r.reason}") from None
     body = sys.stdin.read() if text == "-" else text
     ctx = open_context(click_ctx)
-    if allow_check_in and (why := check_ins.unsupported(ctx.config.runtime)):
-        raise CliError(f"--allow-check-in requires runtime 2, its default private command and no run cost cap ({why})")
     try:
         task = tasks.submit(
             ctx.conn,
@@ -90,6 +88,7 @@ def cmd_task_submit(
             project=project,
             channel=CLI,
             allow_check_in=allow_check_in,
+            runtime=ctx.config.runtime,
         )
     except conversation.Refused as r:
         raise CliError(f"task submit refused ({r.guard}): {r.reason}") from None
@@ -109,12 +108,12 @@ def cmd_task_list(click_ctx: click.Context) -> int:
     found = tasks.every(ctx.conn)
     latest = tasks.latest_runs(ctx.conn)
     waiting = {t.id for t in tasks.queued(ctx.conn)}
-    pending = {r.task_id: r for r in check_ins.pending(ctx.conn)}
+    returns = check_ins_cli.standings(ctx)
     for task in found:
         text = one_line(task.text)
         cut = f"{text[:LIST_TEXT]}..." if len(text) > LIST_TEXT else text
         said = tasks.standing(task, latest.get(task.id), queued=task.id in waiting)
-        said = check_ins_cli.standing(pending.get(task.id), said)
+        said = check_ins_cli.standing(returns.get(task.id), said)
         click.echo(f"task:{task.id}  {said}  {task.repo}  {age(task.submitted_at)}  {cut}")
     if not found:
         click.echo("No tasks yet: `canopy task submit TEXT` hands canopy one.")

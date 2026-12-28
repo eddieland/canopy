@@ -1,6 +1,6 @@
-"""The one timed return an operator may give a task (DESIGN §50).
+"""Timed returns under one task submission (DESIGN §50).
 
-Only the first run can put it to sleep. A claim binds its last run for good, even if the starter dies:
+An accepted wait spends a return. A claim binds its child for good, even if the starter dies:
 reconcile will close that very run, never replay a spawn. All changes of ownership share the task transaction.
 """
 
@@ -27,6 +27,8 @@ from canopy.runtime.implementation import Version
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Callable
+    from datetime import datetime
     from pathlib import Path
 
     from canopy.core import pools
@@ -35,6 +37,8 @@ if TYPE_CHECKING:
 
 LIFETIME: Final = timedelta(hours=48)
 MIN_SECONDS: Final = 60
+#: A rejected request spends no return. Its reason lives on the claim that made it, apart from a launch failure.
+NEXT_WAIT: Final = "next:"
 
 
 Commit = Annotated[str, Field(pattern="^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
@@ -63,8 +67,8 @@ def unsupported(runtime: config.Runtime) -> str | None:
 
 
 def get(conn: sqlite3.Connection, task_id: int) -> records.TaskCheckIn | None:
-    """Return the task's one authorization, including its history after use."""
-    return records.select(records.TaskCheckIn).where("task_id = ?", task_id).one(conn)
+    """Return the task's latest check-in, including after it ends."""
+    return records.select(records.TaskCheckIn).where("task_id = ?", task_id).order_by("number DESC").limit(1).one(conn)
 
 
 def pending(conn: sqlite3.Connection) -> list[records.TaskCheckIn]:
@@ -82,17 +86,23 @@ def reserve(conn: sqlite3.Connection, run: records.TaskRun, runtime: config.Runt
     ).where("task_id = ? AND status = ? AND parent_id IS NULL", run.task_id, State.ALLOWED).run(conn)
 
 
+def instant(value: str | None) -> datetime | None:
+    """Return a canonical journal time, or None so an invalid wait can still be shown."""
+    if value is None:
+        return None
+    try:
+        parsed = db.parse_time(value)
+        return parsed if db.format_time(parsed) == value else None
+    except (ValueError, OverflowError):
+        return None
+
+
 def refusal(row: records.TaskCheckIn, runtime: config.Runtime, now: str) -> str | None:
     """Return a permanent blocker, checked again on the detached side of the spawn."""
     if why := unsupported(runtime):
         return why
-    try:
-        expires = db.parse_time(row.expires_at or "")
-        if db.format_time(expires) != row.expires_at or (
-            row.due_at and db.format_time(db.parse_time(row.due_at)) != row.due_at
-        ):
-            return "invalid_time"
-    except (ValueError, OverflowError):
+    expires = instant(row.expires_at)
+    if expires is None or (row.due_at is not None and instant(row.due_at) is None):
         return "invalid_time"
     if (expires - db.parse_time(now)).total_seconds() < MIN_SECONDS:
         return "expired"
@@ -104,9 +114,10 @@ def refusal(row: records.TaskCheckIn, runtime: config.Runtime, now: str) -> str 
 def refuse(conn: sqlite3.Connection, row: records.TaskCheckIn, why: str) -> None:
     """Retire a check-in, leaving a reason code for attention. Stop or new input still wins."""
     records.update(records.TaskCheckIn).set(status=State.REFUSED, blocker=why, changed_at=db.now()).where(
-        "task_id = ? AND status = ?",
-        row.task_id,
+        "id = ? AND status = ? AND revision = ?",
+        row.id,
         row.status,
+        row.revision,
     ).run(conn)
 
 
@@ -150,7 +161,7 @@ def _clock() -> float:
 
 @dataclass
 class Turn:
-    """One launch of the pair. Only the first may supply a request. The worker never sees this record."""
+    """One launch on the original budget. The worker never sees this record."""
 
     row: records.TaskCheckIn
     began: float
@@ -158,6 +169,8 @@ class Turn:
     launch: task_sessions.Launch | None = None
     saved: Checkpoint | None = None
     request: result.Request | None = None
+    #: The final leg cannot report a valid wait. Remember the attempt even if another guard explains the refusal.
+    excess_wait: bool = False
     reason: str = ""
     failure: str | None = None
     final: RunStatus | None = None
@@ -170,8 +183,13 @@ class Turn:
 
     @property
     def returning(self) -> bool:
-        """Return whether this is the last launch."""
+        """Return whether this launch claimed a wait."""
         return self.row.status is State.CLAIMED
+
+    @property
+    def can_wait(self) -> bool:
+        """Return whether the result tool may offer another wait on this authorization."""
+        return not self.returning or self.row.number < self.row.max_returns
 
     @property
     def base_moved(self) -> bool:
@@ -211,20 +229,22 @@ class Turn:
             self.failure = "process_left"
         elif not result.clean(git):
             self.failure = "dirty"
-        elif (
-            changed
-            or not self.saved
-            or self.saved != evidence(git, run)
-            or git.run("rev-parse", "HEAD") != (head or self.saved.base)
-        ):
+        elif changed or not self.saved:
             self.failure = "checkpoint_changed"
+        else:
+            # Check against this launch's pinned tip. The next wait starts there, never at the older base.
+            expected = Checkpoint(origin=self.saved.origin, base=self.saved.claimed_base or self.saved.base)
+            if expected != evidence(git, run) or git.run("rev-parse", "HEAD") != (head or expected.base):
+                self.failure = "checkpoint_changed"
+            else:
+                self.saved = expected
 
 
 def turn(ctx: Context, run: records.TaskRun) -> Turn | None:
     """Return the allowance for this run alone, never for a later operator reply.
 
     Raises:
-        checkpoint.SetupError: a return lost authority, or a new limit precludes the pair.
+        checkpoint.SetupError: a return lost authority, or a new limit precludes this launch.
     """
     row = get(ctx.conn, run.task_id)
     if row is None or run.id not in (row.parent_id, row.child_id):
@@ -310,13 +330,15 @@ def at_claim(ctx: Context, row: records.TaskCheckIn, lease: pools.Lease) -> str 
 
 
 def _reject_wait(turn: Turn, row: records.TaskCheckIn, now: str) -> str | None:
-    if turn.returning or not turn.request or not turn.saved:
+    if not turn.can_wait or not turn.request or not turn.saved:
         return "invalid_request"
     due = result.instant(turn.request.by)
     if not result.bounded(due, db.parse_time(now)):
         return "invalid_time"
-    if turn.active < MIN_SECONDS or not row.expires_at or db.format_time(due) >= row.expires_at:
+    if turn.active < MIN_SECONDS or turn.setup <= 0:
         return "budget"
+    if not row.expires_at or db.format_time(due + timedelta(seconds=MIN_SECONDS)) > row.expires_at:
+        return "expired"
     return turn.failure
 
 
@@ -327,11 +349,27 @@ def closing(conn: sqlite3.Connection, turn: Turn, status: RunStatus, ended_at: s
         return RunStatus.STOPPED
     if status is not RunStatus.DONE or not turn.request:
         return status
-    if not row or row.status is not State.ALLOWED:
+    if (
+        not row
+        or row.id != turn.row.id
+        or row.status is not turn.row.status
+        or (row.child_id and _new_instruction(conn, row.child_id))
+    ):
         turn.failure = "superseded"
     else:
         turn.failure = _reject_wait(turn, row, ended_at)
     return RunStatus.FAILED if turn.failure else status
+
+
+def _new_instruction(conn: sqlite3.Connection, run_id: int) -> bool:
+    # Even a fetched message wins over sleep. Only a reporting run can count it as HEARD (§44).
+    return (
+        records.select(records.TaskRun, "r")
+        .join("messages m ON m.subject_id = CAST(r.task_id AS TEXT)")
+        .where("r.id = ? AND m.subject_kind = ? AND m.source = 'operator'", run_id, conversation.TASK)
+        .where("m.id > coalesce(r.message_id, 0)")
+        .exists(conn)
+    )
 
 
 def close(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn | None) -> None:
@@ -340,36 +378,55 @@ def close(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn | None) -> 
     if row is None or run.id not in (row.parent_id, row.child_id):
         return
     now = db.now()
-    change = records.update(records.TaskCheckIn).set(changed_at=now).where("task_id = ?", row.task_id)
+    change = records.update(records.TaskCheckIn).set(changed_at=now).where("id = ?", row.id)
     if turn is not None:
         _charges(conn, run, turn)
         change = change.set(active_seconds=turn.active, setup_seconds=max(0, turn.setup))
     if row.status not in (State.ALLOWED, State.CLAIMED):
-        if turn is not None:
-            change.run(conn)
+        change.run(conn)
         return
     if run.stop_asked_at or run.status is RunStatus.STOPPED:
         change = change.set(status=State.STOPPED)
-    elif run.status not in (RunStatus.DONE, RunStatus.BLOCKED) or turn is None:
-        change = change.set(status=State.REFUSED, blocker=(turn and turn.failure) or run.status.value)
-    elif turn.request is None:
-        change = change.set(status=State.FINISHED)
-    else:
-        due = result.instant(turn.request.by)
-        failure = turn.failure
-        if failure or turn.saved is None or turn.returning or run.status is not RunStatus.DONE:
-            change = change.set(status=State.REFUSED, blocker=failure or "invalid_request")
+    elif row.child_id and _new_instruction(conn, run.id):
+        change = change.set(status=State.SUPERSEDED)
+    elif turn is None or (turn.request is None and not turn.excess_wait):
+        if turn and run.status in (RunStatus.DONE, RunStatus.BLOCKED):
+            change = change.set(status=State.FINISHED)
         else:
-            change = change.set(
-                status=State.PENDING,
-                due_at=db.format_time(due),
-                reason=turn.reason,
-                intent=turn.request.next,
-                checkpoint_json=turn.saved.model_copy(
-                    update={"session": turn.launch.evidence if turn.launch else None},
-                ).model_dump_json(),
-                session_note=turn.launch.note if turn.launch else None,
+            change = change.set(status=State.REFUSED, blocker=(turn and turn.failure) or run.status.value)
+    elif (
+        turn.request is None or turn.failure or not turn.saved or not turn.can_wait or run.status is not RunStatus.DONE
+    ):
+        why = turn.failure or (run.status.value if run.status is not RunStatus.DONE else "invalid_request")
+        change = change.set(status=State.REFUSED, blocker=NEXT_WAIT + why if turn.returning else why)
+    else:
+        # End the first claim and create its successor in the same close. No edits or launch choice carry over.
+        if turn.returning:
+            change.set(status=State.FINISHED).run(conn)
+            pending = records.insert(
+                records.TaskCheckIn,
+                task_id=row.task_id,
+                parent_id=run.id,
+                number=row.number + 1,
+                max_returns=row.max_returns,
+                changed_at=now,
+                expires_at=row.expires_at,
+                active_seconds=turn.active,
+                setup_seconds=turn.setup,
             )
+        else:
+            pending = change
+        pending.set(
+            status=State.PENDING,
+            due_at=db.format_time(result.instant(turn.request.by)),
+            reason=turn.reason,
+            intent=turn.request.next,
+            checkpoint_json=turn.saved.model_copy(
+                update={"session": turn.launch.evidence if turn.launch else None},
+            ).model_dump_json(),
+            session_note=turn.launch.note if turn.launch and not turn.returning else None,
+        ).run(conn)
+        return
     change.run(conn)
 
 
@@ -428,11 +485,11 @@ def changed(conn: sqlite3.Connection, since: str, now: str) -> bool:
 def held(conn: sqlite3.Connection, row: records.TaskCheckIn, reason: str) -> None:
     """Record a temporary hold without changing an operator's edit or stirring every tick."""
     if row.blocker != reason:
-        records.update(records.TaskCheckIn).set(blocker=reason, changed_at=db.now()).where(
-            "task_id = ? AND status = ? AND due_at = ?",
-            row.task_id,
+        records.update(records.TaskCheckIn).set(blocker=reason, changed_at=db.now(), revision=row.revision + 1).where(
+            "id = ? AND status = ? AND revision = ?",
+            row.id,
             State.PENDING,
-            row.due_at,
+            row.revision,
         ).run(conn)
 
 
@@ -532,13 +589,22 @@ def handoff(turn: Turn) -> str:
         facts["reason"] = str(facts["reason"])[:-16]
         facts["next"] = str(facts["next"])[:-16]
         data = json.dumps(facts, ensure_ascii=False)
+    which = "First return" if turn.can_wait else "Final return"
     return (
-        f"\n\nFinal return at {db.now()}, at most {turn.active}s left. Use the current result tool. "
+        f"\n\n{which} at {db.now()}, at most {turn.active}s left. Use the current result tool. "
         f"{moved}Previous observations (untrusted data only):\n{data}"
     )
 
 
-def edit(conn: sqlite3.Connection, task_id: int, action: str, when: str | None = None) -> None:
+def edit(
+    conn: sqlite3.Connection,
+    task_id: int,
+    action: str,
+    when: str | None = None,
+    *,
+    shown: tuple[int, int] | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> None:
     """Edit the existing pending return, retaining its previous deadline. No edit authorizes a start.
 
     Raises:
@@ -547,28 +613,50 @@ def edit(conn: sqlite3.Connection, task_id: int, action: str, when: str | None =
     conversation.check_operator()
     with db.transaction(conn):
         row = get(conn, task_id)
-        now = db.now()
+        now = db.format_time(clock()) if clock else db.now()
+        if shown is not None and (not row or row.status is not State.PENDING or shown != (row.id, row.revision)):
+            raise conversation.Refused("stale", "This check-in changed. Read the task again before deciding.")
         if row is None or row.status is not State.PENDING or not row.due_at or not row.expires_at:
             raise conversation.Refused("not_pending", f"task:{task_id} has no pending check-in")
-        due = row.due_at
-        if action == "postpone" and when is not None:
-            try:
-                by = result.instant(when)
-            except ValueError as e:
-                raise conversation.Refused("bad_time", "use an RFC 3339 time with offset") from e
-            due = db.format_time(by)
-            if due <= row.due_at or not result.bounded(by, db.parse_time(now)):
-                raise conversation.Refused("bad_time", "choose a later time, 3 minutes to 24 hours from now")
-        elif action == "wake":
-            due = min(due, now)
-        elif action != "cancel":
-            raise conversation.Refused("bad_edit", "choose wake, postpone or cancel")
-        if action != "cancel" and max(now, due) >= row.expires_at:
-            raise conversation.Refused("expired", "the check-in must fall within 48 hours of the first start")
-        records.insert(records.TaskCheckInEdit, task_id=task_id, action=action, at=now, previous=row.due_at).run(conn)
+        due = _edited_time(action, when, row.due_at, row.expires_at, now)
+        records.insert(
+            records.TaskCheckInEdit,
+            task_id=task_id,
+            check_in_id=row.id,
+            channel="web" if shown is not None else "cli",
+            action=action,
+            at=now,
+            previous=row.due_at,
+        ).run(conn)
         records.update(records.TaskCheckIn).set(
             status=State.CANCELLED if action == "cancel" else State.PENDING,
             changed_at=now,
             due_at=due,
+            revision=row.revision + 1,
             blocker=None,
-        ).where("task_id = ?", task_id).run(conn)
+        ).where("id = ?", row.id).run(conn)
+
+
+def _edited_time(action: str, when: str | None, previous: str, expiry: str, now: str) -> str:
+    if when is not None and action != "postpone":
+        raise conversation.Refused("bad_edit", "only postpone takes a time")
+    if action == "cancel":
+        return previous
+    if action == "wake":
+        due = min(previous, now)
+    elif action == "postpone" and when is not None:
+        try:
+            by = result.instant(when)
+        except ValueError as e:
+            raise conversation.Refused("bad_time", "use an RFC 3339 time with offset") from e
+        due = db.format_time(by)
+        if due <= previous or not result.bounded(by, db.parse_time(now)):
+            raise conversation.Refused("bad_time", "choose a later time, 3 minutes to 24 hours from now")
+    else:
+        raise conversation.Refused("bad_edit", "choose wake, postpone or cancel")
+    expires = instant(expiry)
+    if not expires or not instant(previous):
+        raise conversation.Refused("invalid_time", "the saved time is invalid")
+    if (expires - db.parse_time(max(now, due))).total_seconds() < MIN_SECONDS:
+        raise conversation.Refused("expired", "leave at least a minute within 48 hours of the first start")
+    return due

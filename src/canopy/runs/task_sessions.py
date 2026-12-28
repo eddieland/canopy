@@ -1,6 +1,6 @@
-"""Continuity for one timed task return (DESIGN §50). Checkout authority is checked before coming here.
+"""Continuity for timed task returns (DESIGN §50). Checkout authority is checked before coming here.
 
-Only an isolated first launch with an exact, priced reply boundary can be continued. Everything else gets
+Only an isolated launch with an exact, priced reply boundary can be continued. Everything else gets
 the same guarded handoff in a fresh session. No session id from a result, no retry in another conversation.
 """
 
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 
 class Evidence(BaseModel):
-    """A closed database bound to exactly one launch in the same home, directory and project."""
+    """A closed database bound to verified launches in the same home, directory and project."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, defer_build=True)
     session: str = Field(pattern="^ses_[A-Za-z0-9_-]{1,96}$")
@@ -37,6 +37,8 @@ class Evidence(BaseModel):
     digest: str = Field(pattern="^[a-f0-9]{64}$")
     identity: str = Field(pattern="^[a-f0-9]{64}$")
     replies: tuple[str, ...] = Field(min_length=1)
+    #: When the middle launch continued, retain the first boundary too.
+    earlier: tuple[str, ...] = ()
 
 
 @dataclass
@@ -75,16 +77,19 @@ class Launch:
                 model=run.model,
                 prompt=self.message,
                 previous=self.previous.replies if self.previous else (),
+                earlier=self.previous.earlier if self.previous else (),
             )
-            if self.models and not self.previous and (digest := private.seal(self.name)):
+            if self.models and (digest := private.seal(self.name)):
                 self.evidence = Evidence(
                     session=output.session_id,
                     name=self.name,
                     digest=digest,
                     identity=self.identity,
                     replies=tuple(self.models.replies),
+                    earlier=self.previous.replies if self.previous else (),
                 )
-                self.note = "verified"
+                if not self.previous:
+                    self.note = "verified"
         except (OSError, ValueError):
             self.note = "unverifiable history"
 

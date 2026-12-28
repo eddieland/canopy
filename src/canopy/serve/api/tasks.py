@@ -14,16 +14,18 @@ from typing import Final
 
 from fastapi import APIRouter, HTTPException
 
-from canopy.core import conversation
+from canopy.core import conversation, db
 from canopy.core.vocab import RunStatus
 from canopy.infra import logs
+from canopy.runs import check_ins
 from canopy.runs import tasks as task_rows
 from canopy.runs.ending import Ending
 from canopy.serve import task_views
-from canopy.serve.api.deps import BackendDep
+from canopy.serve.api.deps import BackendDep, SessionsDep
 from canopy.serve.api.refs import REFUSED, WEB, RefusedError, RepoName, TaskId, TaskRunId, not_found
 from canopy.serve.schema import ReplyRequest, ReviewDiff
 from canopy.serve.schema.task import (
+    CheckInEdit,
     TaskDetail,
     TaskReplied,
     TaskReport,
@@ -44,14 +46,14 @@ _log = logs.for_tick(None)
 @router.get("/tasks", operation_id="listTasks", summary="List the tasks")
 def tasks(backend: BackendDep) -> list[TaskSummary]:
     """Every task the operator submitted, the newest first, with where each stands, as `canopy task list` lists them."""
-    with backend.open() as ctx:
+    with backend.open() as ctx, db.read_snapshot(ctx.conn):
         return task_views.tasks_list(ctx)
 
 
 @router.get("/tasks/{task_id}", operation_id="getTask", summary="Get a task", responses=not_found("task"))
 def task(task_id: TaskId, backend: BackendDep) -> TaskDetail:
     """One task: what `canopy show task:N` prints, its text, every run, its conversation, and its tickets."""
-    with backend.open() as ctx:
+    with backend.open() as ctx, db.read_snapshot(ctx.conn):
         found = task_views.task_detail(ctx, task_id)
     if found is None:
         raise HTTPException(status_code=404, detail=f"canopy has no task:{task_id}")
@@ -126,12 +128,14 @@ def task_run_report(task_id: TaskId, run_id: TaskRunId, backend: BackendDep) -> 
 
 
 @router.post("/tasks", operation_id="submitTask", summary="Submit a task", responses=REFUSED)
-def submit(body: TaskSubmitRequest, backend: BackendDep) -> TaskSubmitted:
+def submit(body: TaskSubmitRequest, backend: BackendDep, sessions: SessionsDep) -> TaskSubmitted:
     """`canopy task submit`: queue the operator's text as a task; the next tick starts it, as capacity allows.
 
     Refused `bad_body` for an empty text or one too long, `unknown_repo` for a repository the workspace has not, or
     none named in a workspace of several, and `bad_project` for a project no tracker could name.
     """
+    if body.allow_check_in:
+        _operator_session(backend, sessions)
     with backend.open() as ctx:
         try:
             task = task_rows.submit(
@@ -141,6 +145,8 @@ def submit(body: TaskSubmitRequest, backend: BackendDep) -> TaskSubmitted:
                 repo=body.repo,
                 project=body.project,
                 channel=WEB,
+                allow_check_in=body.allow_check_in,
+                runtime=ctx.config.runtime,
             )
         except conversation.Refused as r:
             raise RefusedError(r) from None
@@ -148,6 +154,36 @@ def submit(body: TaskSubmitRequest, backend: BackendDep) -> TaskSubmitted:
         no_capacity = ctx.config.capacity.max_tasks == 0
     _log.info("task submitted", extra={"task": task.id, "repo": task.repo, "channel": WEB})
     return TaskSubmitted(id=task.id, repo=task.repo, branch=branch, no_capacity=no_capacity)
+
+
+@router.post(
+    "/tasks/{task_id}/check-in",
+    operation_id="editCheckIn",
+    summary="Wake, postpone or cancel a pending return",
+    responses=REFUSED,
+)
+def edit_check_in(task_id: TaskId, body: CheckInEdit, backend: BackendDep, sessions: SessionsDep) -> CheckInEdit:
+    """Only a signed-in operator can edit the pending id and revision shown on this task."""
+    _operator_session(backend, sessions)
+    with backend.open() as ctx:
+        try:
+            check_ins.edit(
+                ctx.conn,
+                task_id,
+                body.action,
+                body.when,
+                shown=(body.id, body.revision),
+                clock=backend.clock,
+            )
+        except conversation.Refused as r:
+            raise RefusedError(r) from None
+    return body
+
+
+def _operator_session(backend: BackendDep, sessions: SessionsDep) -> None:
+    # signed_in checks the cookie, Origin and write token. Only the mock can exercise this in open mode.
+    if sessions.open and not backend.mock:
+        raise HTTPException(401, "sign in to manage check-ins")
 
 
 @router.post("/tasks/{task_id}/replies", operation_id="replyTask", summary="Reply to a task", responses=REFUSED)

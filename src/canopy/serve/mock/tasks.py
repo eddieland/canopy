@@ -1,11 +1,12 @@
 """The mock journal's one-off tasks (DESIGN §36), for `python -m canopy.serve --mock`.
 
-Seven tasks across the three repositories, one in each state a task has. Task 1, in web, is done: its long text named
+Nine tasks across the three repositories, one in each state a task has. Task 1, in web, is done: its long text named
 project ABC, and its run pushed `agent/task/1`, opened a draft PR, left a report kept in the state directory, and filed
 two tickets recorded against it. Task 2, in mobile, failed on a short text; task 3, in web, was stopped while its run
 worked. Task 4, in web, is blocked on a question no reply has followed, so it raises `awaiting_reply`. Task 5, in
 mobile, named no project, so the ticket its run reported raises `task_ticket_unrecorded`. Task 6 runs in mobile's
 second slot, whose lease the mock's pool holds for it; task 7, in api, which has no clone, waits for a tick.
+Tasks 8 and 9 are waiting for their second and first check-ins respectively.
 
 The attention list's two task items are read from these rows as `loop.attention.listed` reads them, so a reply to a
 task, or its stop, clears them here too.
@@ -19,7 +20,7 @@ from typing import TYPE_CHECKING, Final
 from canopy.core import conversation, records
 from canopy.core.items import Item
 from canopy.core.vocab import CheckInStatus, RunStatus
-from canopy.runs import task_tickets, tasks
+from canopy.runs import check_in_words, check_ins, task_tickets, tasks
 
 if TYPE_CHECKING:
     import sqlite3
@@ -30,6 +31,8 @@ if TYPE_CHECKING:
 TASK_PREFIX: Final = "task:"
 #: The task whose run is running, in mobile's second slot.
 RUNNING_TASK: Final = 6
+#: Task 8 continued in the session of its initial run.
+_RETURNING_RUN: Final = 8
 #: The lease the running task's run holds, which the mock's pool shows on its slot.
 RUNNING_LEASE: Final = "lease-4"
 #: The draft PR task 1's run opened.
@@ -95,6 +98,8 @@ _TASKS: Final = (
     (5, "Find out why the Android build takes twelve minutes.", "mobile", None, "web", -100, None),
     (6, "Add a dark launch screen to match the app's theme.", "mobile", None, "cli", -1, None),
     (7, "List the endpoints that still accept API keys in the query string.", "api", None, "cli", -2, None),
+    (8, "Compare error rates after the billing rollout.", "web", None, "web", -101, None),
+    (9, "Check the API latency once the index is built.", "mobile", None, "web", -20, None),
 )
 
 #: A task run's row as `seed` writes it: run, task, repo, slot, started, ended, status, result, head, cost.
@@ -118,6 +123,7 @@ def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], sl
             stopped_at=at(stopped) if stopped is not None else None,
         ).run(conn)
     records.insert(records.TaskCheckIn, task_id=7, status=CheckInStatus.ALLOWED, changed_at=at(-2)).run(conn)
+    wait: dict[str, object] = {"status": "waiting"}
     runs: tuple[_Run, ...] = (
         # run, task, repo, slot, started, ended, status, result, head, cost
         (
@@ -199,6 +205,9 @@ def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], sl
             0.64,
         ),
         (6, RUNNING_TASK, "mobile", 2, 2, None, RunStatus.RUNNING, None, None, 0.09),
+        (7, 8, "web", 4, -100, -86, RunStatus.DONE, wait, None, 0.38),
+        (8, 8, "web", 4, -26, -18, RunStatus.DONE, wait, None, 0.12),
+        (9, 9, "mobile", 1, -19, -14, RunStatus.DONE, wait, None, 0.06),
     )
     for run_id, task_id, repo, slot_number, started, ended, status, result, head, cost in runs:
         running = status is RunStatus.RUNNING
@@ -220,7 +229,7 @@ def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], sl
             result_json=json.dumps(result) if result is not None else None,
             head=head,
             log_path=str(state_dir / "task-runs" / f"{run_id}.log"),
-            session_id=f"ses_task{run_id}",
+            session_id="ses_task7" if run_id == _RETURNING_RUN else f"ses_task{run_id}",
             cost_usd=cost,
             tokens_input=int(cost * 40_000),
             tokens_output=int(cost * 6_000),
@@ -241,12 +250,51 @@ def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], sl
                     body=body,
                     task_run_id=run_id,
                 ).run(conn)
+    _waits(conn, at)
     kept = tasks.keep_report(state_dir, 1, 1, _REPORT)
     tasks.set_report(conn, 1, kept.sha256)
     records.insert_rows(records.TaskTicket, ("task_id", "task_run_id", "key", "at")).many(
         conn,
         [(1, 1, "ABC-120", at(-380)), (1, 1, "ABC-121", at(-380))],
     )
+
+
+def _waits(conn: sqlite3.Connection, at: Callable[[int], str]) -> None:
+    saved = check_ins.Checkpoint(origin="0" * 64, base="a" * 40).model_dump_json()
+    for number in (1, 2):
+        records.insert(
+            records.TaskCheckIn,
+            task_id=8,
+            number=number,
+            max_returns=2,
+            parent_id=6 + number,
+            child_id=_RETURNING_RUN if number == 1 else None,
+            status=CheckInStatus.FINISHED if number == 1 else CheckInStatus.PENDING,
+            changed_at=at(-18),
+            due_at=at(-26 if number == 1 else 90),
+            expires_at=at(2780),
+            active_seconds=1380,
+            setup_seconds=1720,
+            reason="Rollout 91 to finish",
+            intent="Compare the error rate with yesterday's baseline.",
+            checkpoint_json=saved,
+            session_note="continued" if number == 1 else None,
+        ).run(conn)
+    records.insert(
+        records.TaskCheckIn,
+        task_id=9,
+        max_returns=2,
+        parent_id=9,
+        status=CheckInStatus.PENDING,
+        changed_at=at(-14),
+        due_at=at(60),
+        expires_at=at(2861),
+        active_seconds=2400,
+        setup_seconds=1760,
+        reason="The index build to finish",
+        intent="Measure latency on the search endpoint.",
+        checkpoint_json=saved,
+    ).run(conn)
 
 
 def attention(conn: sqlite3.Connection) -> list[Item]:
@@ -276,4 +324,4 @@ def attention(conn: sqlite3.Connection) -> list[Item]:
         )
         for u in task_tickets.unrecorded(conn)
     ]
-    return waiting + unrecorded
+    return waiting + unrecorded + check_in_words.refusals(conn)

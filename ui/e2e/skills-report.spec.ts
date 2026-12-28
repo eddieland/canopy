@@ -71,7 +71,7 @@ test('the nav opens Skills under Reports: each agent by what its list costs a ca
     // Not known draws no bar; a known nothing, an empty one.
     await expect(page.getByTestId('skills-agent-canopy-planner').getByTestId('cell-bar')).toHaveCount(0)
     await expect(page.getByTestId('skills-agent-canopy-overseer').getByTestId('cell-bar')).toHaveCount(1)
-    await expect(page.getByTestId('skills-offers')).toContainText('No offer on record for 11 of 32 runs')
+    await expect(page.getByTestId('skills-offers')).toContainText('No offer on record for 14 of 35 runs')
 })
 
 test('the skills open on the costliest front matter, a skill no run loaded reading never', async ({ page }) => {

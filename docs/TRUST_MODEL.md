@@ -727,7 +727,7 @@ Controls in code, not prompts:
 - Tasks (DESIGN §36): one run per task at a time, started only by a live tick, in code; at most `capacity.max_tasks`
   task runs at once (1 by default, and the workspace file may only lower it), within `capacity.max_workers`, which
   counts task runs with workers' and reviews'; each with the worker's timeout. A task the guards hold waits for a
-  later tick. One submission can also authorize [one timed return](#scheduled-check-ins). A failed run gets no retry.
+  later tick. One submission can also authorize [up to two returns](#scheduled-check-ins). A failed run gets no retry.
 - Epics (DESIGN §43): at most `policy.max_epic_tickets` members each (25 by default, and the workspace file may only
   lower it); an addition past it is refused whole. One plan run per epic at a time, started only by a live tick, in
   code, and only after the submission or an operator's reply newer than its latest run, and never once the operator
@@ -1593,12 +1593,15 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
 
 ### Scheduled check-ins
 
-- **T1 and T7.** Only the operator's CLI submission with `--allow-check-in` authorizes one timed return for
-  this task ([DESIGN §50](design/CHECK_INS.md)). Default off. Submission and edits refuse inside a tick or run.
+- **T1 and T7.** Only the operator can authorize up to two returns at task submission, with `--allow-check-in`
+  or **Allow check-ins** in the signed-in UI ([DESIGN §50](design/CHECK_INS.md)). Default off. Submission
+  and edits refuse inside a tick or run.
   No label, repository setting, comment, result, reply or prior session can grant or renew it. A steered worker
-  can invent a dependency and waste its one return. Its last accepted result names only a time and intent.
-- **T3.** A clean checkpointed exit can arm one wait, three minutes to one day out. The journal binds a single
-  child id before spawn. A live tick rechecks guards and leases anew. The wait holds no process, slot or lease
+  can invent a dependency and waste both returns. Its last accepted result names only a time and intent.
+- **T3.** Each clean checkpointed exit can arm one wait, three minutes to one day out. Count at acceptance,
+  including cancellation. Only the original run and its first return may ask. An older grant for one
+  stays at one. The journal binds a single child id per wait before spawn. A live tick rechecks guards
+  and leases anew. The wait holds no process, slot or lease
   and advances no cursor. New input supersedes it and stop revokes it. Failure or ambiguity earns no retry.
   Share the original active and setup time, enforce tighter current limits and expire at 48 hours. Decline
   check-ins under a run cost cap because a stop after a priced call cannot bound the next call.
@@ -1613,8 +1616,10 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
   established, use a fresh session and record why.
 - **T5 and T6.** Record authorization, edits, runs, refusal or continuation and each launch's spend once.
   Reason and intent are bounded untrusted data, shown locally and quoted for this task's return. A waiting
-  result sends no `task.ended` event. Attention gives the subject and refusal code only.
-- **T8.** The web UI has no check-in controls. Its ordinary reply and stop retain their operator checks.
+  result sends no `task.ended` event. Attention gives the subject, a fixed explanation and how to reply.
+- **T8.** Web grants and edits require a signed-in session and the ordinary write checks. Only the mock
+  allows open access. A pending edit binds task, return id and revision in one journal transaction.
+  A stale decision cannot change a revised or later wait. Once claimed, ordinary reply and stop apply.
 
 ## 6. What canopy must never do
 

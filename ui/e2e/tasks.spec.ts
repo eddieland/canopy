@@ -129,3 +129,38 @@ test('a task canopy has no record of says so', async ({ page }) => {
     await settled(page)
     await expect(page.locator('main')).toContainText('canopy has no task:999')
 })
+
+test('a claim beats a stale cancellation and replaces the controls with the live run and Stop', async ({ page }) => {
+    // The signed-in server stays read only. The claim wins just as the operator confirms.
+    let attempted: unknown = null
+    let shown: unknown = null
+    await page.route('**/api/tasks/9', async (route) => {
+        const detail = (await (await route.fetch()).json()) as {
+            task: { standing: string; latest: object; check_ins: { id: number; revision: number }[] }
+            runs: object[]
+        }
+        const pending = detail.task.check_ins.at(-1)
+        if (attempted === null) {
+            shown = { id: pending?.id, revision: pending?.revision, action: 'cancel' }
+        } else {
+            detail.task.standing = 'running'
+            Object.assign(detail.task.latest, { id: 10, status: 'running', state: 'running', ended_at: null })
+            detail.runs.push(detail.task.latest)
+            Object.assign(detail.task.check_ins[0] ?? {}, { status: 'claimed', child_id: 10 })
+        }
+        await route.fulfill({ json: detail })
+    })
+    await page.route('**/api/tasks/9/check-in', async (route) => {
+        attempted = route.request().postDataJSON()
+        await route.fulfill({ status: 409, json: { detail: { guard: 'stale', reason: 'This check-in changed.' } } })
+    })
+    await page.goto('tasks/9')
+    await settled(page)
+    await page.getByRole('button', { name: 'Cancel check-in' }).press('Enter')
+    await page.getByRole('button', { name: 'Confirm cancellation' }).press('Enter')
+    await expect(page.getByTestId('working-now')).toContainText('task:9#10')
+    expect(attempted).toEqual(shown)
+    await expect(page.getByRole('button', { name: 'Start now' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Confirm cancellation' })).toHaveCount(0)
+    await expect(page.getByTestId('task-actions').getByRole('button', { name: 'Stop now' })).toBeVisible()
+})

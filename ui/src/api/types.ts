@@ -445,6 +445,10 @@ export type ChoreRunDetail = Schemas['ChoreRunDetail']
 export type ChoreRunFinding = Schemas['ChoreRunFinding']
 /** A task as `canopy task list` lists it: its text, where it runs, and where it stands (DESIGN §36). */
 export type TaskSummary = Schemas['TaskSummary']
+/** The schedule, state and launch decision for a task's first or second return. */
+export type TaskCheckIn = Schemas['TaskCheckIn']
+/** A decision on the pending return the operator saw. */
+export type CheckInEdit = Schemas['CheckInEdit-Input']
 /** Where a task stands: queued, awaiting the operator's reply, stopped, or its latest run's status. */
 export type TaskStanding = TaskSummary['standing']
 /** One run of a task's worker (DESIGN §36). */

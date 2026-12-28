@@ -62,14 +62,24 @@ from canopy.core import (
     sql,
 )
 from canopy.core.items import ACTION_PREFIX, Item, age, fingerprint, grouped, one_line, subject
-from canopy.core.vocab import CheckInStatus, Decider, Phase, RunKind, RunStatus, TickStatus
+from canopy.core.vocab import Decider, Phase, RunKind, RunStatus, TickStatus
 from canopy.infra import logs
 from canopy.infra.text import printable
 from canopy.loop import archive, relabel
 from canopy.notify import deliver
 from canopy.reviews import impact as review_impact
 from canopy.reviews import waiting as review_waiting
-from canopy.runs import artifact_authority, drafted, epic_runs, follow_ups, policy, remaining_work, task_tickets, tasks
+from canopy.runs import (
+    artifact_authority,
+    check_in_words,
+    drafted,
+    epic_runs,
+    follow_ups,
+    policy,
+    remaining_work,
+    task_tickets,
+    tasks,
+)
 
 if TYPE_CHECKING:
     from canopy.core.context import Context
@@ -570,10 +580,7 @@ def _raised(ctx: Context) -> list[Item]:
         if not f.dismissed
     ]
     waiting = [_task_item(w) for w in tasks.awaiting(ctx.conn)]
-    waiting.extend(
-        Item(f"{TASK_PREFIX}{r.task_id}", "check_in_refused", r.blocker or "refused", r.changed_at)
-        for r in records.select(records.TaskCheckIn).where("status = ?", CheckInStatus.REFUSED).all(ctx.conn)
-    )
+    waiting.extend(check_in_words.refusals(ctx.conn))
     unrecorded = [_unrecorded_item(u) for u in task_tickets.unrecorded(ctx.conn)]
     plans = epic_runs.review_items(ctx.conn) + epic_findings.items(ctx.conn) + epic_merges.items(ctx.conn)
     plans += epic_runs.failed_items(ctx.conn, ctx.config)

@@ -79,6 +79,7 @@ _SLOTS: Final[Mapping[str, str]] = {
     **dict.fromkeys(
         (
             "canopy_unavailable",
+            "check_in_refused",
             "chore_failed",
             "epic_changed",
             "epic_drift",

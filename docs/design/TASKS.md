@@ -29,8 +29,8 @@ A submitted task waits for the next tick, which starts it in code, before the ov
 starts nothing (D036). Guards in code hold it (§4): one run per task at a time, and task runs count against
 `capacity.max_workers` with everything else, of which `capacity.max_tasks` may be tasks, so tickets are not starved. A
 task the guards hold waits, rather than being refused; the operator's submission or reply ends the loop's wait (§22).
-Each run follows an operator's word. With `--allow-check-in`, the CLI submission also covers [one timed
-return](CHECK_INS.md). A run that fails stays failed until the operator replies.
+Each run follows an operator's word. Opting in at submission also covers [up to two timed
+returns](CHECK_INS.md). A run that fails stays failed until the operator replies.
 
 ### The run
 
@@ -86,7 +86,7 @@ Each run that ends without a waiting result is a `task.ended` event (§20) with 
 TRUST_MODEL holds them: T1 (a task's text and replies are the operator's, written only through the operator's
 channels; its summaries, questions, and reports are data; its branch is never pushed with force, whatever
 `trust.rebase` says), T3
-(`capacity.max_tasks`, one run per task, one run per operator word plus the single return in §50), and T6 (a
+(`capacity.max_tasks`, one run per task, one run per operator word plus up to two returns in §50), and T6 (a
 task's worker is the private worker, which may also open a PR for its own branch and file unlabeled tickets in the
 project its submission names. The prompt asks for a draft PR and names the project. The harness checks reported
 tickets against that project after the run. Only the create tool writes to the tracker, which on GitHub also edits

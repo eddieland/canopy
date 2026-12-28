@@ -26,7 +26,7 @@ import { useTranscriptView } from '@/hooks/use-transcript-view'
 import { taskRunDescription } from '@/lib/descriptions'
 import { taskRef, taskRunRef } from '@/lib/refs'
 import { shortSha } from '@/lib/reviews'
-import { taskTitle } from '@/lib/tasks'
+import { taskLeg, taskTitle } from '@/lib/tasks'
 import { tickId } from '@/lib/ticks'
 import { RUN_TOKENS_TITLE, runTokens } from '@/lib/transcript'
 import { useOpensFailure } from '@/lib/work'
@@ -99,7 +99,12 @@ function Loaded({ task, run }: { task: number; run: number }) {
             </PageHeader>
             <div className="flex stagger flex-col gap-6">
                 {data.run.card !== null && <ProgressPanel card={data.run.card} running={data.run.ended_at === null} />}
-                <RunPanel detail={data} transcript={transcript} onShow={view.show} />
+                <RunPanel
+                    detail={data}
+                    transcript={transcript}
+                    onShow={view.show}
+                    leg={taskLeg(detail?.task.check_ins ?? [], run)}
+                />
                 <ChecklistPanel answers={data.checklist} />
                 <RunChangesPanel
                     changes={data.changes}
@@ -138,10 +143,12 @@ function NoRun({ task, title, children }: { task: number | null; title: string; 
  * so neither is said here.
  */
 function RunPanel({
+    leg,
     detail,
     transcript,
     onShow,
 }: {
+    leg: string | null
     detail: TaskRunDetail
     transcript: Transcript | undefined
     onShow: (i: number) => void
@@ -182,6 +189,7 @@ function RunPanel({
                     <Cost usd={run.cost_usd} />
                     <span title={RUN_TOKENS_TITLE}>{runTokens(run.new_tokens, run.peak_context)}</span>
                 </Field>
+                {leg && <Field label="check-in">{leg}</Field>}
                 <ModelsField models={detail.models} asked={detail.model} />
                 <Field label="branch" mono>
                     <Copyable text={run.branch} label="branch" />

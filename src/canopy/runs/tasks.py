@@ -82,6 +82,7 @@ def submit(
     project: str | None,
     channel: str,
     allow_check_in: bool = False,
+    runtime: Runtime | None = None,
 ) -> records.Task:
     """Record the operator's task, to run in repository `repo`, queued for the next tick to start (DESIGN §36).
 
@@ -110,12 +111,18 @@ def submit(
     with db.transaction(conn):
         task_id = insert.run(conn).lastrowid
         if allow_check_in:
-            if channel != "cli":
-                raise Refused("unsupported", "only CLI submission may allow a check-in")
+            if channel not in {"cli", "web"} or runtime is None:
+                raise Refused("unsupported", "only the operator can allow check-ins at submission")
+            if why := check_ins.unsupported(runtime):
+                raise Refused(
+                    why,
+                    "--allow-check-in requires runtime 2, its default private command and no run cost cap",
+                )
             records.insert(
                 records.TaskCheckIn,
                 task_id=task_id,
                 status=CheckInStatus.ALLOWED,
+                max_returns=2,
                 changed_at=db.now(),
             ).run(conn)
     found = get(conn, int(task_id or 0))
@@ -441,7 +448,7 @@ def insert_run(
                 checkpoint_json=checkpoint_json,
                 changed_at=db.now(),
                 blocker=None,
-            ).where("task_id = ?", task.id).run(conn)
+            ).where("id = ?", returning.id).run(conn)
         elif runtime is not None and check_ins.get(conn, task.id) is not None:
             first = get_run(conn, run_id)
             if first is not None:
@@ -475,11 +482,17 @@ def keep_report(state_dir: Path, task_id: int, run_id: int, text: str) -> plans.
     return plans.write_new(state_dir / REPORTS_DIR, str(task_id), plans.file_name(run_id), text, what="report")
 
 
-def latest_report(conn: sqlite3.Connection, state_dir: Path, task_id: int) -> tuple[records.TaskRun, str] | None:
+def latest_report(
+    conn: sqlite3.Connection,
+    state_dir: Path,
+    task_id: int,
+    *,
+    from_run: int | None = None,
+) -> tuple[records.TaskRun, str] | None:
     """Return the newest report a run of task `task_id` left, as its file stands, with the run: the next run's copy.
 
     Only a report the journal records is read, never through a link, and one whose file is no longer a report is
-    passed over for an older one.
+    passed over for an older one. A check-in names `from_run`: only that parent may supply the report.
 
     Returns:
         The run and the report's text, or None when no run left one that still reads as one.
@@ -487,6 +500,8 @@ def latest_report(conn: sqlite3.Connection, state_dir: Path, task_id: int) -> tu
     query = (
         records.select(records.TaskRun).where("task_id = ? AND report_sha256 IS NOT NULL", task_id).order_by("id DESC")
     )
+    if from_run is not None:
+        query = query.where("id = ?", from_run)
     for run in query.all(conn):
         reading = plans.read(report_path(state_dir, task_id, run.id))
         if reading.text is not None:
