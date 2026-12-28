@@ -82,6 +82,7 @@ def submit(
     project: str | None,
     channel: str,
     allow_check_in: bool = False,
+    runtime: Runtime | None = None,
 ) -> records.Task:
     """Record the operator's task, to run in repository `repo`, queued for the next tick to start (DESIGN §36).
 
@@ -110,8 +111,13 @@ def submit(
     with db.transaction(conn):
         task_id = insert.run(conn).lastrowid
         if allow_check_in:
-            if channel != "cli":
-                raise Refused("unsupported", "only CLI submission may allow a check-in")
+            if channel not in {"cli", "web"} or runtime is None:
+                raise Refused("unsupported", "only the operator can allow check-ins at submission")
+            if why := check_ins.unsupported(runtime):
+                raise Refused(
+                    why,
+                    "--allow-check-in requires runtime 2, its default private command and no run cost cap",
+                )
             records.insert(
                 records.TaskCheckIn,
                 task_id=task_id,

@@ -27,6 +27,8 @@ from canopy.runtime.implementation import Version
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Callable
+    from datetime import datetime
     from pathlib import Path
 
     from canopy.core import pools
@@ -587,6 +589,7 @@ def edit(
     when: str | None = None,
     *,
     shown: tuple[int, int] | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> None:
     """Edit the existing pending return, retaining its previous deadline. No edit authorizes a start.
 
@@ -596,11 +599,13 @@ def edit(
     conversation.check_operator()
     with db.transaction(conn):
         row = get(conn, task_id)
-        now = db.now()
+        now = db.format_time(clock()) if clock else db.now()
         if shown is not None and (not row or row.status is not State.PENDING or shown != (row.id, row.revision)):
             raise conversation.Refused("stale", "This check-in changed. Read the task again before deciding.")
         if row is None or row.status is not State.PENDING or not row.due_at or not row.expires_at:
             raise conversation.Refused("not_pending", f"task:{task_id} has no pending check-in")
+        if when is not None and action != "postpone":
+            raise conversation.Refused("bad_edit", "only postpone takes a time")
         due = row.due_at
         if action == "postpone" and when is not None:
             try:

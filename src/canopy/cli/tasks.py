@@ -79,8 +79,6 @@ def cmd_task_submit(
         raise CliError(f"task submit refused ({r.guard}): {r.reason}") from None
     body = sys.stdin.read() if text == "-" else text
     ctx = open_context(click_ctx)
-    if allow_check_in and (why := check_ins.unsupported(ctx.config.runtime)):
-        raise CliError(f"--allow-check-in requires runtime 2, its default private command and no run cost cap ({why})")
     try:
         task = tasks.submit(
             ctx.conn,
@@ -90,6 +88,7 @@ def cmd_task_submit(
             project=project,
             channel=CLI,
             allow_check_in=allow_check_in,
+            runtime=ctx.config.runtime,
         )
     except conversation.Refused as r:
         raise CliError(f"task submit refused ({r.guard}): {r.reason}") from None

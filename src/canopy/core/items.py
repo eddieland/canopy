@@ -44,6 +44,7 @@ BROKEN_REASONS: Final[AbstractSet[str]] = frozenset(
 _HOLDS: Final[AbstractSet[str]] = frozenset(
     {
         "awaiting_reply",
+        "check_in_refused",
         "epic_changed",
         "epic_drift",
         "exploration_sources",

@@ -1236,6 +1236,7 @@ def test_openapi_names_the_stream_event_and_every_route() -> None:
         "/api/tasks",
         "/api/tasks/{task_id}",
         "/api/tasks/{task_id}/replies",
+        "/api/tasks/{task_id}/check-in",
         "/api/tasks/{task_id}/stop",
         "/api/explorations",
         "/api/explorations/{exploration_id}",

@@ -19,7 +19,7 @@ from unittest import mock
 import pytest
 from _pytest.mark import ParameterSet
 
-from canopy.core import conversation, db, dead_runs, recorded_runs, records, workspace
+from canopy.core import config, conversation, db, dead_runs, recorded_runs, records, workspace
 from canopy.core.context import Context
 from canopy.infra import logs, procs
 from canopy.loop import phases, tick
@@ -575,6 +575,7 @@ def test_the_machine_sees_a_stop_that_left_a_check_in_authorized(settings: Setti
             project=None,
             channel="cli",
             allow_check_in=True,
+            runtime=config.Runtime(),
         )
         assert not invariants.check(world)
         # Sabotage the stop by skipping its revocation in tasks.stop.

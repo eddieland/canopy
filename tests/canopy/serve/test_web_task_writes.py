@@ -4,18 +4,21 @@ A submission, a reply, and a stop write through the functions the CLI's verbs ca
 refuse them as they refuse the CLI's.
 """
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Final
 from unittest import mock
 
 import pytest
 
+from canopy.core import config
 from canopy.core.context import Context
 from canopy.core.vocab import RunStatus
 from canopy.infra import logs
-from canopy.runs import task_starts, tasks, tidy
+from canopy.loop import reread, tick_now, web
+from canopy.runs import check_ins, task_starts, tasks, tidy
 from tests.canopy.helpers import in_run, in_tick, inline_context, pool_statuses, present
-from tests.canopy.web_helpers import refused, signed_in_client
+from tests.canopy.web_helpers import client, refused, signed_in_client
 from tests.conftest import CanopyEnv, GitPool
 
 TEXT: Final = "Find out why the build is slow, and push a fix if one is small."
@@ -30,6 +33,34 @@ def test_a_task_submitted_from_the_web_is_queued_as_the_operators_on_channel_web
     [task] = tasks.every(ctx.conn)
     assert (task.text, task.repo, task.project, task.channel) == (TEXT, "repo", "PROJ", "web")
     assert tasks.queued(ctx.conn) == [task]
+    assert check_ins.get(ctx.conn, task.id) is None
+
+
+def test_web_check_ins_require_the_operator_and_a_supported_runtime(ctx: Context) -> None:
+    grant = {"text": TEXT, "allow_check_in": True}
+    edit = {"id": 1, "revision": 0, "action": "wake"}
+    c, headers = signed_in_client(ctx)
+    assert refused(c.post("/api/tasks", json=grant, headers=headers)).startswith("unsupported_runtime")
+    assert not tasks.every(ctx.conn)
+    capped = config.Runtime(max_run_cost_usd=1)
+    c, headers = signed_in_client(replace(ctx, config=ctx.config.model_copy(update={"runtime": capped})))
+    assert refused(c.post("/api/tasks", json=grant, headers=headers)).startswith("cost_cap")
+    supported = replace(ctx, config=ctx.config.model_copy(update={"runtime": config.Runtime()}))
+    c, headers = signed_in_client(supported)
+    unsigned = client(None, web.backend(supported, reread.Reload(), tick_now.TickNow()))
+    for path, body in (("/api/tasks", grant), ("/api/tasks/1/check-in", edit)):
+        assert unsigned.post(path, json=body).status_code == 401
+        assert c.post(path, json=body).status_code == 403
+        with in_run(7):
+            assert refused(c.post(path, json=body, headers=headers)).startswith("inside_run")
+        with in_tick(ctx.conn):
+            assert refused(c.post(path, json=body, headers=headers)).startswith("inside_run")
+    assert c.post("/api/tasks", json={**grant, "allow_check_in": "yes"}, headers=headers).status_code == 422
+    assert not tasks.every(ctx.conn)
+    assert c.post("/api/tasks", json=grant, headers=headers).status_code == 200
+    [task] = tasks.every(ctx.conn)
+    assert task.channel == "web"
+    assert present(check_ins.get(ctx.conn, task.id)).max_returns == 2
 
 
 @pytest.mark.parametrize(

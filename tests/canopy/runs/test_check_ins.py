@@ -35,6 +35,7 @@ from tests.canopy.helpers import (
     present,
     private_worker_does,
 )
+from tests.canopy.web_helpers import refused, signed_in_client
 from tests.conftest import CanopyEnv, GitPool, Journals, executable, git
 
 TEXT: Final = "Compare rollout 91 with yesterday's."
@@ -50,7 +51,16 @@ def job(canopy_env: CanopyEnv, git_pool: GitPool) -> Context:
         "\n".join(line for line in lines if not line.startswith(("private_worker_cmd", "version ="))) + "\n",
     )
     ctx = inline_context(canopy_env)
-    tasks.submit(ctx.conn, ctx.workspace, TEXT, repo=None, project=None, channel="cli", allow_check_in=True)
+    tasks.submit(
+        ctx.conn,
+        ctx.workspace,
+        TEXT,
+        repo=None,
+        project=None,
+        channel="cli",
+        allow_check_in=True,
+        runtime=ctx.config.runtime,
+    )
     return ctx
 
 
@@ -192,6 +202,12 @@ def test_deadline_or_budget_exhaustion_gets_one_attention_item(job: Context, num
     assert item.reason == "check_in_refused"
     assert "Rollout" not in str(item)
     assert "canopy reply task:1" in item.detail
+    c, _ = signed_in_client(job)
+    [shown] = c.get("/api/attention").json()
+    assert shown["task"] == 1 and shown["detail"] == item.detail
+    [listed] = c.get("/api/tasks").json()
+    assert listed["standing"] == "refused"
+    assert listed["check_ins"][-1]["problem"] in item.detail
     conversation.reply(job.conn, conversation.Ref(conversation.TASK, "1"), "Try again.", channel="cli")
     assert not attention.listed(job)
 
@@ -821,3 +837,42 @@ def test_the_second_request_cannot_replenish_any_limit(job: Context, limit: str)
         assert state(job).status is State.REFUSED
         assert state(job).blocker == {"setup": "budget", "expiry": "expired", "active": "wind_down"}[limit]
         assert not start(job)
+
+
+def test_a_stale_web_page_cannot_edit_a_claim_or_the_next_return(job: Context) -> None:
+    first = sleep(job)
+    c, headers = signed_in_client(job)
+    url = "/api/tasks/1/check-in"
+    cancel = {"id": first.id, "revision": first.revision, "action": "cancel"}
+    [listed] = c.get("/api/tasks").json()
+    assert listed["standing"] == "waiting"
+    [shown] = listed["check_ins"]
+    assert shown["reason"] == first.reason
+    assert "checkpoint_json" not in shown
+    assert refused(c.post("/api/tasks/2/check-in", json=cancel, headers=headers)).startswith("stale")
+    assert c.post(url, headers=headers, json={"id": first.id, "action": "wake"}).status_code == 422
+    with mock.patch.object(db, "now", autospec=True, return_value=first.due_at):
+        [claimed] = start(job)
+    assert refused(c.post(url, json=cancel, headers=headers)).startswith("stale")
+    live = c.get("/api/tasks/1").json()["task"]
+    assert live["standing"] == "running"
+    assert live["latest"]["id"] == live["check_ins"][0]["child_id"] == claimed.run_id
+    with private_worker_does(WRITE, result=wait()):
+        task_run.execute(job, claimed.run_id, out=io.StringIO())
+    second = state(job)
+    assert second.revision == first.revision
+    assert second.id != first.id
+    assert refused(c.post(url, json=cancel, headers=headers)).startswith("stale")
+    page = c.get("/api/tasks/1").json()
+    old, new = page["task"]["check_ins"]
+    assert old["launch"].startswith("Started a fresh session")
+    assert new["parent_id"] == old["child_id"]
+    assert [run["cost_usd"] for run in page["runs"]] == [0.25, 0.25]
+    current = {**cancel, "id": second.id}
+    later = db.format_time(db.parse_time(db.now()) + timedelta(hours=2))
+    assert c.post(url, json={**current, "action": "postpone", "when": later}, headers=headers).status_code == 200
+    assert refused(c.post(url, json=current, headers=headers)).startswith("stale")
+    assert state(job).due_at == later
+    assert c.post(url, json={**current, "revision": state(job).revision}, headers=headers).status_code == 200
+    assert state(job).status is State.CANCELLED
+    assert [e.channel for e in records.select(records.TaskCheckInEdit).all(job.conn)] == ["web", "web"]
