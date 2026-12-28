@@ -177,8 +177,8 @@ def test_the_skills_report_reads_the_mocks_day_of_offers_and_loads(backend: Back
         # Offered no skill: its runs are answered for, and no part of what a cost is counted over.
         ("canopy-overseer", 2, 0, 0, 0, 0),
         ("canopy-worker", 4, 0, 0, 4, 2),
-        # Its two runs of tickets, and five tasks' runs the runtime is never asked about.
-        ("canopy-worker-private", 7, 0, 5, 2, 1),
+        # Its two runs of tickets, and eight task runs (including a return) the runtime is never asked about.
+        ("canopy-worker-private", 10, 0, 8, 2, 1),
         # Five plans' runs, none with its session read, and four epics' plan runs and ABC-107's never asked about.
         ("canopy-planner", 10, 0, 5, 5, 0),
         ("canopy-reviewer", 6, 1, 0, 5, 3),
@@ -193,7 +193,7 @@ def test_the_skills_report_reads_the_mocks_day_of_offers_and_loads(backend: Back
     assert (planner["counted"], planner["est_call_tokens"], planner["est_front_matter_tokens"]) == (0, None, None)
     # The call that named no skill was the private worker's: any skill of its may be the one it loaded.
     assert (private["unnamed"], found["unnamed"]) == (1, 1)
-    assert (found["runs"], found["unanswered"], found["unasked"]) == (32, 1, 10)
+    assert (found["runs"], found["unanswered"], found["unasked"]) == (35, 1, 13)
     # Nineteen runs were offered a skill, the overseer's two none: eight are counted, the rest have no session read.
     assert (found["listed"], found["unsized"], found["unread"], found["counted"]) == (19, 0, 11, 8)
     # The whole, estimated once: not the agents' estimates summed, each of which rounds down.

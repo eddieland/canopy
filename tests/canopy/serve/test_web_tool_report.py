@@ -143,14 +143,14 @@ def test_the_tools_report_reads_the_mocks_day_of_offers_and_calls(backend: Backe
     assert [(a["agent"], a["runs"], a["servers"], a["tools"], a["unused"], a["calls"]) for a in found["agents"]] == [
         ("canopy-overseer", 2, 2, 1, 0, 45),
         ("canopy-worker", 4, 3, 7, 5, 160),
-        ("canopy-worker-private", 7, 2, 7, 6, 46),
+        ("canopy-worker-private", 10, 2, 7, 6, 46),
         ("canopy-planner", 10, 2, 5, 6, 5),
         ("canopy-reviewer", 6, 2, 5, 4, 23),
         ("canopy-chore", 1, 1, 7, 7, 3),
         ("canopy-chore-deps", 2, 1, 7, 7, 10),
     ]
-    assert (found["runs"], found["unanswered"], found["unasked"]) == (32, 1, 10)
+    assert (found["runs"], found["unanswered"], found["unasked"]) == (35, 1, 13)
     month = c.get("/api/reports/tools", params={"days": 30}).json()
-    assert (month["days"], month["runs"]) == (30, 86)
+    assert (month["days"], month["runs"]) == (30, 89)
     assert c.get("/api/reports/tools", params={"days": 0}).status_code == 422
     assert c.get("/api/reports/tools", params={"days": spend.MAX_DAYS + 1}).status_code == 422

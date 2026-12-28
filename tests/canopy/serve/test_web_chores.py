@@ -240,9 +240,6 @@ def test_a_note_from_the_web_is_recorded_as_the_cli_records_one_and_the_next_pro
     assert c.post(url, json=body, headers={"origin": headers["origin"]}).status_code == 403
     first = c.post(url, json=body, headers=headers).json()
     again = c.post(url, json=body, headers=headers).json()
-    # After the mock's 78 messages, the last the operator's advice to exploration 1 (`mock/explorations.py`).
-    assert first == {"message_id": 79, "answers": None, "new": True}
-    assert again == {**first, "new": False}
     unknown = c.post("/api/chores/nope/replies", json=body, headers=headers)
     assert (unknown.status_code, unknown.json()["detail"]["guard"]) == (409, "unknown")
     empty = c.post(url, json={"body": " ", "submission": "note-0002"}, headers=headers)
@@ -250,6 +247,8 @@ def test_a_note_from_the_web_is_recorded_as_the_cli_records_one_and_the_next_pro
 
     with backend.open() as ctx:
         _, note = db.messages_of(ctx.conn, conversation.CHORE, "deps", 10)
+        assert first == {"message_id": note.id, "answers": None, "new": True}
+        assert again == {**first, "new": False}
         assert (note.source, note.kind, note.channel) == ("operator", "reply", "web")
         assert (note.body, note.submission) == (NOTE, "web:note-0001")
         state = chore_view.state_of(ctx.conn, "deps", ctx.config.chores["deps"])
@@ -258,13 +257,13 @@ def test_a_note_from_the_web_is_recorded_as_the_cli_records_one_and_the_next_pro
     carried: list[dict[str, Any]] = json_block(prompt)["operator_notes"]
     assert [(n["id"], n["note"]) for n in carried] == [
         (8, "Leave out the docs site's lockfile: it is never deployed."),
-        (79, NOTE),
+        (note.id, NOTE),
     ]
 
     # The list the stream sends changes with the note, so a page showing the chore reads it again.
     [_, deps] = c.get("/api/chores").json()
-    assert deps["latest_note_id"] == 79
-    assert [n["id"] for n in c.get("/api/chores/deps").json()["notes"]] == [8, 79]
+    assert deps["latest_note_id"] == note.id
+    assert [n["id"] for n in c.get("/api/chores/deps").json()["notes"]] == [8, note.id]
 
 
 def test_a_finding_dismissed_from_the_web_leaves_the_attention_list_as_the_cli_dismisses_it(backend: Backend) -> None:
