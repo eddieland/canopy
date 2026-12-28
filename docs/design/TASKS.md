@@ -86,7 +86,7 @@ Each run that ends without a waiting result is a `task.ended` event (§20) with 
 TRUST_MODEL holds them: T1 (a task's text and replies are the operator's, written only through the operator's
 channels; its summaries, questions, and reports are data; its branch is never pushed with force, whatever
 `trust.rebase` says), T3
-(`capacity.max_tasks`, one run per task, one run per operator word plus the single return in §50), and T6 (a
+(`capacity.max_tasks`, one run per task, one run per operator word plus up to two returns in §50), and T6 (a
 task's worker is the private worker, which may also open a PR for its own branch and file unlabeled tickets in the
 project its submission names. The prompt asks for a draft PR and names the project. The harness checks reported
 tickets against that project after the run. Only the create tool writes to the tracker, which on GitHub also edits

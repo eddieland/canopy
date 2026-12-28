@@ -71,7 +71,7 @@ overseer to the next tick. None gets this result. No check-in for a routine retr
 One task row owns the authorization and the single child. A claim spends it even if spawn fails. The existing
 clock polls absolute deadlines, and the existing export and priced events verify an isolated OpenCode 2.6.7
 session. Other safe launches start fresh and record why. Treehouse assigns its own slot. Dollar caps preclude
-opt-in. Stage 2 and later remain proposals.
+opt-in. Stage 2 extends new grants and preserves the one-return limit on existing grants.
 
 Original acceptance criteria follow.
 
@@ -169,6 +169,16 @@ and reads from the **old** directory even when launched elsewhere.
 
 ### 2. Two returns, both runtimes and the operator's controls
 
+**Built for tasks on OpenCode 2.** One authorization covers up to two timed returns. Each has its own
+checkpoint, claim, edits and session decision. Both draw on the first run's time. The signed-in operator
+can opt in and manage waits on the web. Work, Tasks, the task page and the CLI show what comes next.
+Attention explains a refusal once and links back to the task. See [§50](../design/CHECK_INS.md).
+
+**Still open.** OpenCode 1, partial or multi-model session attribution and the live S99 trials on both
+runtimes. Plans, tickets and waking early on events remain proposals for stages 3 and 4.
+
+Original acceptance criteria follow.
+
 - Allow **two** sleeps at most on one operator authorization. Count at acceptance, including a canceled wait, across
   all kinds and units of a ticket. A third request, expiry, spent guard or unresolved failure ends the chain with
   one durable attention reason and a way to reply. Only an explicit new operator authorization replenishes it.
@@ -238,4 +248,4 @@ blocker handling. The timer lets the worker look again without claiming success 
 an early event. One eligible return at most. Compare saved waiting time, extra turns, fallback frequency, actual
 cache reads and total spend to time-only tasks before adding another signal. No keep-alive calls at any stage.
 
-Status: in progress. Stage 1 is built.
+Status: in progress. Stage 1 and the task and web parts of stage 2 are built.

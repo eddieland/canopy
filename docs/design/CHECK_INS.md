@@ -25,7 +25,8 @@ lifetime to the provider setting. No ping, process, lease, reserved capacity or 
 Use this for something that can finish without the worker. Ordinary PR checks, feedback, blockers, notices and
 cooldowns stay with the loop (§6–8). Ask a person with `blocked` (§36). Running short of time means winding down (§33).
 
-Opt in with `canopy task submit --allow-check-in TEXT`. This requires OpenCode 2 and the
+Opt in at submission with **Allow check-ins** or `canopy task submit --allow-check-in TEXT`.
+Both are off by default. This requires OpenCode 2 and the
 default private worker command. Decline under `runtime.max_run_cost_usd` because a stop after a priced call cannot
 enforce a hard ceiling. Monthly spend alerts still only alert.
 
@@ -47,8 +48,12 @@ the wait. Ordinary cleanup recovery still applies.
 
 The journal keeps one row per return. Reusing the same row would overwrite the previous deadline, checkpoint
 and launch decision, and let an old page mistake a new wait for the one it showed. Each edit names the return
-and keeps the previous deadline. Only one wait or claim can be current for a task. The transaction that ends
-the run records the report hash, launch charges and pending return together, checking consent and time again.
+and keeps the previous deadline. A unique task and ordinal pair limits the history to two rows. A partial
+unique index allows only one grant, wait, claim or unresolved refusal. The second row must start pending,
+from the finished first row's child, with the same expiry and remaining balances. Migration 0070 preserves
+the older grant, waiting checkpoint and CLI edits, using the task id for the first return's id.
+At run close a single transaction checks consent and time again, records the report hash and launch charges,
+and arms the wait.
 A waiting run is finished (`done`), with a separate pending check-in. It creates no message, cursor movement,
 question or `task.ended` delivery.
 A new instruction replaces the pending return. A reply after claim uses the ordinary running task inbox.
@@ -110,10 +115,22 @@ verified heads and report reference. Continuation adds just this turn. Cache hit
 
 ### Controls
 
-`canopy status` shows waiting, due or held, local time with offset, lateness and reason. `canopy show task:N`
-adds UTC, intent, edits, budget, blocker, launch choice and run ids. `canopy check-in wake task:N` makes it due.
-`canopy check-in postpone task:N WHEN` moves it later within the same time bounds from now and before expiry.
-`canopy check-in cancel task:N` retires the return. All three are operator CLI actions on a pending row only.
+The Work board, task list, task page and `canopy status` show the first or second return in local time,
+how soon or late it is, the reason, next step, any hold and both remaining budgets. The task's run history
+shows each cost and session decision. `canopy show task:N` adds UTC, run ids and the edit log.
+
+- **Start now** (`canopy check-in wake task:N`) makes the return due for a live tick.
+- **Postpone** (`canopy check-in postpone task:N WHEN`) moves it later within the same bounds from now,
+  before expiry. The browser converts local time to an instant with offset.
+- **Cancel check-in** (`canopy check-in cancel task:N`) retires the return. It remains spent.
+
+The signed-in browser sends the task, pending id and revision. Compare all three inside the same writer
+transaction that records the previous deadline, action, channel and time. Edits and changed holds advance
+the revision. A replacement wait has its own id even if its revision is the same. A claim removes the
+controls and shows the live run and ordinary stop. Refusal or expiry raises one Attention item with the
+reason and a way to reply. A reply or stop clears it.
+
+OpenCode 1, multi-model continuation, plans, tickets and event-triggered returns remain outside this scope.
 
 [Later stages](../roadmap/M82-check-ins.md) · [Trust](../TRUST_MODEL.md#scheduled-check-ins)
 · [Session trials](../MEASUREMENTS.md#2026-12-27-m82-opening-a-session-again)

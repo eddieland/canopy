@@ -1593,8 +1593,9 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
 
 ### Scheduled check-ins
 
-- **T1 and T7.** Only the operator's CLI submission with `--allow-check-in` authorizes up to two returns for
-  this task ([DESIGN §50](design/CHECK_INS.md)). Default off. Submission and edits refuse inside a tick or run.
+- **T1 and T7.** Only the operator can authorize up to two returns at task submission, with `--allow-check-in`
+  or **Allow check-ins** in the signed-in UI ([DESIGN §50](design/CHECK_INS.md)). Default off. Submission
+  and edits refuse inside a tick or run.
   No label, repository setting, comment, result, reply or prior session can grant or renew it. A steered worker
   can invent a dependency and waste both returns. Its last accepted result names only a time and intent.
 - **T3.** Each clean checkpointed exit can arm one wait, three minutes to one day out. Count at acceptance,
@@ -1615,8 +1616,10 @@ runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at
   established, use a fresh session and record why.
 - **T5 and T6.** Record authorization, edits, runs, refusal or continuation and each launch's spend once.
   Reason and intent are bounded untrusted data, shown locally and quoted for this task's return. A waiting
-  result sends no `task.ended` event. Attention gives the subject and refusal code only.
-- **T8.** The web UI has no check-in controls. Its ordinary reply and stop retain their operator checks.
+  result sends no `task.ended` event. Attention gives the subject, a fixed explanation and how to reply.
+- **T8.** Web grants and edits require a signed-in session and the ordinary write checks. Only the mock
+  allows open access. A pending edit binds task, return id and revision in one journal transaction.
+  A stale decision cannot change a revised or later wait. Once claimed, ordinary reply and stop apply.
 
 ## 6. What canopy must never do
 

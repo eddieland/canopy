@@ -784,7 +784,12 @@ reader, so no table repeats them.
   latest run said. The tasks waiting on the operator's reply come first, the rest newest first, so it has no
   `OrderToggle`. Above it, a `Submit a task` panel (`TaskSubmitForm`) on one line, as the reviews page's `Review a PR`
   is; on success a toast says what the CLI says and the form opens the task's page; the row arrives on the stream,
-  never added by the page.
+  never added by the page. **Allow check-ins** is off by default, with one sentence about the limit.
+- **A scheduled check-in** appears under the row on Work and Tasks and above the task's conversation. Give
+  the return number, local time and zone, countdown or lateness, reason, next step and remaining time. Start
+  now, Postpone and Cancel check-in have 44px targets. Postpone shows a local time field and Cancel asks
+  once more. A revision or new return closes either choice. A claim shows the live run and its usual stop.
+  A refusal explains why and points to Reply. Each returning run names its session decision beside its cost.
 - **The epics list**: where the epic stands (`EPIC_LOOK` in `src/lib/epics.ts`, each standing a run state's dot and
   color by what it means: a proposed plan `waiting on you` in blocked's, one stuck without a plan in failed's),
   `epic:N`, its repositories, its goal's first line in the free column, how many of its breakdown's entries are filed,
