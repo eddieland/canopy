@@ -116,6 +116,7 @@ def submit(
                 records.TaskCheckIn,
                 task_id=task_id,
                 status=CheckInStatus.ALLOWED,
+                max_returns=2,
                 changed_at=db.now(),
             ).run(conn)
     found = get(conn, int(task_id or 0))

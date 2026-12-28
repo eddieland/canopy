@@ -53,7 +53,7 @@ def task_group() -> None:
 @click.option(
     "--allow-check-in",
     is_flag=True,
-    help="Allow one timed return within the original budget. Off by default.",
+    help="Allow up to two timed returns within the original budget. Off by default.",
 )
 @click.pass_context
 def cmd_task_submit(

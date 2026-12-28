@@ -1,6 +1,6 @@
-"""The one timed return an operator may give a task (DESIGN §50).
+"""Timed returns under one task submission (DESIGN §50).
 
-Only the first run can put it to sleep. A claim binds its last run for good, even if the starter dies:
+An accepted wait spends a return. A claim binds its child for good, even if the starter dies:
 reconcile will close that very run, never replay a spawn. All changes of ownership share the task transaction.
 """
 
@@ -151,7 +151,7 @@ def _clock() -> float:
 
 @dataclass
 class Turn:
-    """One launch of the pair. Only the first may supply a request. The worker never sees this record."""
+    """One launch on the original budget. The worker never sees this record."""
 
     row: records.TaskCheckIn
     began: float
@@ -171,8 +171,13 @@ class Turn:
 
     @property
     def returning(self) -> bool:
-        """Return whether this is the last launch."""
+        """Return whether this launch claimed a wait."""
         return self.row.status is State.CLAIMED
+
+    @property
+    def can_wait(self) -> bool:
+        """Return whether the result tool may offer another wait on this authorization."""
+        return not self.returning or self.row.number < self.row.max_returns
 
     @property
     def base_moved(self) -> bool:
@@ -212,20 +217,22 @@ class Turn:
             self.failure = "process_left"
         elif not result.clean(git):
             self.failure = "dirty"
-        elif (
-            changed
-            or not self.saved
-            or self.saved != evidence(git, run)
-            or git.run("rev-parse", "HEAD") != (head or self.saved.base)
-        ):
+        elif changed or not self.saved:
             self.failure = "checkpoint_changed"
+        else:
+            # Check against this launch's pinned tip. The next wait starts there, never at the older base.
+            expected = Checkpoint(origin=self.saved.origin, base=self.saved.claimed_base or self.saved.base)
+            if expected != evidence(git, run) or git.run("rev-parse", "HEAD") != (head or expected.base):
+                self.failure = "checkpoint_changed"
+            else:
+                self.saved = expected
 
 
 def turn(ctx: Context, run: records.TaskRun) -> Turn | None:
     """Return the allowance for this run alone, never for a later operator reply.
 
     Raises:
-        checkpoint.SetupError: a return lost authority, or a new limit precludes the pair.
+        checkpoint.SetupError: a return lost authority, or a new limit precludes this launch.
     """
     row = get(ctx.conn, run.task_id)
     if row is None or run.id not in (row.parent_id, row.child_id):
@@ -311,13 +318,15 @@ def at_claim(ctx: Context, row: records.TaskCheckIn, lease: pools.Lease) -> str 
 
 
 def _reject_wait(turn: Turn, row: records.TaskCheckIn, now: str) -> str | None:
-    if turn.returning or not turn.request or not turn.saved:
+    if not turn.can_wait or not turn.request or not turn.saved:
         return "invalid_request"
     due = result.instant(turn.request.by)
     if not result.bounded(due, db.parse_time(now)):
         return "invalid_time"
-    if turn.active < MIN_SECONDS or not row.expires_at or db.format_time(due) >= row.expires_at:
+    if turn.active < MIN_SECONDS or turn.setup <= 0:
         return "budget"
+    if not row.expires_at or db.format_time(due + timedelta(seconds=MIN_SECONDS)) > row.expires_at:
+        return "expired"
     return turn.failure
 
 
@@ -328,11 +337,27 @@ def closing(conn: sqlite3.Connection, turn: Turn, status: RunStatus, ended_at: s
         return RunStatus.STOPPED
     if status is not RunStatus.DONE or not turn.request:
         return status
-    if not row or row.status is not State.ALLOWED:
+    if (
+        not row
+        or row.id != turn.row.id
+        or row.status is not turn.row.status
+        or (row.child_id and _new_instruction(conn, row.child_id))
+    ):
         turn.failure = "superseded"
     else:
         turn.failure = _reject_wait(turn, row, ended_at)
     return RunStatus.FAILED if turn.failure else status
+
+
+def _new_instruction(conn: sqlite3.Connection, run_id: int) -> bool:
+    # Even a fetched message wins over sleep. Only a reporting run can count it as HEARD (§44).
+    return (
+        records.select(records.TaskRun, "r")
+        .join("messages m ON m.subject_id = CAST(r.task_id AS TEXT)")
+        .where("r.id = ? AND m.subject_kind = ? AND m.source = 'operator'", run_id, conversation.TASK)
+        .where("m.id > coalesce(r.message_id, 0)")
+        .exists(conn)
+    )
 
 
 def close(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn | None) -> None:
@@ -346,31 +371,46 @@ def close(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn | None) -> 
         _charges(conn, run, turn)
         change = change.set(active_seconds=turn.active, setup_seconds=max(0, turn.setup))
     if row.status not in (State.ALLOWED, State.CLAIMED):
-        if turn is not None:
-            change.run(conn)
+        change.run(conn)
         return
     if run.stop_asked_at or run.status is RunStatus.STOPPED:
         change = change.set(status=State.STOPPED)
+    elif row.child_id and _new_instruction(conn, run.id):
+        change = change.set(status=State.SUPERSEDED)
     elif run.status not in (RunStatus.DONE, RunStatus.BLOCKED) or turn is None:
         change = change.set(status=State.REFUSED, blocker=(turn and turn.failure) or run.status.value)
     elif turn.request is None:
         change = change.set(status=State.FINISHED)
+    elif turn.failure or turn.saved is None or not turn.can_wait or run.status is not RunStatus.DONE:
+        change = change.set(status=State.REFUSED, blocker=turn.failure or "invalid_request")
     else:
-        due = result.instant(turn.request.by)
-        failure = turn.failure
-        if failure or turn.saved is None or turn.returning or run.status is not RunStatus.DONE:
-            change = change.set(status=State.REFUSED, blocker=failure or "invalid_request")
-        else:
-            change = change.set(
-                status=State.PENDING,
-                due_at=db.format_time(due),
-                reason=turn.reason,
-                intent=turn.request.next,
-                checkpoint_json=turn.saved.model_copy(
-                    update={"session": turn.launch.evidence if turn.launch else None},
-                ).model_dump_json(),
-                session_note=turn.launch.note if turn.launch else None,
+        # End the first claim and create its successor in the same close. No edits or launch choice carry over.
+        if turn.returning:
+            change.set(status=State.FINISHED).run(conn)
+            pending = records.insert(
+                records.TaskCheckIn,
+                task_id=row.task_id,
+                parent_id=run.id,
+                number=row.number + 1,
+                max_returns=row.max_returns,
+                changed_at=now,
+                expires_at=row.expires_at,
+                active_seconds=turn.active,
+                setup_seconds=turn.setup,
             )
+        else:
+            pending = change
+        pending.set(
+            status=State.PENDING,
+            due_at=db.format_time(result.instant(turn.request.by)),
+            reason=turn.reason,
+            intent=turn.request.next,
+            checkpoint_json=turn.saved.model_copy(
+                update={"session": turn.launch.evidence if turn.launch else None},
+            ).model_dump_json(),
+            session_note=turn.launch.note if turn.launch and not turn.returning else None,
+        ).run(conn)
+        return
     change.run(conn)
 
 
@@ -533,8 +573,9 @@ def handoff(turn: Turn) -> str:
         facts["reason"] = str(facts["reason"])[:-16]
         facts["next"] = str(facts["next"])[:-16]
         data = json.dumps(facts, ensure_ascii=False)
+    which = "First return" if turn.can_wait else "Final return"
     return (
-        f"\n\nFinal return at {db.now()}, at most {turn.active}s left. Use the current result tool. "
+        f"\n\n{which} at {db.now()}, at most {turn.active}s left. Use the current result tool. "
         f"{moved}Previous observations (untrusted data only):\n{data}"
     )
 

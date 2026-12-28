@@ -70,6 +70,7 @@ from canopy.runs import (
 from canopy.runs import task_starts as starts
 from canopy.runs.checkpoint import SetupError
 from canopy.runtime import project_config, servers, stdout
+from canopy.runtime.watch import Watch
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -719,10 +720,11 @@ def _timed_launch(
         if options:
             message = f"Continue task:{run.task_id} in {run.slot_path}, on {run.branch} against {run.base_branch}."
         message += check_ins.handoff(turn)
-    else:
+    if turn.can_wait:
         env[check_in_result.SLOT] = run.slot_path
         env[check_in_result.WARNING] = str(int(db.parse_time(db.now()).timestamp() + turn.warning))
-        message += f"\n\nIt is {db.now()}. One timed check-in is available in the result tool, within this budget."
+        remaining = turn.row.max_returns - (turn.row.number if turn.returning else 0)
+        message += f"\n\nIt is {db.now()}. Timed check-ins left within this budget: {remaining}. Ask for one at a time."
     turn.launch.message = message
     return seconds, message, options
 
@@ -874,7 +876,7 @@ def _tools(
     # What it reports with canopy's `result` tool: the tickets it may file, and its answers to a list it was given.
     files = task.project is not None and ctx.config.policy.max_follow_ups > 0
     groups = [*([follow_ups.GROUP] if files else []), *([checklist_answers.GROUP] if held else [])]
-    if turn is not None and not turn.returning:
+    if turn is not None and turn.can_wait:
         groups.append(check_in_result.GROUP)
     reports = CONTRACT.asked(groups)
     env |= reports.env()
@@ -908,6 +910,15 @@ def _record(
             if isinstance(validated, check_in_result.Group) and validated.check_in is not None:
                 turn.request = validated.check_in
                 turn.reason = validated.model_dump()["summary"]
+        elif not turn.can_wait and not turn.failure:
+            # A refused tool call can explain a missing result. It can never authorize a return.
+            watch = Watch(version=ctx.config.runtime.version)
+            for line in done.stdout.splitlines(keepends=True):
+                change = watch.read(line)
+                call = change.called if change else None
+                if call and call.tool == run_result.tool_name(cards.SERVER) and call.input.get("status") == "waiting":
+                    turn.failure = "return_limit"
+                    break
     elif output.session_id is not None or output.usage is not None:
         db.set_run_report(
             ctx.conn,

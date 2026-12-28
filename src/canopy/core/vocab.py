@@ -957,7 +957,7 @@ class Confidence(StrEnum):
 
 
 class CheckInStatus(StrEnum):
-    """A task's one check-in, from submission until it is used or retired (DESIGN §50)."""
+    """One of a task's check-ins, until used or retired (DESIGN §50)."""
 
     ALLOWED = "allowed"
     PENDING = "pending"

@@ -1,6 +1,6 @@
 # Scheduled check-ins
 
-A task can give its slot back while a remote job runs. Allow one return when you submit it in the shell.
+A task can give its slot back while a remote job runs. Allow up to two returns when you submit it.
 The worker can then leave you a time, a reason and a next step. If it needs a decision it still asks you.
 
 ```text
@@ -25,7 +25,7 @@ lifetime to the provider setting. No ping, process, lease, reserved capacity or 
 Use this for something that can finish without the worker. Ordinary PR checks, feedback, blockers, notices and
 cooldowns stay with the loop (§6–8). Ask a person with `blocked` (§36). Running short of time means winding down (§33).
 
-Only `canopy task submit --allow-check-in TEXT` makes the first run eligible. This requires OpenCode 2 and the
+Opt in with `canopy task submit --allow-check-in TEXT`. This requires OpenCode 2 and the
 default private worker command. Decline under `runtime.max_run_cost_usd` because a stop after a priced call cannot
 enforce a hard ceiling. Monthly spend alerts still only alert.
 
@@ -49,9 +49,14 @@ The journal keeps one row per return. Reusing the same row would overwrite the p
 and launch decision, and let an old page mistake a new wait for the one it showed. Each edit names the return
 and keeps the previous deadline. Only one wait or claim can be current for a task. The transaction that ends
 the run records the report hash, launch charges and pending return together, checking consent and time again.
-A waiting run is finished (`done`),
-with a separate pending check-in. It creates no message, cursor movement, question or `task.ended` delivery.
-A new instruction replaces the pending return. A reply after claim uses the ordinary running task inbox. Stop wins.
+A waiting run is finished (`done`), with a separate pending check-in. It creates no message, cursor movement,
+question or `task.ended` delivery.
+A new instruction replaces the pending return. A reply after claim uses the ordinary running task inbox.
+Even a fetched reply wins over another wait. Only a report can answer it (§44). Stop wins.
+
+Spend a return **at acceptance**, including a wait later cancelled. Only the first returning run can ask
+again, once, at its own clean close. Its child starts from this new checkpoint and balance. No reply,
+cancellation, fresh session or failed start restores a return. Earlier one-return submissions keep their limit.
 
 The existing loop wait compares UTC against the journal on its normal steps even without idle pacing. A crossed
 deadline wakes a live tick subject to pause and the minimum gap. A manual tick can still run. Every live tick
@@ -60,9 +65,9 @@ for the next tick without repeated immediate wakes. A dry tick only logs. Change
 The timer promises no free slot.
 
 Under the dispatch lock the usual guards and a new lease precede the conditional claim. Insert the child and
-claim in one transaction. Spend the one return **at claim**, even for a provable non-start. Reconcile can settle
+claim in one transaction. Never reopen a claim, even for a provable non-start. Reconcile can settle
 the recorded run without guessing which side of spawn a dead starter reached. A permanent refusal raises
-`check_in_refused` until reply or stop. Neither a second request nor a failed continuation can launch a retry.
+`check_in_refused` until reply or stop. A third request or failed continuation earns no retry.
 
 Reserve active and setup seconds at the first start. Charge elapsed monotonic seconds, rounded up, including
 both attempts to obtain a result. Subtract checkout and launch preparation from setup separately. The agent,
@@ -71,8 +76,8 @@ time to 48 hours after first start. Refuse with less than a minute of active tim
 
 ### Returning to the work
 
-At claim, fetch the same remote and check the same base branch. Its tip may have advanced while the task
-waited. Require the saved commit to be an ancestor of the fetched tip (`git merge-base --is-ancestor` with
+At each claim, fetch the same remote and check the same base branch. Its tip may have advanced while the task
+waited. Require the last saved commit to be an ancestor of the fetched tip (`git merge-base --is-ancestor` with
 replacement objects disabled). A missing branch, changed destination or ancestry we cannot prove stops the
 return. Record the exact tip with the claim. Check it again before launch, even if another fetch has moved
 the local tracking ref too.
@@ -92,11 +97,11 @@ the operator's runtime data directory in `canopy-tasks`. Use it only with a fixe
 configured independently of a shared login, a plain configuration and no sandbox or attachments. Compare
 the canonical directory, git project (one root commit matching the export), prompt including notice, configuration,
 snapshot, tools, model, runtime and canopy build. Match the existing session export to the user turn and all
-priced reply ids from the launch. Bind the entire closed database by digest. Move it to an exclusive new name and
+priced reply ids from each launch. Bind the entire closed database by digest. Move it to an exclusive new name and
 verify again before passing the id to `runtime.invocation.continuing`. This trusts the unsandboxed local account (T4).
 
 Each launch keeps its own token counts and reply ids. A delayed read cannot assign a whole conversation to
-either run. Missing evidence on the second launch leaves unavailable charges unknown. Sessions reads the
+any run. Missing evidence leaves unavailable charges unknown. Sessions reads the
 database once for the combined total. No new reader splits old, partial, compacted or multi-model histories.
 
 If only continuity fails, record why and start fresh with the current instructions. Both paths get the current
