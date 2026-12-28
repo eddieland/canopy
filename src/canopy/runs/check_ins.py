@@ -169,6 +169,8 @@ class Turn:
     launch: task_sessions.Launch | None = None
     saved: Checkpoint | None = None
     request: result.Request | None = None
+    #: The final leg cannot report a valid wait. Remember the attempt even if another guard explains the refusal.
+    excess_wait: bool = False
     reason: str = ""
     failure: str | None = None
     final: RunStatus | None = None
@@ -387,12 +389,14 @@ def close(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn | None) -> 
         change = change.set(status=State.STOPPED)
     elif row.child_id and _new_instruction(conn, run.id):
         change = change.set(status=State.SUPERSEDED)
-    elif turn is None or turn.request is None:
+    elif turn is None or (turn.request is None and not turn.excess_wait):
         if turn and run.status in (RunStatus.DONE, RunStatus.BLOCKED):
             change = change.set(status=State.FINISHED)
         else:
             change = change.set(status=State.REFUSED, blocker=(turn and turn.failure) or run.status.value)
-    elif turn.failure or turn.saved is None or not turn.can_wait or run.status is not RunStatus.DONE:
+    elif (
+        turn.request is None or turn.failure or not turn.saved or not turn.can_wait or run.status is not RunStatus.DONE
+    ):
         why = turn.failure or (run.status.value if run.status is not RunStatus.DONE else "invalid_request")
         change = change.set(status=State.REFUSED, blocker=NEXT_WAIT + why if turn.returning else why)
     else:

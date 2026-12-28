@@ -48,7 +48,7 @@ def problem(row: records.TaskCheckIn) -> str | None:
     """Return the reason for a hold or refusal, without printing any worker text."""
     if row.status is CheckInStatus.REFUSED:
         blocker = row.blocker or ""
-        # The row's number still identifies the leg in run history, even if it asked for another.
+        # The row names the leg that ran. Older journals stored an excess request as bare return_limit.
         another = blocker.startswith(check_ins.NEXT_WAIT) or blocker == "return_limit"
         number = row.number + 1 if another else row.number
         which = {1: "First", 2: "Second", 3: "Third"}[number]

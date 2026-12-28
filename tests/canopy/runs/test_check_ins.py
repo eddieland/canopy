@@ -307,7 +307,7 @@ def test_the_final_return_retries_a_missing_result_but_never_a_third_wait(
     if waiting:
         assert len(agent_runs(agent_log)) == 3
         assert outcome.status is RunStatus.UNKNOWN
-        assert (state(job).status, state(job).blocker) == (State.REFUSED, "return_limit")
+        assert (state(job).status, state(job).blocker) == (State.REFUSED, "next:return_limit")
         [item] = attention.listed(job)
         assert item.detail.startswith("Third return refused.")
     else:
@@ -315,6 +315,24 @@ def test_the_final_return_retries_a_missing_result_but_never_a_third_wait(
         assert outcome.status is RunStatus.DONE
         assert state(job).status is State.FINISHED
     assert start(job) == []
+
+
+def test_a_third_wait_at_wind_down_names_the_request_and_keeps_the_warning(job: Context, agent_log: Path) -> None:
+    row = sleep(job, 2)
+    check_ins.edit(job.conn, 1, "wake")
+    [child] = start(job)
+    elapsed = present(row.active_seconds) - 50
+    done = json.dumps({"status": "done", "summary": "Compared."})
+    with (
+        private_worker_does(result=wait(), resent=done, session="ses_last"),
+        mock.patch.object(check_ins, "_clock", autospec=True, side_effect=[0, 1, 1, 1 + elapsed]),
+    ):
+        task_run.execute(job, child.run_id, out=io.StringIO())
+    assert len(agent_runs(agent_log)) == 3
+    [item] = attention.listed(job)
+    assert item.detail.startswith("Third return refused. The request came after the warning to finish.")
+    assert (state(job).number, state(job).status) == (2, State.REFUSED)
+    assert not start(job)
 
 
 @pytest.mark.parametrize("removed", [True, False])

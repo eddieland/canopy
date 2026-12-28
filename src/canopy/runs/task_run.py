@@ -939,8 +939,9 @@ def _record(
             if isinstance(validated, check_in_result.Group) and validated.check_in is not None:
                 turn.request = validated.check_in
                 turn.reason = validated.model_dump()["summary"]
-        elif not turn.failure and _over_limit(ctx, turn, done.stdout):
-            turn.failure = "return_limit"
+        elif _over_limit(ctx, turn, done.stdout):
+            turn.excess_wait = True
+            turn.failure = turn.failure or "return_limit"
     elif output.session_id is not None or output.usage is not None:
         db.set_run_report(
             ctx.conn,
