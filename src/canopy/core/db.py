@@ -199,11 +199,7 @@ def discover(migrations_dir: Path) -> list[Migration]:
             raise MigrationError(f"migration file name must be NNNN_name.sql: {path.name}")
         found.append(Migration(int(m.group(1)), m.group(2), path))
     versions = [m.version for m in found]
-    # The parallel migration 0066 is independent. Keep checking every other number on this branch.
-    expected = list(range(1, len(found) + 1))
-    if any(m.path.name == "0067_decided_sources.sql" for m in found[65:66]):
-        expected = [*expected[:65], *(n + 1 for n in expected[65:])]
-    if versions != expected:
+    if versions != list(range(1, len(found) + 1)):
         raise MigrationError(f"migrations must be numbered 1, 2, 3, ... with no gaps; found {versions}")
     return found
 

@@ -335,3 +335,15 @@ def test_a_lease_prunes_a_branch_origin_dropped_and_the_checkout_after_it_fetche
     assert start.commit == git("rev-parse", "refs/heads/main", cwd=ws.origin)
     assert ran.call_count
     assert not [call.args[1] for call in ran.call_args_list if "fetch" in call.args[1]]
+
+
+def test_a_return_prefers_its_old_slot_but_takes_another_when_busy(ws: Ws) -> None:
+    made = ws.pool()
+    first = made.lease("PROJ-1")
+    second = made.lease("task:2")
+    for lease in (first, second):
+        made.return_slot(lease.path, lease_id=lease.lease_id, lease_holder=lease.lease_holder)
+    resumed = made.lease("task:2", prefer=str(second.path))
+    assert resumed.path == second.path
+    assert resumed.lease_id != second.lease_id
+    assert made.lease("task:3", prefer=str(second.path)).path == first.path

@@ -19,13 +19,13 @@ from unittest import mock
 import pytest
 from _pytest.mark import ParameterSet
 
-from canopy.core import conversation, db, dead_runs, recorded_runs
+from canopy.core import conversation, db, dead_runs, recorded_runs, records, workspace
 from canopy.core.context import Context
 from canopy.infra import logs, procs
 from canopy.loop import phases, tick
-from canopy.runs import checkpoint, dispatch, ended_slots, policy, reconcile, tidy, worker
+from canopy.runs import checkpoint, dispatch, ended_slots, policy, reconcile, tasks, tidy, worker
 from canopy.runtime.implementation import Version
-from tests.soak import machine, plan
+from tests.soak import invariants, machine, plan
 from tests.soak.events import Event, Step
 from tests.soak.world import Settings, World, opened
 
@@ -563,3 +563,20 @@ def test_a_failure_shrinks_to_the_steps_that_make_it(settings: Settings) -> None
     assert [e.kind for step in shrunk.plan for e in step.events] == ["files", "files", "files"], shrunk
     assert len(shrunk.plan) == 2, shrunk
     assert json.loads(plan.dumps(shrunk.plan))
+
+
+def test_the_machine_sees_a_stop_that_left_a_check_in_authorized(settings: Settings) -> None:
+    with played([], settings) as world:
+        task = tasks.submit(
+            world.conn,
+            workspace.load(world.env.root),
+            "Compare rollouts",
+            repo=None,
+            project=None,
+            channel="cli",
+            allow_check_in=True,
+        )
+        assert not invariants.check(world)
+        # Sabotage the stop by skipping its revocation in tasks.stop.
+        records.update(records.Task).set(stopped_at=db.now()).where("id = ?", task.id).run(world.conn)
+        assert [v.invariant for v in invariants.check(world)] == ["a_check_in_belongs_to_its_task"]

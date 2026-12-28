@@ -21,9 +21,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from canopy.core import agent_models, cards, checklist_answers, checklists, conversation, db, notice, pools, prompts
-from canopy.core.vocab import Decider, RunStatus
+from canopy.core.pool import CanopyPool
+from canopy.core.vocab import Decider, RunStatus, TickStatus
 from canopy.infra import lock, logs, procs
-from canopy.runs import attachments, tasks
+from canopy.runs import attachments, check_ins, tasks
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -58,17 +59,26 @@ def start_queued(ctx: Context, tick_id: int, log: logs.TickAdapter) -> list[Star
     """
     started: list[Started] = []
     with lock.hold(ctx.dispatch_lock_path, wait=True):
-        looked_up = False
-        for task in tasks.queued(ctx.conn):
+        tick = db.get_tick(ctx.conn, tick_id)
+        if tick is None or tick.dry_run or tick.status is not TickStatus.RUNNING:
+            return []
+        ready = check_ins.due(ctx)
+        queue: list[tuple[records.Task, records.TaskCheckIn | None]] = [(t, None) for t in tasks.queued(ctx.conn)]
+        queue.extend((task, row) for row in ready if (task := tasks.get(ctx.conn, row.task_id)) is not None)
+        model_ok: bool | None = None
+        for task, row in queue:
             held = _held(ctx)
-            if held is not None:
-                log.info("tasks wait", extra={"task": task.id, "reason": held})
-                break
-            if not looked_up:
-                looked_up = True
-                if not _model_usable(ctx, tick_id, log):
+            if not held and model_ok is None:
+                model_ok = _model_usable(ctx, tick_id, log)
+            if held or not model_ok:
+                if held:
+                    log.info("tasks wait", extra={"task": task.id, "reason": held})
+                if row:
+                    check_ins.held(ctx.conn, row, "capacity" if held else "model")
+                if not ready:
                     break
-            found = _start(ctx, task, tick_id, log)
+                continue
+            found = _start(ctx, task, tick_id, log, returning=row)
             if found is not None:
                 started.append(found)
     return started
@@ -141,7 +151,14 @@ def _model_usable(ctx: Context, tick_id: int, log: logs.TickAdapter) -> bool:
     return True
 
 
-def _start(ctx: Context, task: records.Task, tick_id: int, log: logs.TickAdapter) -> Started | None:
+def _start(
+    ctx: Context,
+    task: records.Task,
+    tick_id: int,
+    log: logs.TickAdapter,
+    *,
+    returning: records.TaskCheckIn | None,
+) -> Started | None:
     """Lease a slot for `task`, record its run, and spawn its `canopy _task`.
 
     Returns:
@@ -151,12 +168,21 @@ def _start(ctx: Context, task: records.Task, tick_id: int, log: logs.TickAdapter
     repo = ctx.workspace.repo(task.repo)
     if repo is None or not repo.cloned:
         # The tick raises `repo_missing` for a repository in the map with no clone; one gone from the map stays so.
+        if returning:
+            check_ins.held(ctx.conn, returning, "repo_missing")
         log.warning("task waits: its repository has no clone here", extra=fields)
         return None
     pool = ctx.pool(repo.name)
     try:
-        lease = pool.lease(f"{tasks.HOLDER_KEY}{task.id}")
+        key = f"{tasks.HOLDER_KEY}{task.id}"
+        if returning and isinstance(pool, CanopyPool):
+            previous = tasks.get_run(ctx.conn, returning.parent_id or 0)
+            lease = pool.lease(key, prefer=previous.slot_path if previous else None)
+        else:
+            lease = pool.lease(key)
     except pools.PoolError as e:
+        if returning:
+            check_ins.held(ctx.conn, returning, "no_slot")
         log.warning("task waits: no slot", extra={**fields, "error": str(e)})
         return None
     # The private worker's chosen model, as `_model_usable` found it listed; no ticket's override reaches a task.
@@ -170,8 +196,15 @@ def _start(ctx: Context, task: records.Task, tick_id: int, log: logs.TickAdapter
         pool=ctx.config.pools.backend,
         logs_dir=runs_dir(ctx),
         model=model.name if model is not None else None,
+        runtime=ctx.config.runtime,
+        returning=returning,
+        checkpoint_json=check_ins.at_claim(ctx, returning, lease) if returning else None,
     )
     if run_id is None:
+        _give_back(pool, lease, log, fields)
+        return None
+    if returning and (current := tasks.get(ctx.conn, task.id)) and current.stopped_at:
+        tasks.close_run(ctx.conn, ctx.config, run_id, RunStatus.STOPPED, "{}", head=None)
         _give_back(pool, lease, log, fields)
         return None
     try:

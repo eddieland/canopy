@@ -12,6 +12,7 @@ import click
 from rich.console import Console
 
 from canopy.chores import drift
+from canopy.cli import check_ins
 from canopy.cli.common import CliError, open_context
 from canopy.cli.params import TICKET_KEY
 from canopy.core import (
@@ -202,6 +203,7 @@ def cmd_status(click_ctx: click.Context, *, every: bool, as_json: bool) -> int:
     unscored = evals.unscored(ctx)
     if unscored is not None:
         click.echo(unscored)
+    check_ins.status(ctx)
     _print_replies(ctx)
 
     _print_attention(attention.listed(ctx))

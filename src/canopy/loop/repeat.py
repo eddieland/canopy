@@ -78,7 +78,7 @@ from canopy.loop import (
     tick_report,
 )
 from canopy.reviews import review_requests
-from canopy.runs import tasks
+from canopy.runs import check_ins, tasks
 
 if TYPE_CHECKING:
     import sqlite3
@@ -104,7 +104,7 @@ SAME_SIGNAL_SECONDS: Final = 1.0
 _ACTS_SINCE: Final[dict[Woken, str]] = {
     "starts": "a ticket started or stopped ended the wait",
     "grant": "a grant ended the wait",
-    "task": "a task submitted, replied to, or stopped ended the wait",
+    "task": "a task or its check-in ended the wait",
     "request": "a review requested ended the wait",
     "notice": "a notice to workers set or cleared ended the wait",
     "exploration": "an exploration opened, reopened, or advised ended the wait",
@@ -516,7 +516,18 @@ def _ticks(
     woken_by: WokenBy = "start"
     if defer_seconds:
         woken_by = (
-            _defer(console, settings, stop, defer_seconds, keys=keys, sleep=sleep, clock=clock, log=log) or "start"
+            _defer(
+                console,
+                settings,
+                stop,
+                defer_seconds,
+                keys=keys,
+                sleep=sleep,
+                clock=clock,
+                log=log,
+                live_tasks=not dry_run,
+            )
+            or "start"
         )
     elif pause.paused(ctx.conn) is not None:
         # Paused before the loop started: hold the first tick as a wait already due holds.
@@ -613,6 +624,7 @@ def _ticks(
             asked=settings.asked.take,
             log=log,
             each_step=polls.step,
+            live_tasks=not dry_run,
         )
         _log_woken(console, log, woken, seen=newest, since=since, read_at=read_at)
         woken_by = woken or ("gate" if wait < pace.after(idle_count) else "timer")
@@ -732,6 +744,7 @@ def _defer(
     stop: Stop,
     seconds: float,
     *,
+    live_tasks: bool,
     keys: Callable[[], str] | None,
     sleep: Callable[[float], None],
     clock: Callable[[], float],
@@ -760,6 +773,7 @@ def _defer(
         keys=keys,
         asked=settings.asked.take,
         log=log,
+        live_tasks=live_tasks,
         note="first tick in ",
         each_step=settings.apply,
     )
@@ -919,6 +933,7 @@ def _wait(
     log: logs.TickAdapter,
     note: str = "next tick in ",
     each_step: Callable[[], None] = lambda: None,
+    live_tasks: bool = False,
 ) -> Woken | None:
     """Wait until `clock()` reaches `deadline`, drawing a countdown, or less if a stop is requested.
 
@@ -951,6 +966,8 @@ def _wait(
             if (held is None) != (was is None) and not console.is_terminal:
                 loop_view.record_pause(console, held)
             was = held
+            if held is None and live_tasks and clock() >= earliest and check_ins.wake_needed(ctx.conn):
+                return "task"
             if held is None and clock() >= deadline:
                 break
             each_step()

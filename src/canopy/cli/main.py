@@ -72,6 +72,7 @@ COMMANDS: Final[dict[str, tuple[str, str]]] = {
     "draft": ("drafts", "draft_group"),
     "_run": ("runs", "cmd_run"),
     "task": ("tasks", "task_group"),
+    "check-in": ("check_ins", "group"),
     "epic": ("epics", "epic_group"),
     "exploration": ("explorations", "exploration_group"),
     "_explore": ("explorations", "cmd_explore_process"),

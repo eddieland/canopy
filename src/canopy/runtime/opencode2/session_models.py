@@ -26,14 +26,17 @@ holds an export is the export, so that anything else printed before or after it 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Final
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr, ValidationError
 
 from canopy.infra import procs
 from canopy.runtime.opencode import sessions
+from canopy.runtime.opencode2 import continuity, events
 from canopy.runtime.opencode2.invocation import STANDALONE
 from canopy.runtime.opencode2.sessions import VARIANT_MARK
 from canopy.runtime.report import (
@@ -49,8 +52,8 @@ from canopy.runtime.report import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
-    from pathlib import Path
+    from collections.abc import Collection, Iterable, Mapping, Sequence
+
 
 #: How long one export may take: it starts OpenCode's server, which reads its config and plugins, then the session.
 TIMEOUT_SECONDS: Final = 60
@@ -101,6 +104,8 @@ class _Message(BaseModel):
 
     # Besides the replies, a session holds the prompts, agent and model switches, and its idle marks.
     type: StrictStr
+    agent: object = None
+    text: object = None
     #: A reply's is the `messageID` its call's `step_finish` event names.
     id: StrictStr | None = None
     model: _Model | None = None
@@ -113,6 +118,11 @@ class _Session(BaseModel):
     # The version of OpenCode that made the session, where the export names one: anything but a string is no version
     # canopy keeps, and fails no read of the models.
     version: object = None
+    id: object = None
+    location: object = None
+    project: object = Field(default=None, alias="projectID")
+    outcome: object = None
+    agent: object = None
 
 
 class _Export(BaseModel):
@@ -195,13 +205,35 @@ def _message(row: Sequence[object]) -> _Message | None:
 
 
 # What the export printed, or None for a session OpenCode does not have.
-def _export(runner: procs.Runner, cwd: Path, session_id: str) -> str | None:
+def _export(
+    runner: procs.Runner,
+    cwd: Path,
+    session_id: str,
+    *,
+    private: Mapping[str, str] | None = None,
+) -> str | None:
     if session_id.startswith("-"):
         # Read as an option, not the session: no session OpenCode names starts so.
         raise _FailedError("not a session id OpenCode names")
     try:
-        argv = ["opencode", "session", "export", STANDALONE, "--sanitize", session_id]
-        result = runner.run(argv, cwd=cwd, timeout=TIMEOUT_SECONDS, stdout_to_file=True)
+        argv = ["opencode", "session", "export", STANDALONE]
+        if private is None:
+            result = runner.run(
+                [*argv, "--sanitize", session_id],
+                cwd=cwd,
+                timeout=TIMEOUT_SECONDS,
+                stdout_to_file=True,
+            )
+        else:
+            # Sanitization hides both the working directory and the user turn. Never log or retain this export.
+            # Start outside the checkout the worker has just been allowed to edit.
+            result = runner.run(
+                [*argv, session_id],
+                cwd=Path(private[continuity.DATABASE]).parent,
+                env=private,
+                timeout=TIMEOUT_SECONDS,
+                stdout_to_file=True,
+            )
     except procs.CommandNotFoundError:
         raise _FailedError("opencode is not on PATH") from None
     except procs.ProcError as e:
@@ -254,3 +286,73 @@ def _models(messages: Iterable[_Message]) -> tuple[tuple[ModelUse, ...], dict[st
 # Shown on a terminal, so printable, with no space in it; `?` when nothing is left.
 def _name(model: str) -> str:
     return "".join(c for c in model if c.isprintable() and not c.isspace())[:MAX_MODEL_NAME] or "?"
+
+
+def segment(
+    runner: procs.Runner,
+    *,
+    cwd: Path,
+    private: Mapping[str, str],
+    session_id: str,
+    project: str,
+    stdout: str,
+    model: str,
+    prompt: str,
+    previous: tuple[str, ...] = (),
+) -> SessionModels | None:
+    """Match a standalone launch to exactly its priced replies in the existing session export.
+
+    A partial event stream, extra turn, compaction, ambiguous model or missing price cannot establish a boundary.
+
+    Returns:
+        The single model and stable reply ids for just this launch, or None.
+    """
+    exported = None
+    with contextlib.suppress(_FailedError):
+        exported = _parse(_export(runner, cwd, session_id, private=private) or "")
+    if not exported or not _same_session(exported.info, session_id, project, cwd):
+        return None
+    messages = exported.messages
+    if previous:
+        if tuple(m.id for m in messages[1 : 1 + len(previous)]) != previous:
+            return None
+        messages = messages[2 + len(previous) :]
+    if not messages or messages[0].type != "user" or messages[0].text != prompt or messages[-1].type != "idle":
+        return None
+    replies = messages[1:-1]
+    if not replies or any(
+        m.type != "assistant" or m.agent != "canopy-worker-private" or "cost" not in m.model_fields_set for m in replies
+    ):
+        return None
+    models, ids = _models(replies)
+    if len(models) != 1 or models[0].model != model or len(ids) != len(replies) or set(previous).intersection(ids):
+        return None
+    return SessionModels("found", models, replies=ids, compactions=0) if _priced(stdout, session_id, replies) else None
+
+
+def _same_session(info: _Session | None, session_id: str, project: str, cwd: Path) -> bool:
+    if info is None or info.agent != "canopy-worker-private" or info.outcome != "succeeded":
+        return False
+    return (
+        info.id == session_id
+        and info.project == project
+        and isinstance(info.location, dict)
+        and info.location.get("directory") == str(cwd.resolve())
+    )
+
+
+def _priced(stdout: str, session_id: str, replies: Collection[_Message]) -> bool:
+    opened = []
+    closed = []
+    for line in stdout.splitlines():
+        event = events.parse_event(line)
+        if event is None or event["sessionID"] != session_id:
+            return False
+        part = event.get("part")
+        if not isinstance(part, dict):
+            return False
+        if event["type"] == events.STEP_START:
+            opened.append(part.get("messageID"))
+        elif event["type"] == events.STEP_FINISH:
+            closed.append((part.get("messageID"), part.get("cost")))
+    return opened == [m.id for m in replies] and closed == [(m.id, m.cost) for m in replies]

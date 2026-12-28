@@ -34,7 +34,7 @@ from canopy.core.items import ACTION_PREFIX
 from canopy.core.vocab import Decider, PrState, RunStatus, TicketState
 from canopy.loop import harness_reviews, pacing
 from canopy.loop.state import SUBJECT_KEYS, subject_part
-from canopy.runs import epic_runs, policy
+from canopy.runs import check_ins, epic_runs, policy
 
 if TYPE_CHECKING:
     import sqlite3
@@ -288,6 +288,8 @@ def _gate_opened(ctx: Context, tick_id: int, now: datetime) -> bool:
     """
     tick = db.get_tick(ctx.conn, tick_id)
     if tick is None or tick.read_at is None:
+        return True
+    if check_ins.changed(ctx.conn, tick.read_at, db.format_time(now)):
         return True
     opens = pacing.gate(ctx, db.parse_time(tick.read_at))
     return opens is not None and opens <= now

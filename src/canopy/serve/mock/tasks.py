@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Final
 
 from canopy.core import conversation, records
 from canopy.core.items import Item
-from canopy.core.vocab import RunStatus
+from canopy.core.vocab import CheckInStatus, RunStatus
 from canopy.runs import task_tickets, tasks
 
 if TYPE_CHECKING:
@@ -117,6 +117,7 @@ def seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], sl
             submitted_at=at(submitted),
             stopped_at=at(stopped) if stopped is not None else None,
         ).run(conn)
+    records.insert(records.TaskCheckIn, task_id=7, status=CheckInStatus.ALLOWED, changed_at=at(-2)).run(conn)
     runs: tuple[_Run, ...] = (
         # run, task, repo, slot, started, ended, status, result, head, cost
         (

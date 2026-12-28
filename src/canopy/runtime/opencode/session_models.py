@@ -214,3 +214,8 @@ def _models(messages: Iterable[_Message]) -> tuple[tuple[ModelUse, ...], dict[st
 # Shown on a terminal, so printable, with no space in it; `?` when nothing is left.
 def _name(model: str) -> str:
     return "".join(c for c in model if c.isprintable() and not c.isspace())[:MAX_MODEL_NAME] or "?"
+
+
+# Version 1 offers neither an isolated task store nor per-launch settlement for timed returns (§50).
+continuity: Final = None
+segment: Final = None

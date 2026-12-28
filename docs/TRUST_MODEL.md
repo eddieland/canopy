@@ -727,7 +727,7 @@ Controls in code, not prompts:
 - Tasks (DESIGN §36): one run per task at a time, started only by a live tick, in code; at most `capacity.max_tasks`
   task runs at once (1 by default, and the workspace file may only lower it), within `capacity.max_workers`, which
   counts task runs with workers' and reviews'; each with the worker's timeout. A task the guards hold waits for a
-  later tick. Each run follows an operator's word, so a run that fails is never retried: the task stays as it ended.
+  later tick. One submission can also authorize [one timed return](#scheduled-check-ins). A failed run gets no retry.
 - Epics (DESIGN §43): at most `policy.max_epic_tickets` members each (25 by default, and the workspace file may only
   lower it); an addition past it is refused whole. One plan run per epic at a time, started only by a live tick, in
   code, and only after the submission or an operator's reply newer than its latest run, and never once the operator
@@ -1590,6 +1590,31 @@ is then on the network too.
 So are the titles of the operator's own sessions, at `titles`, and whoever holds a session reads what the operator's
 sessions in other directories were about, by title; `off`, the default, serves none. Tick now, asked again and again,
 runs the overseer back to back, past `loop.min_gap_minutes`, as `t` held down at the loop's terminal would.
+
+### Scheduled check-ins
+
+- **T1 and T7.** Only the operator's CLI submission with `--allow-check-in` authorizes one timed return for
+  this task ([DESIGN §50](design/CHECK_INS.md)). Default off. Submission and edits refuse inside a tick or run.
+  No label, repository setting, comment, result, reply or prior session can grant or renew it. A steered worker
+  can invent a dependency and waste its one return. Its last accepted result names only a time and intent.
+- **T3.** A clean checkpointed exit can arm one wait, three minutes to one day out. The journal binds a single
+  child id before spawn. A live tick rechecks guards and leases anew. The wait holds no process, slot or lease
+  and advances no cursor. New input supersedes it and stop revokes it. Failure or ambiguity earns no retry.
+  Share the original active and setup time, enforce tighter current limits and expire at 48 hours. Decline
+  check-ins under a run cost cap because a stop after a priced call cannot bound the next call.
+- **T2 and T4.** Recheck the checkout, remote heads, report and project rules even on a fresh start. Only
+  the same remote's base branch may advance during the wait. Require proven ancestry and pin its tip from
+  claim to launch. Keep the task's pushed head unchanged or, if still absent, start from the claimed base
+  with a fresh session when it moved. Continue only a verified single-model session in the same directory
+  and launch context, in its own private standalone database. This adds a store per eligible task in the
+  operator's runtime data, subject to that account's filesystem access and backups. No copy of a shared
+  login, open server or keep-alive. A process acting as that unsandboxed account could alter files or
+  observe the new path. A prior conversation can still steer its next turn. Where continuity cannot be
+  established, use a fresh session and record why.
+- **T5 and T6.** Record authorization, edits, runs, refusal or continuation and each launch's spend once.
+  Reason and intent are bounded untrusted data, shown locally and quoted for this task's return. A waiting
+  result sends no `task.ended` event. Attention gives the subject and refusal code only.
+- **T8.** The web UI has no check-in controls. Its ordinary reply and stop retain their operator checks.
 
 ## 6. What canopy must never do
 

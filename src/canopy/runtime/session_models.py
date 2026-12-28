@@ -27,3 +27,8 @@ def read(runner: procs.Runner, *, version: Version, cwd: Path, session_id: str) 
         it could not be asked or its answer could not be read.
     """
     return pick(version, one.session_models, two.session_models).read(runner, cwd=cwd, session_id=session_id)
+
+
+# Only the second implementation supports a verifiable single-turn boundary and a private task database.
+private = two.session_models.continuity
+segment = two.session_models.segment

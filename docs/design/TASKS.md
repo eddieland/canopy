@@ -9,9 +9,9 @@ reads the journal](READING_THE_JOURNAL.md). Next: [The harness decides](HARNESS_
 Built (ROADMAP M61), and checked against the fakes; its live check is SCENARIOS S77.
 
 A **task** is one-off work the operator submits in canopy, in their own words, about no ticket: exploring a question in
-the code, trying an approach, or planning the tickets that should follow. A worker runs it once in a worktree of one
-repository. What it leaves is a report, a branch, and perhaps a draft PR and some tickets, all of throwaway quality
-until the operator gives them a pass of their own. A task is private like a started ticket (§22): its conversation
+the code, trying an approach, or planning the tickets that should follow. By default a worker runs it once in a
+worktree of one repository. It leaves a report, a branch, and perhaps a draft PR and some tickets. The operator
+reviews them before using them. A task is private like a started ticket (§22). Its conversation
 never touches the tracker. It is neither a ticket, which a label or a start authorizes and the loop drives to a PR, nor
 a chore (§19), which recurs, reads only, and reports findings.
 
@@ -29,7 +29,8 @@ A submitted task waits for the next tick, which starts it in code, before the ov
 starts nothing (D036). Guards in code hold it (§4): one run per task at a time, and task runs count against
 `capacity.max_workers` with everything else, of which `capacity.max_tasks` may be tasks, so tickets are not starved. A
 task the guards hold waits, rather than being refused; the operator's submission or reply ends the loop's wait (§22).
-Each run follows an operator's word, so a task never retries: a run that fails stays failed until the operator replies.
+Each run follows an operator's word. With `--allow-check-in`, the CLI submission also covers [one timed
+return](CHECK_INS.md). A run that fails stays failed until the operator replies.
 
 ### The run
 
@@ -62,7 +63,8 @@ after later replies move the branch, with the range it went from and to and its 
   link, never sent anywhere. The next run gets a copy, as a worker gets its plan. The result's summary stays short;
   the report holds what a planning or exploring task found.
 
-Result contract, the arguments of its `result` call (§13), validated (D026); anything else is `unknown`:
+The `result` tool (§13) accepts this contract and, when allowed, the [waiting result](CHECK_INS.md).
+Anything else is `unknown` (D026).
 
 ```json
 {"status":"done|blocked|failed","summary":"...","question":"<only when blocked>","branch":"<only when pushed>","prs":["..."],"created":["..."]}
@@ -75,20 +77,20 @@ run's question raises `awaiting_reply` for the task (§14) until the operator re
 question, which the operator reads in canopy. Stopping a task ends its run as `canopy stop` ends a ticket's, and drops
 what was queued; it is never deleted, so its runs, report, and spend stay to read.
 
-Each run that ends is a `task.ended` event (§20) with its summary, its question when `blocked`, its branch, pushed head
-commit, PR, and the tickets recorded from it, never its report. Its group, `tasks`, reaches only the sinks the operator
-lists it for, as `runs` does: a task's work is private, and a sink's audience may not be.
+Each run that ends without a waiting result is a `task.ended` event (§20) with its summary, its question when
+`blocked`, its branch, pushed head commit, PR, and the tickets recorded from it, never its report. Its group,
+`tasks`, reaches only the sinks the operator lists it for, as `runs` does. A sink's audience may be public.
 
 ### Trust model changes
 
 TRUST_MODEL holds them: T1 (a task's text and replies are the operator's, written only through the operator's
 channels; its summaries, questions, and reports are data; its branch is never pushed with force, whatever
 `trust.rebase` says), T3
-(`capacity.max_tasks`, one run per task, one run per operator word), and T6 (a task's worker is the private worker,
-which may also open a PR for its own branch and file unlabeled tickets in the project its submission names; the PR's
-draft state and the project are the prompt's rules, a ticket reported outside the project is caught after the run, and,
-as on a private ticket, only its create tool writes to the tracker, which on GitHub also edits issues; `task.ended`
-reaches only sinks that list its group).
+(`capacity.max_tasks`, one run per task, one run per operator word plus the single return in §50), and T6 (a
+task's worker is the private worker, which may also open a PR for its own branch and file unlabeled tickets in the
+project its submission names. The prompt asks for a draft PR and names the project. The harness checks reported
+tickets against that project after the run. Only the create tool writes to the tracker, which on GitHub also edits
+issues. `task.ended` reaches only sinks that list its group).
 
 ### Open
 

@@ -45,6 +45,7 @@ from canopy.core import (
 from canopy.core.chore_result import FINDING_ID_RE, MAX_ID
 from canopy.core.config import CHORE_NAME_RE, KEY_RE, REPO_NAME_RE
 from canopy.core.vocab import (
+    CheckInStatus,
     DismissalReason,
     ExplorationStatus,
     ReviewRunStatus,
@@ -797,6 +798,15 @@ def write_reply(
         comment=comment,
     )
     new = message_id > before
+    if new and ref.kind == TASK:
+        # In the same transaction as the instruction. A claimed run hears it through the ordinary inbox.
+        records.update(records.TaskCheckIn).set(status=CheckInStatus.SUPERSEDED, changed_at=db.now()).where(
+            "task_id = ? AND status IN (?, ?, ?)",
+            int(ref.id),
+            CheckInStatus.ALLOWED,
+            CheckInStatus.PENDING,
+            CheckInStatus.REFUSED,
+        ).run(conn)
     if not new:
         # The same submission again: what it answered then, whatever is waiting now.
         recorded = db.get_message(conn, message_id)

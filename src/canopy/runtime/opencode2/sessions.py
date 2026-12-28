@@ -10,6 +10,7 @@ A session is reopened as OpenCode 1's is, `opencode --session ID` in its directo
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from canopy.runtime.opencode import sessions as opencode1
@@ -63,6 +64,11 @@ ASKED: Final = opencode1.AskedQuery("session_v2", "model", ASKED_SQL)
 VARIANT_MARK: Final = "@"
 
 
+def private_root() -> Path:
+    """Return the operator's runtime data directory for private task sessions."""
+    return opencode1.database().parent / "canopy-tasks"
+
+
 def updated_after(cursor: SessionCursor | None, *, limit: int = MAX_SESSIONS, titles: bool = False) -> SessionPage:
     """Read OpenCode 2's sessions updated after `cursor` from its databases, the operator's and each sandbox role's.
 
@@ -73,7 +79,7 @@ def updated_after(cursor: SessionCursor | None, *, limit: int = MAX_SESSIONS, ti
         `failed`, with why, when the operator's could not be read.
     """
     return opencode1.read(
-        opencode1.databases(),
+        [*opencode1.databases(), *(p for p in private_root().glob("*/task.db") if p.resolve() == p)],
         SESSIONS_SQL,
         MODELS_SQL,
         cursor,

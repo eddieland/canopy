@@ -92,6 +92,7 @@ from canopy.reviews import view as review_view
 from canopy.reviews import waiting as review_waiting
 from canopy.runs import (
     artifact_authority,
+    check_ins,
     drafted,
     drafts,
     epic_starts,
@@ -840,7 +841,12 @@ def _start_tasks(
     Returns:
         What reconcile left, less the capacity the tasks started now hold.
     """
-    if dry_run or _check_disk(ctx, log) is not None:
+    if dry_run:
+        for row in check_ins.pending(ctx.conn):
+            log.info("dry tick leaves task check-in alone", extra={"task": row.task_id, "due_at": row.due_at})
+        return reconciled
+    if _check_disk(ctx, log) is not None:
+        check_ins.due(ctx, disk_low=True)
         return reconciled
     with _step(Step.TASKS) as traced:
         started = task_starts.start_queued(ctx, tick_id, log)

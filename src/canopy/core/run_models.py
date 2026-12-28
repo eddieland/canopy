@@ -96,12 +96,26 @@ def read_ended(ctx: Context, table: RunTable, run_id: int, log: logs.TickAdapter
         )
 
 
+def _separated(conn: sqlite3.Connection, run: Due) -> bool:
+    if run.run_table != "task_runs":
+        return False
+    row = records.select(records.TaskCheckIn).where("parent_id = ? OR child_id = ?", run.run_id, run.run_id).one(conn)
+    return row is not None and (row.session_note == "continued" or bool(replies_of(conn, "task_runs", run.run_id)))
+
+
 def read(ctx: Context, run: Due, log: logs.TickAdapter) -> ModelsRead:
     """Read `run`'s session from the runtime's own record, and record which models served it.
 
     Returns:
         How the read ended. A failed one is logged, and due again `RETRY_AFTER` later.
     """
+    if _separated(ctx.conn, run):
+        kept = reads_of(ctx.conn, run.run_table, [run.run_id]).get(run.run_id)
+        if kept is not None:
+            return kept.status
+        # Interrupted return. There is no new boundary. Never borrow the parent session's charges.
+        record(ctx.conn, run, ModelsRead.MISSING, launch=True)
+        return ModelsRead.MISSING
     found = session_models.read(
         ctx.runner,
         version=ctx.config.runtime.version,
@@ -137,6 +151,7 @@ def record(
     replies: Mapping[str, str] = _NO_REPLIES,
     runtime_version: str | None = None,
     compactions: int | None = None,
+    launch: bool = False,
 ) -> None:
     """Record how reading `run`'s session ended, and the models it found, in place of any read before.
 
@@ -152,6 +167,8 @@ def record(
     again finds it. The runtime's version and the compactions are kept as the models are.
     """
     with db.transaction(conn):
+        if not launch and _separated(conn, run):
+            return
         kept = status is not ModelsRead.FOUND and bool(of_run(conn, run.run_table, run.run_id))
         if status is not ModelsRead.FOUND:
             runtime_version, compactions = _kept_read(conn, run)
