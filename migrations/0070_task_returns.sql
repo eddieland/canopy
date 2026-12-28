@@ -43,7 +43,7 @@ INSERT INTO task_check_ins (id, task_id, status, changed_at, parent_id, child_id
                             active_seconds, setup_seconds, reason, intent, checkpoint_json, session_note,
                             blocker, revision)
 SELECT task_id, old_check_ins.*,
-       (SELECT count(*) FROM old_edits WHERE old_edits.task_id = old_check_ins.task_id)
+        (SELECT count(*) FROM old_edits WHERE old_edits.task_id = old_check_ins.task_id)
 FROM old_check_ins;
 
 CREATE TABLE task_check_in_edits (
