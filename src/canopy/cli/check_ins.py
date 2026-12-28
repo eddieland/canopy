@@ -59,6 +59,12 @@ def _edit(ctx: click.Context, task: str, action: str, when: str | None = None) -
     click.echo(f"{ref} check-in {state}.")
 
 
+def standings(ctx: Context) -> dict[int, records.TaskCheckIn]:
+    """Return the check-ins that override the latest run's standing, at most one per task."""
+    rows = records.select(records.TaskCheckIn).where("status IN (?, ?)", CheckInStatus.PENDING, CheckInStatus.REFUSED)
+    return {row.task_id: row for row in rows.all(ctx.conn)}
+
+
 def standing(row: records.TaskCheckIn | None, default: str) -> str:
     """Return the task's check-in state while it waits, otherwise its ordinary standing."""
     if row and row.status is CheckInStatus.REFUSED:

@@ -193,6 +193,7 @@ def test_after_downtime_only_one_tick_can_return_the_task(job: Context, number: 
 def test_deadline_or_budget_exhaustion_gets_one_attention_item(
     job: Context,
     number: int,
+    capsys: pytest.CaptureFixture[str],
     *,
     expired: bool,
 ) -> None:
@@ -206,6 +207,8 @@ def test_deadline_or_budget_exhaustion_gets_one_attention_item(
     [item] = attention.listed(job)
     assert item.reason == "check_in_refused"
     assert item.detail.startswith("First return refused." if number == 1 else "Second return refused.")
+    assert operator("task", "list") == 0
+    assert "task:1  check-in refused" in capsys.readouterr().out
     assert "Rollout" not in str(item)
     assert "canopy reply task:1" in item.detail
     c, _ = signed_in_client(job)

@@ -108,12 +108,12 @@ def cmd_task_list(click_ctx: click.Context) -> int:
     found = tasks.every(ctx.conn)
     latest = tasks.latest_runs(ctx.conn)
     waiting = {t.id for t in tasks.queued(ctx.conn)}
-    pending = {r.task_id: r for r in check_ins.pending(ctx.conn)}
+    returns = check_ins_cli.standings(ctx)
     for task in found:
         text = one_line(task.text)
         cut = f"{text[:LIST_TEXT]}..." if len(text) > LIST_TEXT else text
         said = tasks.standing(task, latest.get(task.id), queued=task.id in waiting)
-        said = check_ins_cli.standing(pending.get(task.id), said)
+        said = check_ins_cli.standing(returns.get(task.id), said)
         click.echo(f"task:{task.id}  {said}  {task.repo}  {age(task.submitted_at)}  {cut}")
     if not found:
         click.echo("No tasks yet: `canopy task submit TEXT` hands canopy one.")
