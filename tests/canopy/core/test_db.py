@@ -17,7 +17,7 @@ from canopy.core import chore_runs, db, recorded_runs, records, sql
 from canopy.core.vocab import ChoreRunStatus, Phase, TickStatus
 from canopy.infra import distribution, resources
 from canopy.reviews import review_requests
-from canopy.runs import policy
+from canopy.runs import check_ins, policy
 from canopy.runtime.report import CallEnded, ToolUse, Usage
 from canopy.serve import pr_list
 from tests.canopy.helpers import DEAD_PID, calls_of, journal_at, old_ticket, present, shipped_through
@@ -683,3 +683,32 @@ def test_the_queries_the_harness_recorded_are_named_its_own(tmp_path: Path, jour
         ("PROJ-1", "wait", "overseer"),
         ("PROJ-2", "skip", "harness"),
     ]
+
+
+def test_a_waiting_task_keeps_its_deadline_edits_and_original_permission(tmp_path: Path, journals: Journals) -> None:
+    conn = journal_at(journals, tmp_path, 69)
+    conn.executescript(companion(1))
+    now = db.now()
+    due = "2030-01-01T02:00:00Z"
+    conn.execute(
+        "INSERT INTO task_check_ins (task_id, status, changed_at, parent_id, due_at, expires_at,"
+        " active_seconds, setup_seconds, reason, intent, checkpoint_json)"
+        " VALUES (1, 'pending', ?, 1, ?, '2030-01-02T00:00:00Z', 1800, 300, 'rollout', 'compare', '{}')",
+        (now, due),
+    )
+    conn.execute(
+        "INSERT INTO task_check_in_edits (task_id, action, at, previous) VALUES (1, 'postpone', ?, ?)",
+        (now, now),
+    )
+    db.migrate(conn, resources.migrations_dir())
+    [row] = records.select(records.TaskCheckIn).all(conn)
+    [edit] = records.select(records.TaskCheckInEdit).all(conn)
+    assert (edit.check_in_id, edit.previous, edit.channel) == (row.id, now, "cli")
+    assert (row.number, row.max_returns, row.revision) == (1, 1, 1)
+    assert (row.due_at, row.active_seconds, row.setup_seconds) == (due, 1800, 300)
+    assert (row.parent_id, row.reason, row.intent, row.checkpoint_json) == (1, "rollout", "compare", "{}")
+
+    check_ins.edit(conn, 1, "wake", shown=(row.id, row.revision))
+    assert present(check_ins.get(conn, 1)).revision == 2
+    with pytest.raises(sqlite3.IntegrityError):
+        records.update(records.TaskCheckIn).set(max_returns=2).where("id = ?", row.id).run(conn)

@@ -43,11 +43,13 @@ A clean exit before wind-down, no runtime error or leftover process, intact git 
 report if present. No stash or transfer of ignored files. Failure to keep a report or return the slot prevents
 the wait. Ordinary cleanup recovery still applies.
 
-### One row and one claim
+### One record per return
 
-The task id in the workspace journal is enough. The authorization, first run, pending deadline, claim and child
-share that row. Edits keep the previous deadline. The running-to-terminal transaction records the report hash,
-launch charges and pending return together, checking consent and time again. A waiting run is finished (`done`),
+The journal keeps one row per return. Reusing the same row would overwrite the previous deadline, checkpoint
+and launch decision, and let an old page mistake a new wait for the one it showed. Each edit names the return
+and keeps the previous deadline. Only one wait or claim can be current for a task. The transaction that ends
+the run records the report hash, launch charges and pending return together, checking consent and time again.
+A waiting run is finished (`done`),
 with a separate pending check-in. It creates no message, cursor movement, question or `task.ended` delivery.
 A new instruction replaces the pending return. A reply after claim uses the ordinary running task inbox. Stop wins.
 

@@ -99,8 +99,12 @@ def read_ended(ctx: Context, table: RunTable, run_id: int, log: logs.TickAdapter
 def _separated(conn: sqlite3.Connection, run: Due) -> bool:
     if run.run_table != "task_runs":
         return False
-    row = records.select(records.TaskCheckIn).where("parent_id = ? OR child_id = ?", run.run_id, run.run_id).one(conn)
-    return row is not None and (row.session_note == "continued" or bool(replies_of(conn, "task_runs", run.run_id)))
+    # A middle run can be both the first child and the next parent.
+    related = records.select(records.TaskCheckIn).where("parent_id = ? OR child_id = ?", run.run_id, run.run_id)
+    rows = related.all(conn)
+    return bool(rows) and (
+        any(r.session_note == "continued" for r in rows) or bool(replies_of(conn, "task_runs", run.run_id))
+    )
 
 
 def read(ctx: Context, run: Due, log: logs.TickAdapter) -> ModelsRead:

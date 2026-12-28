@@ -63,8 +63,8 @@ def unsupported(runtime: config.Runtime) -> str | None:
 
 
 def get(conn: sqlite3.Connection, task_id: int) -> records.TaskCheckIn | None:
-    """Return the task's one authorization, including its history after use."""
-    return records.select(records.TaskCheckIn).where("task_id = ?", task_id).one(conn)
+    """Return the task's latest check-in, including after it ends."""
+    return records.select(records.TaskCheckIn).where("task_id = ?", task_id).order_by("number DESC").limit(1).one(conn)
 
 
 def pending(conn: sqlite3.Connection) -> list[records.TaskCheckIn]:
@@ -104,9 +104,10 @@ def refusal(row: records.TaskCheckIn, runtime: config.Runtime, now: str) -> str 
 def refuse(conn: sqlite3.Connection, row: records.TaskCheckIn, why: str) -> None:
     """Retire a check-in, leaving a reason code for attention. Stop or new input still wins."""
     records.update(records.TaskCheckIn).set(status=State.REFUSED, blocker=why, changed_at=db.now()).where(
-        "task_id = ? AND status = ?",
-        row.task_id,
+        "id = ? AND status = ? AND revision = ?",
+        row.id,
         row.status,
+        row.revision,
     ).run(conn)
 
 
@@ -340,7 +341,7 @@ def close(conn: sqlite3.Connection, run: records.TaskRun, turn: Turn | None) -> 
     if row is None or run.id not in (row.parent_id, row.child_id):
         return
     now = db.now()
-    change = records.update(records.TaskCheckIn).set(changed_at=now).where("task_id = ?", row.task_id)
+    change = records.update(records.TaskCheckIn).set(changed_at=now).where("id = ?", row.id)
     if turn is not None:
         _charges(conn, run, turn)
         change = change.set(active_seconds=turn.active, setup_seconds=max(0, turn.setup))
@@ -428,11 +429,11 @@ def changed(conn: sqlite3.Connection, since: str, now: str) -> bool:
 def held(conn: sqlite3.Connection, row: records.TaskCheckIn, reason: str) -> None:
     """Record a temporary hold without changing an operator's edit or stirring every tick."""
     if row.blocker != reason:
-        records.update(records.TaskCheckIn).set(blocker=reason, changed_at=db.now()).where(
-            "task_id = ? AND status = ? AND due_at = ?",
-            row.task_id,
+        records.update(records.TaskCheckIn).set(blocker=reason, changed_at=db.now(), revision=row.revision + 1).where(
+            "id = ? AND status = ? AND revision = ?",
+            row.id,
             State.PENDING,
-            row.due_at,
+            row.revision,
         ).run(conn)
 
 
@@ -538,7 +539,14 @@ def handoff(turn: Turn) -> str:
     )
 
 
-def edit(conn: sqlite3.Connection, task_id: int, action: str, when: str | None = None) -> None:
+def edit(
+    conn: sqlite3.Connection,
+    task_id: int,
+    action: str,
+    when: str | None = None,
+    *,
+    shown: tuple[int, int] | None = None,
+) -> None:
     """Edit the existing pending return, retaining its previous deadline. No edit authorizes a start.
 
     Raises:
@@ -548,6 +556,8 @@ def edit(conn: sqlite3.Connection, task_id: int, action: str, when: str | None =
     with db.transaction(conn):
         row = get(conn, task_id)
         now = db.now()
+        if shown is not None and (not row or row.status is not State.PENDING or shown != (row.id, row.revision)):
+            raise conversation.Refused("stale", "This check-in changed. Read the task again before deciding.")
         if row is None or row.status is not State.PENDING or not row.due_at or not row.expires_at:
             raise conversation.Refused("not_pending", f"task:{task_id} has no pending check-in")
         due = row.due_at
@@ -565,10 +575,19 @@ def edit(conn: sqlite3.Connection, task_id: int, action: str, when: str | None =
             raise conversation.Refused("bad_edit", "choose wake, postpone or cancel")
         if action != "cancel" and max(now, due) >= row.expires_at:
             raise conversation.Refused("expired", "the check-in must fall within 48 hours of the first start")
-        records.insert(records.TaskCheckInEdit, task_id=task_id, action=action, at=now, previous=row.due_at).run(conn)
+        records.insert(
+            records.TaskCheckInEdit,
+            task_id=task_id,
+            check_in_id=row.id,
+            channel="web" if shown is not None else "cli",
+            action=action,
+            at=now,
+            previous=row.due_at,
+        ).run(conn)
         records.update(records.TaskCheckIn).set(
             status=State.CANCELLED if action == "cancel" else State.PENDING,
             changed_at=now,
             due_at=due,
+            revision=row.revision + 1,
             blocker=None,
-        ).where("task_id = ?", task_id).run(conn)
+        ).where("id = ?", row.id).run(conn)

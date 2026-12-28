@@ -441,7 +441,7 @@ def insert_run(
                 checkpoint_json=checkpoint_json,
                 changed_at=db.now(),
                 blocker=None,
-            ).where("task_id = ?", task.id).run(conn)
+            ).where("id = ?", returning.id).run(conn)
         elif runtime is not None and check_ins.get(conn, task.id) is not None:
             first = get_run(conn, run_id)
             if first is not None:
