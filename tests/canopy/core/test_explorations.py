@@ -213,6 +213,21 @@ def test_an_edit_reopens_within_budget_only(conn: sqlite3.Connection, status: Ex
     assert exploration_rounds.due(conn, datetime.now(UTC)) == [raised.exploration]
 
 
+def test_a_question_waiting_before_the_upgrade_keeps_its_place(journals: Journals, tmp_path: Path) -> None:
+    conn = journal_at(journals, tmp_path, 66)
+    legacy_open(conn, NOTES)
+    legacy_round(conn, outcome=RoundOutcome.STUCK)
+    records.update(records.ExplorationRound).set(said="Which cluster?").where("n = ?", 1).run(conn)
+    records.update(records.Exploration).set(status=ExplorationStatus.STUCK).where("id = ?", 1).run(conn)
+    db.migrate(conn, resources.migrations_dir())
+    [upgraded] = explorations.every(conn)
+    [last] = explorations.rounds_of(conn, 1)
+    assert exploration_rounds.waiting_question(upgraded, last) == exploration_rounds.Question(1, "Which cluster?", None)
+    assert exploration_rounds.due(conn, datetime.now(UTC)) == []
+    message = advised(conn, 1, "The northern one.")
+    assert present(explorations.latest_round(conn, 1)).reply_message_id == message
+
+
 def test_an_open_exploration_keeps_its_schedule_across_the_upgrade(journals: Journals, tmp_path: Path) -> None:
     conn = journal_at(journals, tmp_path, 64)
     before = legacy_open(conn, NOTES)

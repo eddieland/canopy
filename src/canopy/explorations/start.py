@@ -341,6 +341,7 @@ def render(
     version, _ = exploration_rounds.current(conn, exploration.id)
     change = explorations.change_after(conn, exploration.id, made.n - 1)
     advice = [m for m in explorations.pending_advice(conn, exploration.id) if m.id in standing.advice]
+    rounds = _rounds(conn, made, standing.advice)
     values: dict[str, str | None] = {
         "RESULT": run_result.tool_name(history.SERVER),
         "QUESTION": exploration.question,
@@ -349,7 +350,7 @@ def render(
         "ADVICE": "\n".join(f"- {m.id}: {m.body}" for m in advice) or prompts.NONE,
         "VERSION": str(version),
         "BRIEF": _data(json.loads(exploration_brief.stored(standing.brief))),
-        "ROUNDS": _data(_rounds(conn, made)),
+        "ROUNDS": _data(rounds),
         "LEDGER": _data(_ledger(conn, exploration.id, exploration_rounds.hashes_of(made))),
         "SOURCES": _data(_sources(conn, made, standing)),
         "TODAY": made.started_at[:10],
@@ -366,7 +367,8 @@ def render(
     values["PLACES"] = (
         str(explorations.MAX_SOURCES - len(explorations.resources(conn, exploration.id))) if standing.scoping else None
     )
-    return prompts.render_exploration(ctx.config, values)
+    answering = any("answered_by_advice" in r for r in rounds)
+    return prompts.render_exploration(ctx.config, values, answering=answering)
 
 
 def _data(value: object) -> str:
@@ -374,11 +376,21 @@ def _data(value: object) -> str:
     return "```json\n" + json.dumps(value, indent=1).replace("`", "\\u0060") + "\n```"
 
 
-def _rounds(conn: sqlite3.Connection, made: records.ExplorationRound) -> list[dict[str, object]]:
+def _rounds(
+    conn: sqlite3.Connection,
+    made: records.ExplorationRound,
+    advice: Sequence[int],
+) -> list[dict[str, object]]:
     """Return the rounds before `made`, newest first, at most `MAX_ROUNDS_SHOWN`: each one's step and outcome."""
     earlier = [r for r in explorations.rounds_of(conn, made.exploration_id) if r.n < made.n]
+    recent = earlier[-MAX_ROUNDS_SHOWN:]
+    # After failures and a manual retry, the unanswered question can be older than the last few rounds.
+    # Keep it in place of the oldest shown. Neither the history nor the advice allowance grows.
+    linked = next((r for r in reversed(earlier) if r.reply_message_id in advice), None)
+    if linked is not None and linked.n < recent[0].n:
+        recent[0] = linked
     shown: list[dict[str, object]] = []
-    for i, r in enumerate(reversed(earlier[-MAX_ROUNDS_SHOWN:])):
+    for i, r in enumerate(reversed(recent)):
         entry: dict[str, object] = {
             "round": r.n,
             "step": r.step_kind,
@@ -387,6 +399,13 @@ def _rounds(conn: sqlite3.Connection, made: records.ExplorationRound) -> list[di
         }
         if i == 0 and r.refused_reason:
             entry["refused"] = r.refused_reason
+        # A short answer like "the second one" needs the question, including the alternatives. They stay
+        # inside the untrusted JSON. Only the operator's own words appear under ADVICE.
+        if r.reply_message_id in advice and (asked := exploration_rounds.question_after(r)):
+            entry["question" if asked.round is not None else "canopy_question"] = asked.question
+            if asked.decision is not None:
+                entry["decision"] = asked.decision.model_dump(mode="json")
+            entry["answered_by_advice"] = r.reply_message_id
         shown.append(entry)
     return shown
 

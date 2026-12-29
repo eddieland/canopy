@@ -1375,7 +1375,7 @@ def render_task(
     return render(config, TASK, values, required=required, one_of=(*standing, _required_attribution(config)))
 
 
-def render_exploration(config: Config, values: Mapping[str, str | None]) -> str:
+def render_exploration(config: Config, values: Mapping[str, str | None], *, answering: bool = False) -> str:
     """Return an exploration round's prompt (DESIGN §47) with every `{{NAME}}` replaced from `values`.
 
     It must carry `REQUIRED_EXPLORATION`. A round is an agent of its own on a prompt canopy writes: no standing
@@ -1386,7 +1386,9 @@ def render_exploration(config: Config, values: Mapping[str, str | None]) -> str:
     """
     changed = ("PREVIOUS", "UNTIL") if values.get("PREVIOUS") is not None else ()
     scoping = ("PLACES",) if values.get("PLACES") is not None else ()
-    return render(config, EXPLORATION, {"PLACES": None, **values}, required=(*REQUIRED_EXPLORATION, *changed, *scoping))
+    history = ("ROUNDS",) if answering else ()
+    required = (*REQUIRED_EXPLORATION, *changed, *scoping, *history)
+    return render(config, EXPLORATION, {"PLACES": None, **values}, required=required)
 
 
 def render_reviser(

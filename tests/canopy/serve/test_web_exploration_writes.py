@@ -8,12 +8,23 @@ from pathlib import Path
 from typing import Final
 from unittest import mock
 
-from canopy.core import explorations
+from canopy.core import exploration_rounds, explorations
 from canopy.core.context import Context
 from canopy.core.vocab import ExplorationStatus, RoundOutcome
+from canopy.explorations import start
 from canopy.infra import procs
 from canopy.loop import reread, tick_now, web
-from tests.canopy.exploration_helpers import FLAT, a_round, a_version, opened
+from tests.canopy.exploration_helpers import (
+    FLAT,
+    QUESTION,
+    a_round,
+    a_version,
+    decision,
+    opened,
+    report,
+    run_round,
+    sourced,
+)
 from tests.canopy.helpers import in_run, in_tick, present
 from tests.canopy.web_helpers import client, refused, signed_in_client
 
@@ -67,6 +78,58 @@ def test_advice_says_the_round_that_runs_without_it_and_a_budget_that_is_spent(c
     a_round(ctx.conn, spent.id)
     replied = c.post(f"/api/explorations/{spent.id}/replies", json=ADVICE, headers=headers).json()
     assert (replied["running_round"], replied["spent"]) == (None, True)
+
+
+def test_retrying_a_form_sent_before_the_question_cannot_release_it(ctx: Context, tmp_path: Path) -> None:
+    found = opened(ctx.conn, QUESTION, sourced(tmp_path, {"log": "Cache misses at noon."}))
+    running = start.prepare(ctx, found, tick_id=None)
+    c, headers = signed_in_client(ctx)
+    path = f"/api/explorations/{found.id}/replies"
+    assert c.post(path, json=ADVICE, headers=headers).json()["new"]
+    ask = report("stuck", question="Which cluster?", decision=decision())
+    exploration_rounds.settle(ctx.conn, running.round.id, ask)
+    assert not c.post(path, json=ADVICE, headers=headers).json()["new"]
+    assert present(explorations.get(ctx.conn, found.id)).status is ExplorationStatus.STUCK
+    assert not start.due(ctx.conn)
+    assert c.post(path, json={**ADVICE, "submission": "form-0002"}, headers=headers).json()["new"]
+    assert start.due(ctx.conn)
+
+
+def test_answering_on_the_page_waits_for_budget_and_cannot_answer_twice(ctx: Context, tmp_path: Path) -> None:
+    found = opened(ctx.conn, QUESTION, sourced(tmp_path, {"log": "Cache misses at noon."}), max_rounds=1)
+    ask = report("stuck", question="Which log?", decision=decision())
+    asked = run_round(ctx, found.id, ask)
+    c, headers = signed_in_client(ctx)
+    path = f"/api/explorations/{found.id}"
+    assert c.get(path).json()["waiting"]["question"] == "Which log?"
+    for new in (True, False):
+        sent = c.post(f"{path}/replies", json=ADVICE, headers=headers).json()
+        assert (sent["new"], sent["spent"]) == (new, True)
+    after = c.get(path).json()
+    assert after["waiting"] is None
+    assert after["exploration"]["standing"] == "spent"
+    assert after["rounds"][0]["decision"] == decision()
+    [answer] = explorations.pending_advice(ctx.conn, found.id)
+    assert present(exploration_rounds.get(ctx.conn, asked.id)).reply_message_id == answer.id
+    assert not start.due(ctx.conn)
+    explorations.set_budget(ctx.conn, found.id, max_rounds=3)
+    [due] = start.due(ctx.conn)
+    ready = start.prepare(ctx, due, tick_id=None)
+    assert ready.standing.advice == (answer.id,)
+    assert answer.body in ready.prompt
+    assert "Which log?" in ready.prompt
+    again = report(
+        "stuck",
+        question="Which day?",
+        decision=decision(),
+        answers=[{"advice": answer.id, "answer": "Checked that step."}],
+    )
+    settled = exploration_rounds.settle(ctx.conn, ready.round.id, again)
+    # A late delivery of the old form cannot stand in for the operator again.
+    assert not c.post(f"{path}/replies", json=ADVICE, headers=headers).json()["new"]
+    assert c.get(path).json()["waiting"]["question"] == "Which day?"
+    assert present(exploration_rounds.get(ctx.conn, settled.id)).reply_message_id is None
+    assert not start.due(ctx.conn)
 
 
 def test_marking_an_exploration_read_clears_what_is_new(ctx: Context) -> None:

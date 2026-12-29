@@ -108,6 +108,11 @@ def waiting_question(found: records.Exploration, last: records.ExplorationRound 
     """Return just the active question. A later status change clears it even if no new round has started."""
     if found.status is not ExplorationStatus.STUCK or last is None or found.waiting_after != last.n:
         return None
+    return question_after(last)
+
+
+def question_after(last: records.ExplorationRound) -> Question | None:
+    """Return a question for display while it waits or as data when the operator has answered it."""
     if last.outcome is RoundOutcome.STUCK and last.said:
         return Question(last.n, last.said, decision_of(last))
     if last.outcome not in (RoundOutcome.UNCHANGED, RoundOutcome.REVISED):
@@ -116,7 +121,7 @@ def waiting_question(found: records.Exploration, last: records.ExplorationRound 
         None,
         "What new fact or change of scope would help?",
         exploration_result.Decision(
-            why=f"Round {last.n} found nothing new. Another round would read the same files.",
+            why=f"Round {last.n} found nothing new. Another pass over the same files could repeat the work.",
             options=(
                 exploration_result.Option(
                     answer="I have more information.",
@@ -213,15 +218,36 @@ def _held(conn: sqlite3.Connection, exploration_id: int, sources_json: str) -> s
     return {json.loads(duties)["refute"] for duties in records.fetch_values(conn, str, query)}
 
 
+def _advice_for_round(
+    conn: sqlite3.Connection,
+    exploration_id: int,
+    pending: Sequence[records.Message],
+) -> list[int]:
+    """Return the oldest waiting ids, keeping one place for the reply that released this exploration."""
+    ids = [m.id for m in pending]
+    limit = exploration_result.MAX_ANSWERS
+    if len(ids) > limit:
+        query = records.select(records.ExplorationRound).where(
+            "exploration_id = ? AND reply_message_id IS NOT NULL",
+            exploration_id,
+        )
+        latest = query.order_by("n DESC").limit(1).one(conn)
+        if latest and latest.reply_message_id is not None and latest.reply_message_id in ids[limit:]:
+            return [*ids[: limit - 1], latest.reply_message_id]
+    return ids[:limit]
+
+
 def _same_inputs(
     conn: sqlite3.Connection,
+    exploration: records.Exploration,
     last: records.ExplorationRound,
     sources_json: str,
 ) -> bool:
     # A failed or refused attempt is no verdict on the material. Its retries still count towards FLAT_ROUNDS.
     if last.outcome not in (RoundOutcome.UNCHANGED, RoundOutcome.REVISED) or brought_new(conn, last):
         return False
-    if explorations.change_after(conn, last.exploration_id, last.n):
+    change = explorations.change_after(conn, last.exploration_id, last.n)
+    if change and (change.question_was, change.until_was) != (exploration.question, exploration.until):
         return False
     return material_digest(sources_json) == material_digest(last.sources_json)
 
@@ -340,7 +366,7 @@ def begin(
         last = explorations.latest_round(conn, exploration_id)
         advice = explorations.pending_advice(conn, exploration_id)
         message_id = max((m.id for m in advice), default=last.message_id if last is not None else None)
-        if last and not advice and _same_inputs(conn, last, sources_json):
+        if last and not advice and _same_inputs(conn, exploration, last, sources_json):
             reason = (
                 f"round {last.n} found nothing new. The same files would be read again. Advise or edit to continue."
             )
@@ -356,7 +382,7 @@ def begin(
         _, brief = current(conn, exploration_id)
         duties = exploration_result.duties(
             brief,
-            (m.id for m in advice),
+            _advice_for_round(conn, exploration_id, advice),
             held=_held(conn, exploration_id, sources_json),
         )
         [made] = records.insert(
@@ -674,22 +700,24 @@ def _stand(conn: sqlite3.Connection, found: records.ExplorationRound, outcome: R
                 waiting_after=found.n,
             )
             return
-        stuck = _flat(conn, exploration) or (_flip_flop(conn, exploration_id) if adopted else None)
+        stuck, waiting = _flat(conn, exploration)
+        if not stuck and adopted:
+            stuck = _flip_flop(conn, exploration_id)
         if stuck is not None:
-            explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, stuck)
+            explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, stuck, waiting_after=waiting)
             return
     over = exploration_budget.over_budget(exploration, exploration_budget.spent(conn, exploration_id))
     if over is not None:
         explorations.set_status(conn, exploration_id, ExplorationStatus.SPENT, over)
 
 
-def _flat(conn: sqlite3.Connection, exploration: records.Exploration) -> str | None:
+def _flat(conn: sqlite3.Connection, exploration: records.Exploration) -> tuple[str | None, int | None]:
     """Say why `exploration` is stuck when its last `FLAT_ROUNDS` rounds brought nothing new, or None.
 
     Only the rounds started since it last became open count, so the operator's reply buys it that many again.
 
     Returns:
-        The reason, in canopy's words, or None.
+        The reason, if any, and the round number for a question only when all those rounds succeeded.
     """
     query = records.select(records.ExplorationRound).where(
         "exploration_id = ? AND outcome IS NOT NULL AND started_at >= ?",
@@ -698,15 +726,15 @@ def _flat(conn: sqlite3.Connection, exploration: records.Exploration) -> str | N
     )
     last = query.order_by("n DESC").limit(FLAT_ROUNDS).all(conn)
     if len(last) < FLAT_ROUNDS or any(brought_new(conn, r) for r in last):
-        return None
+        return None, None
     failed = [r for r in last if r.outcome in _NOTHING]
     if not failed:
-        return f"{FLAT_ROUNDS} rounds in a row found nothing new"
+        return f"{FLAT_ROUNDS} rounds in a row found nothing new", last[0].n
     why = _why_nothing(conn, failed[0])
     if len(failed) == FLAT_ROUNDS:
-        return f"{FLAT_ROUNDS} rounds in a row failed or were refused: {why}"
+        return f"{FLAT_ROUNDS} rounds in a row failed or were refused: {why}", None
     # A broken setup is never heard as quiet, though the rounds before it were.
-    return f"{FLAT_ROUNDS} rounds in a row brought nothing new, {len(failed)} of them failed or refused: {why}"
+    return f"{FLAT_ROUNDS} rounds in a row brought nothing new, {len(failed)} of them failed or refused: {why}", None
 
 
 def _why_nothing(conn: sqlite3.Connection, found: records.ExplorationRound) -> str:

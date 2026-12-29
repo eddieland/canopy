@@ -270,6 +270,17 @@ def test_the_shipped_reviewer_prompt_renders_completely(canopy_env: CanopyEnv) -
     assert "Post nothing anywhere" in text
 
 
+def test_an_exploration_override_carries_the_question_when_advice_answers_one(canopy_env: CanopyEnv) -> None:
+    overrides = canopy_env.user_file.parent / "prompts"
+    overrides.mkdir()
+    values = dict.fromkeys(prompts.REQUIRED_EXPLORATION, "present")
+    (overrides / "exploration.md").write_text(" ".join("{{" + name + "}}" for name in values))
+    cfg = load(canopy_env.root, canopy_env.user_file)
+    assert prompts.render_exploration(cfg, values)
+    with pytest.raises(prompts.PromptError, match=r"missing required placeholder \{\{ROUNDS\}\}$"):
+        prompts.render_exploration(cfg, {**values, "ROUNDS": "history"}, answering=True)
+
+
 def test_a_reviewer_override_must_name_the_commit(canopy_env: CanopyEnv) -> None:
     overrides = canopy_env.user_file.parent / "prompts"
     overrides.mkdir()

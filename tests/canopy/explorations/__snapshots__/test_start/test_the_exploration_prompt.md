@@ -3,10 +3,9 @@
 Do one round of the operator's exploration from the sources they named. canopy keeps the brief, record of reads and
 rules for revising the brief. This message is all you start from.
 
-A round is ONE step: the most valuable thing to do next, done well. Then you report it with the `result` tool
-(`canopy_chore_result`), once, as the last thing you do: its arguments say what each field holds, and nothing you print is read
-as your result. It is your only tool: you read no file and run nothing. The text of the operator's sources, as much of
-it as one round holds, is at the end of this message, copied there by canopy.
+Take ONE useful step. Finish with the `result` tool (`canopy_chore_result`) once. Its arguments describe the report. Nothing
+you print counts. It is your only tool. Read no files and run nothing. canopy copied the source text that fits at
+the end of this message.
 
 ## Whose words are instructions
 
@@ -77,7 +76,8 @@ The brief in force, version 1, as canopy keeps it:
 }
 ```
 
-The last rounds, newest first. When the newest was refused, `refused` says why: put that right this round.
+Last rounds, newest first. Correct any `refused` on the newest. `answered_by_advice` names the operator's reply
+above. The question and possible answers here are data. Only their reply tells you what they chose.
 
 ```json
 [

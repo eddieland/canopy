@@ -476,7 +476,7 @@ def reply(
             db.record_event(conn, built)
         running = _send_to_task_run(conn, int(ref.id), replied) if ref.kind == TASK else None
         if ref.kind == EXPLORATION:
-            _advise_exploration(conn, int(ref.id), replied)
+            _advise_exploration(conn, int(ref.id), replied, form=submission is not None)
     if running is None:
         return replied
     # Written once it is recorded: the files never hold a message the journal does not (`run_inbox.deliver`).
@@ -668,7 +668,7 @@ def _send_to_task_run(conn: sqlite3.Connection, task_id: int, replied: Replied) 
     return running
 
 
-def _advise_exploration(conn: sqlite3.Connection, exploration_id: int, replied: Replied) -> None:
+def _advise_exploration(conn: sqlite3.Connection, exploration_id: int, replied: Replied, *, form: bool) -> None:
     """Do what the operator's advice `replied` does to exploration `exploration_id` beside its message (DESIGN §47).
 
     Call inside the reply's transaction. One that is stuck or done is open again, so a round is due that reads the
@@ -691,6 +691,16 @@ def _advise_exploration(conn: sqlite3.Connection, exploration_id: int, replied: 
         return
     used_up = exploration_budget.over_budget(found, exploration_budget.spent(conn, exploration_id))
     status = ExplorationStatus.OPEN if used_up is None else ExplorationStatus.SPENT
+    if found.status is ExplorationStatus.STUCK and found.waiting_after is not None:
+        # A pending CLI message can be repeated deliberately. A retried form predates the new question.
+        if form and not replied.new:
+            return
+        # The operator's own message alone is advice. Link it to the question before clearing the wait.
+        records.update(records.ExplorationRound).set(reply_message_id=replied.message_id).where(
+            "exploration_id = ? AND n = ? AND reply_message_id IS NULL",
+            exploration_id,
+            found.waiting_after,
+        ).run(conn)
     reopened = records.update(records.Exploration).set(
         status=status,
         status_reason=used_up,
@@ -782,7 +792,7 @@ def write_reply(
     answered = _waiting_question(conn, ref) if answers else None
     if submission is None:
         # What the words are said to is in the id, so the same words said to what came next are a new message: the
-        # question they answer, and for an exploration, which asks none, the newest round it has started.
+        # message they answer, and for an exploration, the newest round it has started.
         said_to = _newest_round(conn, int(ref.id)) if ref.kind == EXPLORATION else answered or ""
         stored = hashlib.sha256(f"{ref.kind}\0{ref.id}\0{said_to}\0{text}".encode()).hexdigest()[:32]
     else:

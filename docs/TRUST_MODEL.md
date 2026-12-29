@@ -388,7 +388,9 @@ Controls:
   exploration:N`, and the mark that the operator read its brief, which an agent could otherwise set to hide a change
   of view, are the operator's alone as well, each refused as `inside_run`. Advice, the mark, and a stop also come
   from the web UI behind the listener secret (T8), which opens none and changes no budget. Its question, its stopping
-  rule, and the advice are the operator's instructions. Old wording is data. Advice or an edit reopens one that is
+  rule, and the advice are the operator's instructions. Old wording is data. A round's question and possible
+  answers are also data. They cannot submit a reply. The operator writes the answer as advice, and the next
+  round gets the question in the history, separate from that advice. Advice or an edit reopens one that is
   stuck or done, and only within its budget: one whose rounds have used the budget up is left spent until the
   operator raises it.
   The operator's `explorations` tool lists and shows explorations, including model-written briefs and draft

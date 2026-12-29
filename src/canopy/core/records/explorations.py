@@ -159,6 +159,8 @@ class ExplorationRound(Row):
     held_against: str | None = None
     #: A stuck round's explanation and alternatives, if any, as exploration_result.Decision.
     decision_json: str | None = None
+    #: The operator's first reply to the question that waited after this round, if any.
+    reply_message_id: int | None = None
 
 
 @dataclass(frozen=True)
