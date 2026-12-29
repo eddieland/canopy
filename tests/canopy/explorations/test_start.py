@@ -11,7 +11,7 @@ from unittest import mock
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
-from canopy.core import chore_runs, exploration_rounds, explorations, records
+from canopy.core import chore_runs, exploration_budget, exploration_rounds, explorations, prompts, records
 from canopy.core.context import Context
 from canopy.core.exploration_brief import Brief
 from canopy.core.exploration_result import Report
@@ -198,6 +198,40 @@ def test_an_exploration_no_source_of_which_can_be_read_is_stuck(
     now = present(explorations.get(ctx.conn, exploration.id))
     assert (now.status, now.status_reason) == (ExplorationStatus.STUCK, "no source could be read: gone: it is missing")
     assert chore_runs.get_chore_run(ctx.conn, 1) is None
+
+
+def test_an_override_missing_the_answered_question_spends_no_round(
+    scenario: Scenario,
+    tmp_path: Path,
+    spawned: Sequence[list[str]],
+) -> None:
+    overrides = scenario.env.user_file.parent / "prompts"
+    overrides.mkdir()
+    template = overrides / "exploration.md"
+    required = " ".join("{{" + name + "}}" for name in prompts.REQUIRED_EXPLORATION)
+    template.write_text(required)
+    ctx = allowed(scenario)
+    exploration = explored(ctx, tmp_path, max_rounds=3)
+    asked = run_round(ctx, exploration.id, report("stuck", question="Which log?"))
+    reply = advised(ctx.conn, exploration.id, "The latest.", question_id=asked.id)
+    before = exploration_budget.spent(ctx.conn, exploration.id)
+    for _ in range(2):
+        assert not start_due(ctx)
+    assert not spawned
+    assert exploration_budget.spent(ctx.conn, exploration.id) == before
+    assert chore_runs.get_chore_run(ctx.conn, asked.run_id + 1) is None
+    assert [m.id for m in explorations.pending_advice(ctx.conn, exploration.id)] == [reply]
+    found = present(explorations.get(ctx.conn, exploration.id))
+    assert found.status is ExplorationStatus.STUCK
+    assert "{{ROUNDS}}" in present(found.status_reason)
+    assert not sources.copied(ctx.state_dir)
+    template.write_text(required + " {{ROUNDS}}")
+    advised(ctx.conn, exploration.id, "Use the revised template.")
+    [due] = start.due(ctx.conn)
+    ready = start.prepare(ctx, due, tick_id=None)
+    assert ready.round.n == 2
+    assert "Which log?" in ready.prompt
+    assert "The latest." in ready.prompt
 
 
 def test_a_round_that_cannot_be_spawned_is_closed_failed(scenario: Scenario, tmp_path: Path) -> None:

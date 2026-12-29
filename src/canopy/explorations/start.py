@@ -187,8 +187,8 @@ def prepare(
     Raises:
         NotStarted: the chores' command is one no round runs, a git checkout encloses its desk, its sources could not be
             copied, none fits, or the last quiet round got these same inputs, leaving it `stuck`; it is no longer
-            open, or a round of it runs; or the prompt could not be rendered or written, which closes the round
-            `failed`.
+            open, or a round of it runs; or the prompt could not be rendered (no round) or written (round
+            closed as `failed`).
     """
     proposals = explorations.resources(ctx.conn, exploration.id)
     desk, template = _checked(ctx, exploration, proposals)
@@ -221,45 +221,78 @@ def prepare(
     if not scoping and not chosen.given:
         sources.clear(desk)
         raise NotStarted(_stuck(ctx, exploration, proposals, f"no file canopy could read of its sources {TOO_LARGE}"))
-    model = agent_models.of_template(ctx.config.runtime.models, template)
-    try:
-        claimed = exploration_rounds.begin(
-            ctx.conn,
-            exploration.id,
-            logs_dir=sources.runs_dir(ctx.state_dir, exploration.id),
-            model=model.name if model is not None else None,
-            tick_id=tick_id,
-            proposals=proposals,
-            sources_json=snapshot.to_json(
-                dates=dates,
-                given=chosen.given,
-                too_large=chosen.too_large,
-                changed=changed,
-            ),
-            started_at=started_at,
-        )
-    except exploration_rounds.NotStarted as e:
-        sources.clear(desk)
-        raise NotStarted(str(e)) from None
+    claimed = _claim(
+        ctx,
+        exploration,
+        desk,
+        template,
+        proposals,
+        tick_id=tick_id,
+        sources_json=snapshot.to_json(dates=dates, given=chosen.given, too_large=chosen.too_large, changed=changed),
+        started_at=started_at,
+    )
     if claimed is None:
         sources.clear(desk)
         raise NotStarted("no new input after a round that found nothing new")
-    exploration, made = claimed
+    made, standing, prompt = claimed
     run_id = made.run_id
     run = chore_runs.get_chore_run(ctx.conn, run_id)
     log_path = Path(run.log_path) if run is not None else Path()
     try:
-        standing = exploration_rounds.standing_of(ctx.conn, made)
-        prompt = render(ctx, exploration, made, standing)
         prompt_path, standing_path = prompt_file(log_path), standing_file(log_path)
         logs.write_private(prompt_path, prompt + NOT_KEPT)
         logs.write_private(standing_path, standing.to_json())
-    except (OSError, prompts.PromptError) as e:
+    except OSError as e:
         note = f"could not start the round: {e}"
         exploration_rounds.settle(ctx.conn, made.id, None, note=note, status=ChoreRunStatus.CRASHED)
         sources.clear(desk)
         raise NotStarted(note) from e
     return Prepared(made, run_id, prompt, standing, desk, prompt_path, standing_path)
+
+
+def _claim(
+    ctx: Context,
+    exploration: records.Exploration,
+    desk: Path,
+    template: str,
+    proposals: Sequence[records.ExplorationSource],
+    *,
+    tick_id: int | None,
+    sources_json: str,
+    started_at: str,
+) -> tuple[records.ExplorationRound, Standing, str] | None:
+    """Validate the prompt against the exact advice claimed before committing either budget row.
+
+    Returns:
+        The round and its inputs, or None if the quiet guard closed the exploration.
+
+    Raises:
+        NotStarted: the exploration has changed or the prompt cannot carry its inputs.
+    """
+    model = agent_models.of_template(ctx.config.runtime.models, template)
+    try:
+        with db.transaction(ctx.conn):
+            claimed = exploration_rounds.begin(
+                ctx.conn,
+                exploration.id,
+                logs_dir=sources.runs_dir(ctx.state_dir, exploration.id),
+                model=model.name if model is not None else None,
+                tick_id=tick_id,
+                proposals=proposals,
+                sources_json=sources_json,
+                started_at=started_at,
+            )
+            if claimed is None:
+                return None
+            exploration, made = claimed
+            standing = exploration_rounds.standing_of(ctx.conn, made)
+            return made, standing, render(ctx, exploration, made, standing)
+    except (prompts.PromptError, OSError, UnicodeDecodeError) as e:
+        sources.clear(desk)
+        raise NotStarted(_stuck(ctx, exploration, proposals, f"could not start the round: {e}")) from e
+    except exploration_rounds.NotStarted as e:
+        sources.clear(desk)
+        raise NotStarted(str(e)) from None
 
 
 def _checked(
@@ -381,24 +414,22 @@ def _rounds(
     made: records.ExplorationRound,
     advice: Sequence[int],
 ) -> list[dict[str, object]]:
-    """Return the rounds before `made`, newest first, at most `MAX_ROUNDS_SHOWN`: each one's step and outcome."""
+    """Return up to `MAX_ROUNDS_SHOWN` steps and outcomes, plus the questions answered by this batch of advice."""
     earlier = [r for r in explorations.rounds_of(conn, made.exploration_id) if r.n < made.n]
-    recent = earlier[-MAX_ROUNDS_SHOWN:]
-    # After failures and a manual retry, the unanswered question can be older than the last few rounds.
-    # Keep it in place of the oldest shown. Neither the history nor the advice allowance grows.
-    linked = next((r for r in reversed(earlier) if r.reply_message_id in advice), None)
-    if linked is not None and linked.n < recent[0].n:
-        recent[0] = linked
+    # A full queue and retries can leave several questions older than the history window. Each
+    # assigned reply needs its own context. Keep the same limit on history and on assigned advice.
     shown: list[dict[str, object]] = []
-    for i, r in enumerate(reversed(recent)):
-        entry: dict[str, object] = {
-            "round": r.n,
-            "step": r.step_kind,
-            "outcome": r.outcome,
-            "summary": visible(r.summary) if r.summary else None,
-        }
-        if i == 0 and r.refused_reason:
-            entry["refused"] = r.refused_reason
+    for i, r in enumerate(reversed(earlier)):
+        entry: dict[str, object] = {}
+        if i < MAX_ROUNDS_SHOWN:
+            entry = {
+                "round": r.n,
+                "step": r.step_kind,
+                "outcome": r.outcome,
+                "summary": visible(r.summary) if r.summary else None,
+            }
+            if i == 0 and r.refused_reason:
+                entry["refused"] = r.refused_reason
         # A short answer like "the second one" needs the question, including the alternatives. They stay
         # inside the untrusted JSON. Only the operator's own words appear under ADVICE.
         if r.reply_message_id in advice and (asked := exploration_rounds.question_after(r)):
@@ -406,7 +437,8 @@ def _rounds(
             if asked.decision is not None:
                 entry["decision"] = asked.decision.model_dump(mode="json")
             entry["answered_by_advice"] = r.reply_message_id
-        shown.append(entry)
+        if entry:
+            shown.append(entry)
     return shown
 
 
