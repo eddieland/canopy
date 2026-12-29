@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test'
 
-import { settled, signIn } from './helpers.ts'
+import { settled, signIn, windowWidth } from './helpers.ts'
 
 // The explorations pages (DESIGN §47), over the mock journal's: exploration 1 open, its brief at version 6 with a
-// change of view the operator has not read, two pieces of advice answered and one waiting; exploration 5 new.
+// change of view the operator has not read, two pieces of advice answered and one waiting; exploration 2 stuck,
+// asking about query plans; exploration 5 new.
 
 // What the page reads of an exploration, as far as these tests change it.
 interface Detail {
@@ -129,6 +130,33 @@ test('a new exploration has no brief yet, and one canopy has no record of says s
     await expect(page.getByTestId('exploration-rounds')).toContainText('Drafted a question')
     await page.goto('tasks/explorations/99')
     await expect(page.getByText('canopy has no exploration:99')).toBeVisible()
+})
+
+test('a stuck round asks once, with the reason and what each answer would change', async ({ page }) => {
+    await page.goto('tasks/explorations/2')
+    await settled(page)
+    const panel = page.getByRole('region', { name: 'Waiting for your answer' })
+    const question =
+        'The query plans are not at the path you named for `dumps`. Where are they, or should I go on ' +
+        'from the runbooks alone?'
+    await expect(panel.getByText('Round 4 asks')).toBeVisible()
+    await expect(panel.getByText(question, { exact: true })).toBeVisible()
+    await expect(page.getByTestId('exploration-rounds')).not.toContainText(question)
+    await expect(panel).toContainText(
+        'The runbooks show when the export slows down. Only a plan can show whether the audit join scans ' +
+            'the whole table.',
+    )
+    await expect(panel.getByRole('term')).toHaveText(['I can supply the plans.', 'Use the runbooks alone.'])
+    await expect(panel.getByRole('definition')).toHaveText([
+        'I can check the join before recommending an index.',
+        'I can rank the likely causes and leave the join unconfirmed.',
+    ])
+    await windowWidth(page, 390)
+    const fits = await panel.evaluate((element) => {
+        const box = element.getBoundingClientRect()
+        return box.left >= 0 && box.right <= window.innerWidth && element.scrollWidth <= element.clientWidth
+    })
+    expect(fits).toBe(true)
 })
 
 test('a source shows its age and its reminder, and a citation the age of the file', async ({ page }) => {

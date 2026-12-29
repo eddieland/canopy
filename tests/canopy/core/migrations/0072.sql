@@ -1,0 +1,1 @@
+-- sha256 of 0072_exploration_questions.sql: a7f2ad59d5ff454c99224057f545954f7103da91dc5ddc3fa91a8bdced94b893

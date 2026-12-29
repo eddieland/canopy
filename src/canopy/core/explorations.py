@@ -717,6 +717,8 @@ def set_status(
     exploration_id: int,
     status: ExplorationStatus,
     reason: str | None,
+    *,
+    waiting_after: int | None = None,
 ) -> bool:
     """Record where exploration `exploration_id` stands, as the harness finds it, and why, in canopy's words.
 
@@ -725,7 +727,12 @@ def set_status(
     Returns:
         Whether it was recorded: False for an exploration the operator stopped, or one canopy has no record of.
     """
-    update = records.update(records.Exploration).set(status=status, status_reason=reason, status_at=db.now())
+    update = records.update(records.Exploration).set(
+        status=status,
+        status_reason=reason,
+        status_at=db.now(),
+        waiting_after=waiting_after,
+    )
     written = update.where("id = ? AND status != ?", exploration_id, ExplorationStatus.STOPPED).run(conn)
     return written.rowcount > 0
 

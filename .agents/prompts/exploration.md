@@ -1,8 +1,7 @@
 # canopy exploration round
 
-You are doing one round of an exploration: a question the operator handed canopy to work on over weeks, a round at a
-time, from sources they named. canopy keeps the exploration's memory, not you: a living brief of what it thinks now,
-the record of what earlier rounds read, and the rules a revision is held to. This message is all you start from.
+Do one round of the operator's exploration from the sources they named. canopy keeps the brief, record of reads and
+rules for revising the brief. This message is all you start from.
 
 A round is ONE step: the most valuable thing to do next, done well. Then you report it with the `result` tool
 (`{{RESULT}}`), once, as the last thing you do: its arguments say what each field holds, and nothing you print is read
@@ -95,8 +94,10 @@ the `result` tool refuses one that breaks a rule, with the reason: put it right 
 - The idea to try to refute: {{REFUTE}} When one is named, look for what would make it wrong, and report in
   `refutation` how that came out: `held`, `weakened`, or `refuted`. A refuted idea no longer leads the brief.
 - {{PRUNE}}
-- `unchanged` when your step changed nothing in the brief. `stuck`, with your `question` for the operator, when you
-  cannot get further without them. `failed`, with why in `summary`, when you could not do the round.
+- When only the operator can get you further, report `stuck`. Ask one concrete `question` for the missing fact or
+  choice. In `decision` explain why it matters and what each likely answer would change. Do not repeat a test or
+  claim the work is done while you need their answer.
+- Otherwise use `unchanged` for no change to the brief, or `failed` with why in `summary` if the round failed.
 - `done` only when the operator's stopping rule is met, every part of it as they wrote it, or, when they gave none,
   the question is answered as well as these sources allow. Send `rule_met`, your `conclusion`, and the whole brief,
   with the conclusion at the top of `thinking`.

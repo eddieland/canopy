@@ -185,6 +185,35 @@ class ExplorationVersion(Model):
     """Its characters as counted for the size limit, before adding claim numbers and ages."""
 
 
+class ExplorationOption(Model):
+    """One possible answer and its consequence, both text for the operator to consider."""
+
+    answer: str
+    """What the operator might say."""
+    effect: str
+    """How that would change the next step or the conclusion."""
+
+
+class ExplorationDecision(Model):
+    """What hinges on the question."""
+
+    why: str
+    """Why this information matters."""
+    options: list[ExplorationOption]
+    """Possible answers, not instructions or actions."""
+
+
+class ExplorationQuestion(Model):
+    """The one question waiting on the operator."""
+
+    round: int | None
+    """The round asking, or None for canopy's own question when it stopped a repeat."""
+    question: str
+    """What is missing, in full."""
+    decision: ExplorationDecision | None
+    """Why and what would change. Older questions have no explanation."""
+
+
 class ExplorationRound(Model):
     """A round of an exploration: what it did, as it reported it, and how canopy judged it."""
 
@@ -201,6 +230,8 @@ class ExplorationRound(Model):
     said: str | None = None
     """What the round itself said when it ended stuck or done: its question for the operator, or its conclusion. A
     model's words, data; None for any other round."""
+    decision: ExplorationDecision | None = None
+    """What hangs on the round's question. Absent before migration 0072."""
     refused_reason: str | None = None
     """Why canopy's rules turned its revision down, in canopy's words; None unless it was refused."""
     version: int | None = None
@@ -262,6 +293,8 @@ class ExplorationDraft(AcceptDraft):
 class ExplorationDetail(Model):
     """One exploration, as `canopy show exploration:N` prints it, with its brief and its history."""
 
+    waiting: ExplorationQuestion | None = None
+    """The question to answer now, if any. Earlier questions remain on their rounds."""
     draft: ExplorationDraft | None = None
     """The draft awaiting the operator. Accepting it decides no source."""
     exploration: ExplorationSummary

@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
+from pydantic import ValidationError
+
 from canopy.core import (
     chore_runs,
     db,
@@ -35,7 +37,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from canopy.core.exploration_brief import Brief
-    from canopy.core.exploration_result import Report, Standing
+    from canopy.core.exploration_result import Decision, Report, Standing
 
 #: How many rounds in a row may bring nothing new before the exploration is stuck.
 FLAT_ROUNDS: Final = 3
@@ -80,6 +82,57 @@ class Turns:
 
 class NotStarted(Exception):  # noqa: N818  (an outcome the tick logs, not an error)
     """No round of the exploration starts now: it is not open, or one of its rounds is running."""
+
+
+@dataclass(frozen=True)
+class Question:
+    """A question waiting for the operator, kept apart from canopy's own account of where things stand."""
+
+    #: The round asking, by number, or None when canopy stopped a repeat before another round could ask.
+    round: int | None
+    question: str
+    decision: Decision | None
+
+
+def decision_of(row: records.ExplorationRound) -> Decision | None:
+    """Return the reason and likely answers with the round's question, absent on older questions."""
+    if row.outcome is not RoundOutcome.STUCK or not row.decision_json:
+        return None
+    try:
+        return exploration_result.Decision.model_validate_json(row.decision_json)
+    except ValidationError:
+        return None
+
+
+def waiting_question(found: records.Exploration, last: records.ExplorationRound | None) -> Question | None:
+    """Return just the active question. A later status change clears it even if no new round has started."""
+    if found.status is not ExplorationStatus.STUCK or last is None or found.waiting_after != last.n:
+        return None
+    if last.outcome is RoundOutcome.STUCK and last.said:
+        return Question(last.n, last.said, decision_of(last))
+    if last.outcome not in (RoundOutcome.UNCHANGED, RoundOutcome.REVISED):
+        return None
+    return Question(
+        None,
+        "What new fact or change of scope would help?",
+        exploration_result.Decision(
+            why=f"Round {last.n} found nothing new. Another round would read the same files.",
+            options=(
+                exploration_result.Option(
+                    answer="I have more information.",
+                    effect="Reply with the missing detail for the next round to consider.",
+                ),
+                exploration_result.Option(
+                    answer="The question needs narrowing.",
+                    effect="Edit the question or stopping rule to focus the next round.",
+                ),
+                exploration_result.Option(
+                    answer="Nothing has changed.",
+                    effect="Leave this unanswered and no more rounds will run.",
+                ),
+            ),
+        ),
+    )
 
 
 def get(conn: sqlite3.Connection, round_id: int) -> records.ExplorationRound | None:
@@ -291,7 +344,7 @@ def begin(
             reason = (
                 f"round {last.n} found nothing new. The same files would be read again. Advise or edit to continue."
             )
-            explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, reason)
+            explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, reason, waiting_after=last.n)
             return None
         run_id = chore_runs.insert_chore_run(
             conn,
@@ -406,6 +459,7 @@ def settle(
             version=version,
             ended_at=now,
             said=_said(outcome, taken),
+            decision_json=taken.decision.model_dump_json() if taken and taken.decision else None,
             held_against=_held_against(found, standing, taken),
         ).where("id = ?", round_id).run(conn)
         said = f"canopy refused the round's result: {refused}" if refused is not None else note
@@ -617,6 +671,7 @@ def _stand(conn: sqlite3.Connection, found: records.ExplorationRound, outcome: R
                 exploration_id,
                 ExplorationStatus.STUCK,
                 f"round {found.n} asks you a question",
+                waiting_after=found.n,
             )
             return
         stuck = _flat(conn, exploration) or (_flip_flop(conn, exploration_id) if adopted else None)

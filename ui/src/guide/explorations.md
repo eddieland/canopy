@@ -86,9 +86,14 @@ the brief has a version you haven't read. Where one stands is one of five words:
 
 Top to bottom, the page is the order you'd want on a Monday morning.
 
-**The question**, in your words, with the stopping rule if you gave one. The line under the title says where it
-stands, what it has used, and how often a round is due. Why it stands so sits under the question, on a line of its
-own, in canopy's words.
+**Waiting for your answer** comes first when an exploration needs your help. A round can ask for a fact missing
+from your files. If a round found nothing new and the next would get the same material, canopy asks what to
+change before spending that round. You'll see the whole question, why it matters and what each likely answer
+would change. Older questions may lack that explanation. Answer in your own words under **Advice** or run
+`canopy reply exploration:1 "Use the runbooks alone."`. You can leave it waiting. Reading costs no rounds.
+
+**The question** is yours, with the stopping rule if you gave one. The line under the title says where it
+stands, what it has used, and how often a round is due. If it stopped for another reason, canopy says why here.
 
 **New since you last read** appears only when something is. It lists what the brief changed since the version you
 last read: a new leading idea, a change of confidence, candidates added or ruled out, evidence added, questions opened
@@ -115,8 +120,8 @@ finishes.
 
 **Rounds** lists each round, newest first: how it ended, the step it chose and why, and what it says it did. A
 *refused* round is one whose revision broke a rule: the brief stayed as it was, and the row says which rule in
-canopy's words. A round that asked you something, or said it was done, shows its question or its conclusion under
-that, labelled as the round's: those words are a model's, not canopy's.
+canopy's words. When a question leaves the top of the page, you can still read it here with the round that asked
+it. A round that said it was done shows its conclusion here too. Both are the model's words.
 
 **Show files** lists what that round received, what it said it used, what waited and what was too large. Entries
 skipped during copying count by reason where known. A skipped directory counts once. The shell gives a short list

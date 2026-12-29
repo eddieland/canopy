@@ -71,8 +71,13 @@ def opened(
 
 def legacy_open(conn: sqlite3.Connection, source: explorations.Source) -> records.Exploration:
     """An opening as recorded before migration 0067."""
-    [before] = records.insert(
-        records.Exploration,
+    before = records.Exploration(
+        id=1,
+        until=None,
+        max_cost_usd=None,
+        status_reason=None,
+        seen_version=0,
+        seen_at=None,
         question=QUESTION,
         sources_json=json.dumps([{"name": source.name, "path": source.path}]),
         every_minutes=1440,
@@ -81,7 +86,18 @@ def legacy_open(conn: sqlite3.Connection, source: explorations.Source) -> record
         status_at=db.now(),
         channel="cli",
         opened_at=db.now(),
-    ).returned(conn)
+    )
+    records.insert(
+        records.Exploration,
+        question=before.question,
+        sources_json=before.sources_json,
+        every_minutes=before.every_minutes,
+        max_rounds=before.max_rounds,
+        status=before.status,
+        status_at=before.status_at,
+        channel=before.channel,
+        opened_at=before.opened_at,
+    ).run(conn)
     return before
 
 
@@ -300,6 +316,19 @@ def standing(
         prune=prune,
         ruled_out=ruled_out,
     )
+
+
+def decision(
+    *,
+    why: str = "The logs describe different clusters.",
+    answer: str = "North",
+    effect: str = "Check the cache.",
+) -> dict[str, object]:
+    """What would change with the answer to a round's question."""
+    return {
+        "why": why,
+        "options": [{"answer": answer, "effect": effect}, {"answer": "South", "effect": "Check the disk."}],
+    }
 
 
 def report(status: str, **fields: object) -> Report:

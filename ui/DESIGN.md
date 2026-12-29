@@ -802,6 +802,9 @@ reader, so no table repeats them.
 - **An exploration** (`/tasks/explorations/$id`, `ExplorationRounds`) opens a round's files in place, grouped by
   source. Each group counts the files reported as used, given, waiting and too large. Paths wrap in monospace.
   A missing list says `not recorded`, distinct from a count of zero. Opening it leaves the brief's read mark alone.
+  **Waiting for your answer** leads the page while a question waits. Name who asks, the round or canopy itself.
+  Show the whole question, why it matters and each possible answer beside its consequence, stacked on a phone.
+  The examples are text. When a round's question leaves the top of the page, the round keeps it in its history.
 - **Source decisions** (`ExplorationSources`) bring the Sources panel above the brief while decisions wait. The
   count uses `status-blocked`. Each row shows its state, kind, name, full path or address, proposer and reason.
   A page names its host. `Preview file` shows the size and first lines in place. Each proposal has its own

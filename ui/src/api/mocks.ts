@@ -1266,6 +1266,7 @@ export const mockExploration: ExplorationDetail = {
     until: 'Done when one cause explains most of the drop.',
     cadence: '1d',
     status_reason: null,
+    waiting: null,
     sources: [
         {
             name: 'notes',
@@ -1352,6 +1353,7 @@ export const mockExploration: ExplorationDetail = {
             step_why: 'Payment explains both devices.',
             summary: 'The leading idea is now the retries the new gateway client does not make.',
             said: null,
+            decision: null,
             refused_reason: null,
             version: 2,
             started_at: '2026-10-06T12:00:00Z',
@@ -1366,6 +1368,7 @@ export const mockExploration: ExplorationDetail = {
             step_why: 'The brief repeats itself.',
             summary: 'Rewrote the candidates more briefly.',
             said: null,
+            decision: null,
             refused_reason: 'the brief drops the candidate `slow-bundle`',
             version: null,
             started_at: '2026-09-27T12:00:00Z',
@@ -1380,6 +1383,7 @@ export const mockExploration: ExplorationDetail = {
             step_why: 'Nothing is read yet.',
             summary: 'Read the weekly funnel notes.',
             said: null,
+            decision: null,
             refused_reason: null,
             version: 1,
             started_at: '2026-09-17T12:30:00Z',

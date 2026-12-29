@@ -12,6 +12,7 @@ import {
     ExplorationAdvicePanel,
     ExplorationNews,
     ExplorationOpening,
+    ExplorationQuestionPanel,
     ExplorationReason,
     ExplorationRounds,
     ExplorationSources,
@@ -128,6 +129,78 @@ describe('ExplorationNews', () => {
         show(<ExplorationNews detail={detail()} />)
         fireEvent.click(screen.getByRole('button', { name: 'Mark as read' }))
         expect((await screen.findByRole('alert')).textContent).toContain('inside_run')
+    })
+})
+
+describe('ExplorationQuestionPanel', () => {
+    const question = `Did the test include ${'x'.repeat(200)} <b>at checkout</b>?`
+    const decision = {
+        why: 'Only that case can explain the drop in <b>both</b> regions.',
+        options: [
+            { answer: 'Both regions.', effect: 'Compare the two sets of declines.' },
+            { answer: 'Only <i>one</i>.', effect: 'Check whether the other region used <old>.' },
+        ],
+    }
+
+    it('shows the entire question once with its reason and consequences, all as text', () => {
+        const [newest] = mockExploration.rounds
+        if (newest === undefined) {
+            throw new Error('no mock rounds')
+        }
+        const waiting = { round: newest.n, question, decision }
+        show(
+            <>
+                <ExplorationQuestionPanel waiting={waiting} />
+                <ExplorationReason detail={detail({ waiting, status_reason: 'round 3 asks you a question' })} />
+                <ExplorationRounds
+                    exploration={1}
+                    rounds={[{ ...newest, outcome: 'stuck', version: null, said: question, decision }]}
+                    waitingRound={waiting.round}
+                />
+            </>,
+        )
+        const panel = within(screen.getByRole('region', { name: 'Waiting for your answer' }))
+        expect(panel.getByText('Round 3 asks')).toBeTruthy()
+        expect(panel.getByText(question)).toBeTruthy()
+        expect(panel.getByText(decision.why)).toBeTruthy()
+        for (const option of decision.options) {
+            expect(panel.getByText(option.answer)).toBeTruthy()
+            expect(panel.getByText(option.effect)).toBeTruthy()
+        }
+        expect(screen.queryByTestId('exploration-reason')).toBeNull()
+        expect(screen.getByTestId('round-3').textContent).not.toContain(question)
+        expect(screen.getByTestId('round-3').textContent).not.toContain(decision.why)
+    })
+
+    it('keeps a past question with the decision in the round that asked it', () => {
+        const [newest] = mockExploration.rounds
+        if (newest === undefined) {
+            throw new Error('no mock rounds')
+        }
+        show(
+            <ExplorationRounds
+                exploration={1}
+                rounds={[{ ...newest, outcome: 'stuck', version: null, said: question, decision }]}
+            />,
+        )
+        const round = within(screen.getByTestId('round-3'))
+        expect(round.getByText(question)).toBeTruthy()
+        expect(round.getByText(decision.why)).toBeTruthy()
+        expect(round.getByText('Compare the two sets of declines.')).toBeTruthy()
+    })
+
+    it('credits canopy with a question asked before another round could start', () => {
+        const ask = 'What new fact or change of scope would help?'
+        show(<ExplorationQuestionPanel waiting={{ round: null, question: ask, decision }} />)
+        expect(screen.getByText('canopy asks')).toBeTruthy()
+        expect(screen.getByText(ask)).toBeTruthy()
+    })
+
+    it('still shows questions written before rounds explained their decision', () => {
+        show(<ExplorationQuestionPanel waiting={{ round: 2, question, decision: null }} />)
+        expect(screen.getByText('Round 2 asks')).toBeTruthy()
+        expect(screen.getByText(question)).toBeTruthy()
+        expect(screen.queryByRole('heading', { name: 'Why it matters' })).toBeNull()
     })
 })
 

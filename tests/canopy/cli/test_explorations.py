@@ -5,6 +5,7 @@ age, two hours pass first, so every age it reads is `2h` however long the test t
 """
 
 import io
+import json
 import sys
 from collections.abc import Iterable
 from pathlib import Path
@@ -27,6 +28,7 @@ from tests.canopy.exploration_helpers import (
     brief,
     candidate,
     dead_end,
+    decision,
 )
 from tests.canopy.helpers import in_run, present
 from tests.canopy.scenario_helpers import Scenario
@@ -652,6 +654,24 @@ def test_what_a_stuck_round_asks_is_shown_on_the_round_as_the_rounds_words(scena
     assert "    the round asks: Which cluster? [2J exploration:1: done\n" in shown
     a_round(scenario.conn, 1, outcome=RoundOutcome.DONE, said="It is the cache.")
     assert "    the round concludes: It is the cache.\n" in scenario.operator("show", REF).out
+
+
+def test_show_keeps_the_entire_question_and_its_options_once(scenario: Scenario, notes: Path) -> None:
+    open_one(scenario, notes)
+    question = "Which cluster? " + "q" * 500
+    why, answer, effect = "w" * 400, "a" * 200, "e" * 400
+    asked = a_round(scenario.conn, 1, outcome=RoundOutcome.STUCK, said=question)
+    details = json.dumps(decision(why=why, answer=answer, effect=effect))
+    records.update(records.ExplorationRound).set(decision_json=details).where("id = ?", asked.id).run(scenario.conn)
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, "round 1 asks you a question", waiting_after=1)
+    showing = scenario.operator("show", REF).out
+    assert showing.index("Round 1 asks:") < showing.index("Sources (1)")
+    assert "canopy reply exploration:1 TEXT" in showing
+    scenario.operator("reply", REF, "South")
+    history = scenario.operator("show", REF).out
+    assert "Round 1 asks:" not in history
+    for field in (question, why, answer, effect, "Check the disk."):
+        assert showing.count(field) == history.count(field) == 1
 
 
 def test_operator_can_propose_pages_at_opening_and_later(scenario: Scenario) -> None:

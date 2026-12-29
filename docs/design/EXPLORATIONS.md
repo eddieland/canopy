@@ -142,6 +142,12 @@ that found nothing new, and how many were which when both. So a broken setup is 
 is **stuck** when it cannot go on without the operator: a round said so, with its question; no source could be read;
 or a rule above stopped it.
 
+A round that needs the operator asks one question, says why it matters, and gives two to four likely answers
+with what each would change. The page and `canopy show exploration:N` show it whole, once, above the history
+while it waits. Older questions keep their place on their rounds. All of this is model text, separate from
+canopy's reason and absent from attention items. When canopy itself stops a repeat before another round can
+ask, it asks for new information or a narrower question in its own words. Neither case calls another agent.
+
 ### Advice and edits
 
 Advice is a reply to the exploration (§22). It makes the next round due at once within the same budget.

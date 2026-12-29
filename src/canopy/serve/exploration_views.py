@@ -18,6 +18,7 @@ from canopy.core import (
     exploration_brief,
     exploration_budget,
     exploration_items,
+    exploration_rounds,
     exploration_versions,
     explorations,
     records,
@@ -27,10 +28,13 @@ from canopy.serve.schema.exploration import (
     ExplorationAdvice,
     ExplorationAnswer,
     ExplorationBrief,
+    ExplorationDecision,
     ExplorationDetail,
     ExplorationDigest,
     ExplorationDraft,
     ExplorationList,
+    ExplorationOption,
+    ExplorationQuestion,
     ExplorationRound,
     ExplorationSource,
     ExplorationSummary,
@@ -44,6 +48,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from canopy.core.context import Context
+    from canopy.core.exploration_result import Decision
 
 
 def explorations_list(ctx: Context) -> ExplorationList:
@@ -83,7 +88,15 @@ def exploration_detail(ctx: Context, exploration_id: int, now: datetime) -> Expl
             until=scope.until,
             missing=scope.missing,
         )
+    waiting = exploration_rounds.waiting_question(found, latest)
     return ExplorationDetail(
+        waiting=ExplorationQuestion(
+            round=waiting.round,
+            question=_flat(waiting.question),
+            decision=_decision(waiting.decision),
+        )
+        if waiting
+        else None,
         draft=draft,
         exploration=_summary(ctx.conn, found),
         question=lines(found.question),
@@ -183,6 +196,15 @@ def _version(row: records.ExplorationBrief, numbers: Mapping[int, int]) -> Explo
     )
 
 
+def _decision(decision: Decision | None) -> ExplorationDecision | None:
+    if decision is None:
+        return None
+    return ExplorationDecision(
+        why=_flat(decision.why),
+        options=[ExplorationOption(answer=_flat(o.answer), effect=_flat(o.effect)) for o in decision.options],
+    )
+
+
 def _round(row: records.ExplorationRound, cost: float | None) -> ExplorationRound:
     return ExplorationRound(
         n=row.n,
@@ -191,6 +213,7 @@ def _round(row: records.ExplorationRound, cost: float | None) -> ExplorationRoun
         step_why=_flat(row.step_why) if row.step_why else None,
         summary=lines(row.summary) if row.summary else None,
         said=_flat(row.said or "") or None,
+        decision=_decision(exploration_rounds.decision_of(row)),
         refused_reason=_flat(row.refused_reason) if row.refused_reason else None,
         version=row.version,
         started_at=db.parse_time(row.started_at),

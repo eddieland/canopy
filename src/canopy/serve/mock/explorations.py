@@ -277,6 +277,7 @@ class _Round:
     refused: str | None = None
     #: What it asked the operator, ending stuck, or concluded, ending done; None for any other round.
     said: str | None = None
+    decision: exploration_result.Decision | None = None
     #: The advice it answered, by its place in the exploration's advice, and each answer.
     answers: Mapping[int, str] | None = None
     held: str | None = None
@@ -438,6 +439,20 @@ _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
                 "The query plans could not be read, and the runbooks hold nothing new.",
                 said="The query plans are not at the path you named for `dumps`. Where are they, or should I go on "
                 "from the runbooks alone?",
+                decision=exploration_result.Decision(
+                    why="The runbooks show when the export slows down. Only a plan can show whether the audit "
+                    "join scans the whole table.",
+                    options=(
+                        exploration_result.Option(
+                            answer="I can supply the plans.",
+                            effect="I can check the join before recommending an index.",
+                        ),
+                        exploration_result.Option(
+                            answer="Use the runbooks alone.",
+                            effect="I can rank the likely causes and leave the join unconfirmed.",
+                        ),
+                    ),
+                ),
             ),
         ),
         seen_version=1,
@@ -575,6 +590,7 @@ def _seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], e
         max_cost_usd=None,
         status=e.status,
         status_reason=e.reason,
+        waiting_after=len(e.rounds) if e.status is ExplorationStatus.STUCK else None,
         status_at=at(last if e.status is not ExplorationStatus.OPEN else e.opened),
         channel="cli",
         opened_at=at(e.opened),
@@ -809,6 +825,7 @@ def _round(
         summary=entry.summary,
         refused_reason=entry.refused,
         said=entry.said,
+        decision_json=entry.decision.model_dump_json() if entry.decision else None,
         version=version,
         started_at=at(entry.started),
         ended_at=at(entry.started + 15),

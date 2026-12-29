@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 
     from canopy.core import records
     from canopy.core.context import Context
+    from canopy.core.exploration_result import Decision
 
 #: How much of an exploration's question `canopy exploration list` shows on its line.
 LIST_TEXT: Final = 80
@@ -388,6 +389,7 @@ def show(ctx: Context, exploration_id: int) -> None:
     with db.read_snapshot(ctx.conn):
         found = explorations.get(ctx.conn, exploration_id)
         changes = explorations.changes(exploration_id).all(ctx.conn)
+        rounds = explorations.rounds_of(ctx.conn, exploration_id)
     if found is None:
         raise CliError(f"canopy has no {_ref(exploration_id)}")
     click.echo(f"{_ref(found.id)}: {found.status}, opened {age(found.opened_at)} ago via {found.channel}")
@@ -400,18 +402,18 @@ def show(ctx: Context, exploration_id: int) -> None:
     read = f"you have read version {found.seen_version}" if found.seen_version else "you have read none"
     click.echo(f"  brief at version {version}; {read}" if version else "  no brief yet")
     _show_wording(found, changes)
-    digest = exploration_versions.digest(ctx.conn, found.id)
-    if digest.version > digest.since and digest.lines:
-        click.echo(f"\nNew since you last read (version {digest.since} -> {digest.version}):")
-        for line in digest.lines:
-            # Titles in a line are the brief's, a model's text.
-            click.echo(f"  {one_line(line)}")
+    waiting = exploration_rounds.waiting_question(found, rounds[-1] if rounds else None)
+    if waiting is not None:
+        who = f"Round {waiting.round}" if waiting.round is not None else "canopy"
+        click.echo(f"\n{who} asks: {_whole(waiting.question)}")
+        _show_decision(waiting.decision)
+        click.echo(f"  Reply with `canopy reply {_ref(found.id)} TEXT`.")
+    _show_digest(ctx, found)
     if wait := explorations.waiting(ctx.conn, found.id):
         click.echo(f"  {wait} in the web UI")
     _show_draft(ctx, found)
     sources = explorations.resources(ctx.conn, found.id)
     click.echo(f"\nSources ({len(sources)}):")
-    rounds = explorations.rounds_of(ctx.conn, found.id)
     summaries = exploration_age.summaries(ctx.conn, found.id, rounds[-1] if rounds else None, db.parse_time(db.now()))
     for source in sources:
         note = f"  {summaries[source.name]}" if source.name in summaries else ""
@@ -420,7 +422,7 @@ def show(ctx: Context, exploration_id: int) -> None:
             click.echo(f"    {source.fetch_note}  {source.fetched_at or 'never fetched'}  {source.sha256 or ''}")
     click.echo(f"\nRounds ({len(rounds)}):")
     for entry in rounds:
-        _show_round(entry)
+        _show_round(entry, shown=waiting is not None and waiting.round == entry.n)
     if not rounds:
         click.echo("  none yet")
     else:
@@ -618,8 +620,29 @@ def _show_files(files: exploration_files.SourceFiles, *, all_files: bool) -> Non
             click.echo(f"    … {len(paths) - len(shown)} more (--all)")
 
 
-def _show_round(entry: records.ExplorationRound) -> None:
-    # What a round reported is its agent's text, written after reading sources no one vetted: each on one line, cut.
+def _show_digest(ctx: Context, found: records.Exploration) -> None:
+    digest = exploration_versions.digest(ctx.conn, found.id)
+    if digest.version > digest.since and digest.lines:
+        click.echo(f"\nNew since you last read (version {digest.since} -> {digest.version}):")
+        for line in digest.lines:
+            # Titles in a line are the brief's, a model's text.
+            click.echo(f"  {one_line(line)}")
+
+
+def _whole(text: str) -> str:
+    """Return model text on one printable line, without cutting off part of a question or an option."""
+    return " ".join(printable(text).split())
+
+
+def _show_decision(decision: Decision | None) -> None:
+    if decision is not None:
+        click.echo(f"    Why it matters: {_whole(decision.why)}")
+        for option in decision.options:
+            click.echo(f"    - {_whole(option.answer)}  →  {_whole(option.effect)}")
+
+
+def _show_round(entry: records.ExplorationRound, *, shown: bool) -> None:
+    # The active question appears once, above the history.
     when = f"ended {age(entry.ended_at)} ago" if entry.ended_at else f"started {age(entry.started_at)} ago"
     made = f"  made version {entry.version}" if entry.version is not None else ""
     click.echo(f"  round {entry.n}  {entry.outcome or 'running'}  {when}{made}")
@@ -628,10 +651,14 @@ def _show_round(entry: records.ExplorationRound) -> None:
         click.echo(f"    step {one_line(entry.step_kind)}{why}")
     if entry.summary:
         click.echo(f"    {one_line(entry.summary)}")
-    if entry.said:
+    if entry.said and not shown:
         # The round's words, marked as its own: where the exploration stands, above, is told in canopy's.
         asks = entry.outcome is RoundOutcome.STUCK
-        click.echo(f"    {'the round asks' if asks else 'the round concludes'}: {one_line(entry.said)}")
+        if asks:
+            click.echo(f"    the round asks: {_whole(entry.said)}")
+            _show_decision(exploration_rounds.decision_of(entry))
+        else:
+            click.echo(f"    the round concludes: {one_line(entry.said)}")
     if entry.refused_reason:
         click.echo(f"    refused: {one_line(entry.refused_reason)}")
 

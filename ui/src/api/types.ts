@@ -475,6 +475,10 @@ export type ExplorationSummary = Schemas['ExplorationSummary']
 export type ExplorationStanding = ExplorationSummary['standing']
 /** One exploration, as `canopy show exploration:N` prints it, with its brief, its versions, and its rounds. */
 export type ExplorationDetail = Schemas['ExplorationDetail']
+/** What a round, or canopy itself, needs to ask the operator before work continues. */
+export type ExplorationQuestion = Schemas['ExplorationQuestion']
+/** Why a question matters and what each likely answer would change. */
+export type ExplorationDecision = Schemas['ExplorationDecision']
 /** One version of an exploration's brief, as canopy renders it: a model's text, untrusted. */
 export type ExplorationBrief = Schemas['ExplorationBrief']
 /** A version of an exploration's brief in its history, without its text. */

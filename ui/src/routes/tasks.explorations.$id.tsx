@@ -9,6 +9,7 @@ import {
     ExplorationAdvicePanel,
     ExplorationBriefPanel,
     ExplorationNews,
+    ExplorationQuestionPanel,
     ExplorationReason,
     DraftPanel,
     ExplorationRounds,
@@ -21,14 +22,13 @@ import { RUN_TEXT } from '@/lib/run-state'
 
 // What every exploration's page shows, on its title's hover.
 const HELP =
-    'An exploration you opened: your question, what its brief changed since you last read it, the brief, your ' +
-    'advice with each answer, its rounds, and its sources.'
+    'See what the exploration needs from you, your original question, the brief and what changed since you ' +
+    'last read it, your advice with each answer, the rounds and their sources.'
 
 /**
- * One exploration (DESIGN §47), top to bottom: where it stands and what it used of its budget; the question, and why
- * it stands so, on a line of its own, since a round may have written it; what is new since the operator last read its
- * brief, with Mark as read; the brief, and its earlier versions folded beneath; the operator's advice, each with its
- * answer, the form that adds advice, and Stop; its rounds; and its sources.
+ * One exploration (DESIGN §47). A question for the operator comes first, ahead of the original question and the
+ * brief. The page also shows what changed since the operator read it, the operator's advice and the answers to it,
+ * the exploration's rounds and its sources.
  */
 export const Route = createFileRoute('/tasks/explorations/$id')({
     component: ExplorationPage,
@@ -85,6 +85,7 @@ function Exploration({ detail }: { detail: ExplorationDetail }) {
                 <Age at={exploration.opened_at} variant="ago" />
             </PageHeader>
             <div className="flex stagger flex-col gap-6">
+                {detail.waiting !== null && <ExplorationQuestionPanel waiting={detail.waiting} />}
                 <Panel data-testid="exploration-question">
                     <PanelHeader label="Question" />
                     <div className="flex flex-col gap-2 p-3 text-sm">
@@ -112,7 +113,11 @@ function Exploration({ detail }: { detail: ExplorationDetail }) {
                 <ExplorationNews detail={detail} />
                 <ExplorationBriefPanel detail={detail} />
                 <ExplorationAdvicePanel detail={detail} enabled={enabled} />
-                <ExplorationRounds exploration={exploration.id} rounds={detail.rounds} />
+                <ExplorationRounds
+                    exploration={exploration.id}
+                    rounds={detail.rounds}
+                    waitingRound={detail.waiting?.round ?? null}
+                />
                 {exploration.waiting === null && sources}
             </div>
         </>

@@ -65,7 +65,7 @@ MAX_STANDING_BYTES: Final = 16 * 1024 * 1024
 
 #: The model's text of a few sentences: trimmed, and cut to its bound.
 Summary = Annotated[StrictStr, AfterValidator(str.strip), bounded(MAX_SUMMARY)]
-Question = Annotated[StrictStr, AfterValidator(str.strip), bounded(MAX_QUESTION)]
+Question = Annotated[StrictStr, one_line, Field(max_length=MAX_QUESTION)]
 Conclusion = Annotated[StrictStr, AfterValidator(str.strip), bounded(MAX_CONCLUSION)]
 
 
@@ -161,6 +161,34 @@ class ScopeDraft(BaseModel):
     )
 
 
+class Option(BaseModel):
+    """One likely answer from the operator and what would follow from it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, defer_build=True)
+
+    answer: Annotated[StrictStr, one_line, FILLED, Field(max_length=200)] = Field(
+        description="One plausible answer the operator might give.",
+    )
+    effect: Annotated[StrictStr, one_line, FILLED, Field(max_length=400)] = Field(
+        description="What this answer would change in your next step or conclusion.",
+    )
+
+
+class Decision(BaseModel):
+    """What a stuck round needs the operator to decide. The possibilities confer no authority."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, defer_build=True)
+
+    why: Annotated[StrictStr, one_line, FILLED, Field(max_length=400)] = Field(
+        description="What the sources cannot settle and why this matters to the question.",
+    )
+    options: tuple[Option, ...] = Field(
+        min_length=2,
+        max_length=4,
+        description="Distinct likely answers and their consequences.",
+    )
+
+
 class Report(BaseModel):
     """What a round's agent reports with its `result` call (DESIGN §47), and what the harness reads of it after."""
 
@@ -214,6 +242,10 @@ class Report(BaseModel):
         default=None,
         description="Only with `stuck`: what you need from the operator to go on, in at most "
         f"{MAX_QUESTION} characters.",
+    )
+    decision: Decision | None = Field(
+        default=None,
+        description="Required with `stuck` only. Explain your question and how the answers differ.",
     )
     conclusion: Conclusion | None = Field(
         default=None,
@@ -347,6 +379,7 @@ def refusal(report: Report, standing: Standing) -> str | None:
         or _reads_refusal(report, standing)
         or _answers_refusal(report, standing)
         or _scope_refusal(report, standing)
+        or _question_refusal(report)
         or _status_refusal(report, standing)
         or _refutation_refusal(report, standing)
         or _brief_refusal(report, standing)
@@ -453,6 +486,11 @@ def _texts(report: Report) -> Iterator[tuple[str, str]]:
     for i, answer in enumerate(report.answers):
         yield f"answers[{i}].answer", answer.answer
     yield "question", report.question or ""
+    if report.decision is not None:
+        yield "decision.why", report.decision.why
+        for i, option in enumerate(report.decision.options):
+            yield f"decision.options[{i}].answer", option.answer
+            yield f"decision.options[{i}].effect", option.effect
     yield "conclusion", report.conclusion or ""
 
 
@@ -496,6 +534,22 @@ def _scope_refusal(report: Report, standing: Standing) -> str | None:
     return None
 
 
+def _question_refusal(report: Report) -> str | None:
+    if report.status != "stuck":
+        extra = report.question is not None or report.decision is not None
+        return "only `stuck` carries a `question` or a `decision`" if extra else None
+    if not report.question:
+        return "`stuck` asks the operator in `question` what you need to go on"
+    if report.decision is None:
+        return "`stuck` needs `decision` with why the question matters and what each answer would change"
+    options = report.decision.options
+    if len({o.answer.casefold() for o in options}) != len(options):
+        return "give distinct answers in `decision.options`"
+    if len({o.effect.casefold() for o in options}) != len(options):
+        return "show how each answer changes the outcome in `decision.options`"
+    return None
+
+
 def _status_refusal(report: Report, standing: Standing) -> str | None:
     match report.status:
         case "revised":
@@ -505,7 +559,7 @@ def _status_refusal(report: Report, standing: Standing) -> str | None:
                 return None
             return "`unchanged` carries no brief that differs from the last: report `revised`, or leave `brief` out"
         case "stuck":
-            return None if report.question else "`stuck` asks the operator in `question` what you need to go on"
+            return None
         case "done":
             return _done_refusal(report, standing)
         case "failed":

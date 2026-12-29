@@ -104,6 +104,12 @@ def test_each_standing_says_why_and_a_new_one_has_no_brief(backend: Backend) -> 
     assert stuck["status_reason"] == "round 4 asks you a question"
     asked = stuck["rounds"][0]
     assert (asked["n"], asked["outcome"]) == (4, "stuck")
+    assert stuck["waiting"] == {"round": 4, "question": asked["said"], "decision": asked["decision"]}
+    assert asked["decision"]["why"].endswith("scans the whole table.")
+    assert asked["decision"]["options"][1] == {
+        "answer": "Use the runbooks alone.",
+        "effect": "I can rank the likely causes and leave the join unconfirmed.",
+    }
     assert asked["said"].startswith("The query plans are not at the path you named")
     assert [r["said"] for r in stuck["rounds"][1:]] == [None, None, None]
     assert stuck["sources"][1]["problem"] == "nothing is at the path"

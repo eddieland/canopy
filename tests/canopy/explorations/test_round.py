@@ -38,6 +38,7 @@ from tests.canopy.exploration_helpers import (
     brief,
     candidate,
     dead_end,
+    decision,
     evidence,
     opened,
     question,
@@ -194,12 +195,21 @@ def test_done_and_stuck_end_the_rounds_with_the_rounds_own_word(
     assert ended.said == "It is the cache."
     assert start.due(ctx.conn) == []
     other = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES))
-    asked = run_round(ctx, other.id, report("stuck", question="Which cluster do the builds run on?"))
+    asked = run_round(
+        ctx,
+        other.id,
+        report("stuck", decision=decision(), question="Which cluster do the builds run on?"),
+    )
     now = standing_now(ctx, other.id)
     assert (now.status, now.status_reason) == (ExplorationStatus.STUCK, "round 1 asks you a question")
     assert asked.said == "Which cluster do the builds run on?"
     kept = present(chore_runs.get_chore_run(ctx.conn, asked.run_id)).result_json or ""
     assert "Which cluster" not in kept
+    assert "different clusters" not in kept
+    waiting = present(exploration_rounds.waiting_question(now, asked))
+    assert waiting.round == asked.n
+    assert present(waiting.decision).model_dump(mode="json") == decision()
+    assert start.due(ctx.conn, datetime.now(UTC) + timedelta(days=60)) == []
 
 
 @pytest.mark.parametrize("outcome", ["done", "stuck"])
@@ -223,7 +233,7 @@ def test_an_edit_during_a_round_takes_effect_next_round(scenario: Scenario, tmp_
     sent = (
         report("done", rule_met=True, conclusion="It is the cache.", brief=cache(), reads=reads("a.md"))
         if outcome == "done"
-        else report("stuck", question="Which cluster?", brief=cache(), reads=reads("a.md"))
+        else report("stuck", decision=decision(), question="Which cluster?", brief=cache(), reads=reads("a.md"))
     )
     with round_reports(sent):
         assert main(["_explore", str(running.round.id)], runner=InlineRunner()) == 0
@@ -339,6 +349,9 @@ def test_no_more_spend_on_the_same_round(scenario: Scenario, tmp_path: Path) -> 
             with round_reports(sent, step_cost="0.125"):
                 assert main(["_explore", str(ready.round.id)], runner=InlineRunner()) == 0
     assert standing_now(ctx, 1).status is ExplorationStatus.STUCK
+    shown = scenario.operator("show", "exploration:1").out
+    assert shown.count("What new fact or change of scope would help?") == 1
+    assert "Leave this unanswered" in shown
     # Before the guard, the same replay spent four rounds at $0.25 each, $1.00 in all.
     assert exploration_budget.spent(ctx.conn, 1) == exploration_budget.Spent(rounds=2, priced=2, cost_usd=0.50)
     assert chore_runs.get_chore_run(ctx.conn, 3) is None

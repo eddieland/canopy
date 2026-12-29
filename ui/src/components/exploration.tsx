@@ -15,7 +15,9 @@ import { explorationBriefQuery, explorationFilesQuery } from '@/api/queries'
 import type {
     ExplorationAdvice,
     ExplorationBrief,
+    ExplorationDecision,
     ExplorationDetail,
+    ExplorationQuestion,
     ExplorationRound,
     ExplorationSource,
     ExplorationVersion,
@@ -24,6 +26,7 @@ import { Age } from '@/components/age'
 import { Code } from '@/components/code'
 import { Disclosure } from '@/components/disclosure'
 import { Textarea } from '@/components/input'
+import { LinkedText } from '@/components/linked-text'
 import { Notice } from '@/components/notice'
 import { Empty, Panel, PanelHeader, PanelLoading, PanelScroll } from '@/components/panel'
 import { PlanDocument } from '@/components/plan-editor'
@@ -107,14 +110,54 @@ export function ExplorationNews({ detail }: { detail: ExplorationDetail }) {
     )
 }
 
-/**
- * Why an exploration stands as it does, on a line of its own under its question, in canopy's words: what a stuck
- * round asks the operator, or a done one concludes, is that round's own and shown with it, in the rounds. Nothing
- * while it has no reason.
- */
+/** What needs an answer now, in full. Name who asks so the model's words stay distinct from canopy's. */
+export function ExplorationQuestionPanel({ waiting }: { waiting: ExplorationQuestion }) {
+    return (
+        <Panel aria-label="Waiting for your answer" className="border-status-blocked/40">
+            <PanelHeader label="Waiting for your answer">
+                <span className="readout text-xs text-status-blocked">
+                    {waiting.round === null ? 'canopy asks' : `Round ${String(waiting.round)} asks`}
+                </span>
+            </PanelHeader>
+            <div className="bg-status-blocked/8 p-3 text-sm">
+                <p className="max-w-3xl font-medium wrap-anywhere whitespace-pre-wrap">
+                    <LinkedText text={waiting.question} />
+                </p>
+                {waiting.decision !== null && <Decision decision={waiting.decision} />}
+            </div>
+        </Panel>
+    )
+}
+
+// Each possible answer stays beside its consequence, or above it on a narrow screen. Neither is a command.
+function Decision({ decision }: { decision: ExplorationDecision }) {
+    return (
+        <div className="mt-3 flex max-w-3xl flex-col gap-1 wrap-anywhere whitespace-pre-wrap">
+            <h3 className="panel-label">Why it matters</h3>
+            <p>
+                <LinkedText text={decision.why} />
+            </p>
+            <h3 className="mt-2 panel-label">What each answer would change</h3>
+            <dl className="divide-y">
+                {decision.options.map((option, index) => (
+                    <div key={index} className="grid gap-x-3 gap-y-1 py-2 first:pt-0 last:pb-0 @md:grid-cols-3">
+                        <dt className="font-medium">
+                            <LinkedText text={option.answer} />
+                        </dt>
+                        <dd className="@md:col-span-2">
+                            <LinkedText text={option.effect} />
+                        </dd>
+                    </div>
+                ))}
+            </dl>
+        </div>
+    )
+}
+
+/** Why an exploration stands as it does, unless the question at the top of the page already explains it. */
 export function ExplorationReason({ detail }: { detail: ExplorationDetail }) {
     const { standing } = detail.exploration
-    if (detail.status_reason === null) {
+    if (detail.status_reason === null || detail.waiting !== null) {
         return null
     }
     // One that waits on the operator wears the color of what is blocked: its reason is what they answer.
@@ -340,9 +383,17 @@ export function ExplorationActions({ detail }: { detail: ExplorationDetail }) {
 /**
  * An exploration's rounds, newest first: each one's number, how it ended, the step it chose and why, and what it says
  * it did, a model's words, as text; a refused one shows canopy's reason, and one that made a version of the brief
- * says which.
+ * says which. A round's question stays here except while the page leads with it.
  */
-export function ExplorationRounds({ exploration, rounds }: { exploration: number; rounds: ExplorationRound[] }) {
+export function ExplorationRounds({
+    exploration,
+    rounds,
+    waitingRound,
+}: {
+    exploration: number
+    rounds: ExplorationRound[]
+    waitingRound?: number | null
+}) {
     return (
         <Panel data-testid="exploration-rounds">
             <PanelHeader label="Rounds">
@@ -353,7 +404,12 @@ export function ExplorationRounds({ exploration, rounds }: { exploration: number
             ) : (
                 <ol className="flex flex-col divide-y">
                     {rounds.map((round) => (
-                        <Round key={round.n} exploration={exploration} round={round} />
+                        <Round
+                            key={round.n}
+                            exploration={exploration}
+                            round={round}
+                            asking={round.n === waitingRound}
+                        />
                     ))}
                 </ol>
             )}
@@ -371,7 +427,7 @@ const OUTCOME_TEXT: Record<NonNullable<ExplorationRound['outcome']>, string> = {
     failed: 'text-status-failed',
 }
 
-function Round({ exploration, round }: { exploration: number; round: ExplorationRound }) {
+function Round({ exploration, round, asking }: { exploration: number; round: ExplorationRound; asking: boolean }) {
     const [open, setOpen] = useState(false)
     return (
         <Collapsible asChild open={open} onOpenChange={setOpen}>
@@ -400,14 +456,16 @@ function Round({ exploration, round }: { exploration: number; round: Exploration
                     </p>
                 )}
                 {round.summary !== null && <p className="whitespace-pre-wrap">{round.summary}</p>}
-                {round.said !== null && (
-                    // The round's words, a model's: labelled as its own and shown as text, apart from canopy's.
-                    <p data-testid={`round-${String(round.n)}-said`}>
-                        <span className="text-xs text-muted-foreground">
-                            {round.outcome === 'stuck' ? 'The round asks: ' : 'The round concludes: '}
-                        </span>
-                        {round.said}
-                    </p>
+                {!asking && round.said !== null && (
+                    <div className="max-w-3xl">
+                        <p className="wrap-anywhere whitespace-pre-wrap" data-testid={`round-${String(round.n)}-said`}>
+                            <span className="text-xs text-muted-foreground">
+                                {round.outcome === 'stuck' ? 'The round asks: ' : 'The round concludes: '}
+                            </span>
+                            <LinkedText text={round.said} />
+                        </p>
+                        {round.decision !== null && <Decision decision={round.decision} />}
+                    </div>
                 )}
                 {round.refused_reason !== null && (
                     <p className="text-xs text-status-failed">canopy refused its revision: {round.refused_reason}</p>

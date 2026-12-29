@@ -38,6 +38,7 @@ from tests.canopy.exploration_helpers import (
     briefs,
     candidate,
     dead_end,
+    decision,
     evidence,
     reads,
     refutation,
@@ -109,6 +110,13 @@ def test_a_later_round_revises_answers_and_refutes() -> None:
         ),
         ({"answers": [{"advice": 1, "answer": "Did\u200b it."}]}, "answers[0].answer", HIDES),
         ({"question": "Which\u200b one?"}, "question", HIDES),
+        ({"decision": decision(why="x\u200by")}, "decision.why", HIDES),
+        ({"decision": decision(answer="x\u200by")}, "decision.options[0].answer", HIDES),
+        (
+            {"decision": decision(effect="sk-proj-abcdefghijklmnopqrstuv")},
+            "decision.options[0].effect",
+            LIKE_A_CREDENTIAL,
+        ),
         ({"conclusion": "It is a\u200b."}, "conclusion", HIDES),
     ],
 )
@@ -166,7 +174,7 @@ def test_every_piece_of_advice_that_waits_is_answered_and_nothing_else_is() -> N
 
 def test_a_round_that_is_stuck_answers_its_advice_and_one_that_failed_need_not() -> None:
     started = standing(advice=[12])
-    assert refusal(report("stuck", question="Which log?"), started) is not None
+    assert refusal(report("stuck", decision=decision(), question="Which log?"), started) is not None
     assert refusal(report("failed", summary="The source was empty."), started) is None
     # What a failed round does answer is still advice that waits.
     answered = report("failed", summary="Could not.", answers=[{"advice": 3, "answer": "Tried."}])
@@ -202,8 +210,8 @@ def test_a_status_carries_what_it_needs(told: Report, reason: str) -> None:
     [
         report("unchanged"),
         report("unchanged", brief=EMPTY),
-        report("stuck", question="Which of the two logs is the real one?"),
-        report("stuck", question="Which log?", brief=FIRST, reads=reads("notes/a.md")),
+        report("stuck", decision=decision(), question="Which of the two logs is the real one?"),
+        report("stuck", decision=decision(), question="Which log?", brief=FIRST, reads=reads("notes/a.md")),
         report("done", rule_met=True, conclusion="Nothing to find.", brief=brief("These sources hold nothing on it.")),
         report("done", rule_met=True, conclusion="It is a.", brief=FIRST, reads=reads("notes/a.md")),
         report("failed", summary="The source was empty."),
@@ -251,10 +259,11 @@ def test_a_failed_round_carries_no_brief() -> None:
     assert refusal(report("failed", summary="Gave up half way.", brief=FIRST), SECOND_ROUND) == no_brief
     assert refusal(report("failed", brief=FIRST), SECOND_ROUND) == no_brief
     # Any other status's brief is held to the brief's rules, its text among them.
-    assert refusal(report("stuck", question="Which log?", brief=broken, refutation=refutation("a")), SECOND_ROUND) == (
-        "the brief's `leading` is `nobody`, which is the key of none of its candidates"
-    )
-    assert refusal(report("stuck", question="Which log?", brief=hides), standing()) == (
+    assert refusal(
+        report("stuck", decision=decision(), question="Which log?", brief=broken, refutation=refutation("a")),
+        SECOND_ROUND,
+    ) == ("the brief's `leading` is `nobody`, which is the key of none of its candidates")
+    assert refusal(report("stuck", decision=decision(), question="Which log?", brief=hides), standing()) == (
         "the brief's `thinking` cannot be kept: its text holds U+202E (RIGHT-TO-LEFT OVERRIDE), a character that "
         "hides text"
     )
@@ -271,10 +280,13 @@ def test_the_idea_that_led_is_put_to_a_refutation() -> None:
     )
     assert refusal(revised(SURER, refutation=refutation("a", "weakened")), SECOND_ROUND) is None
     assert refusal(report("unchanged", refutation=refutation("a")), SECOND_ROUND) is None
-    assert refusal(report("stuck", question="Which log?"), SECOND_ROUND) is None
+    assert refusal(report("stuck", decision=decision(), question="Which log?"), SECOND_ROUND) is None
     # A stuck round that revises the brief owes what any revision does, or it could swap the idea that leads untested.
-    assert refusal(report("stuck", question="Which log?", brief=SURER), SECOND_ROUND) == missing
-    assert refusal(report("stuck", question="Which log?", refutation=refutation("b")), SECOND_ROUND) is not None
+    assert refusal(report("stuck", decision=decision(), question="Which log?", brief=SURER), SECOND_ROUND) == missing
+    assert (
+        refusal(report("stuck", decision=decision(), question="Which log?", refutation=refutation("b")), SECOND_ROUND)
+        is not None
+    )
     assert refusal(report("failed", summary="Could not."), SECOND_ROUND) is None
     # With no idea leading, there is nothing to refute.
     assert refusal(report("unchanged"), standing(FIRST.model_copy(update={"leading": None}))) is None
@@ -287,7 +299,13 @@ def test_a_refuted_idea_no_longer_leads() -> None:
     )
     refuted = refutation("a", "refuted")
     assert refusal(revised(SURER, refutation=refuted), SECOND_ROUND) == still
-    assert refusal(report("stuck", question="Which log?", brief=SURER, refutation=refuted), SECOND_ROUND) == still
+    assert (
+        refusal(
+            report("stuck", decision=decision(), question="Which log?", brief=SURER, refutation=refuted),
+            SECOND_ROUND,
+        )
+        == still
+    )
     assert refusal(report("unchanged", refutation=refuted), SECOND_ROUND) == still
     assert refusal(report("unchanged", refutation=refuted), standing(FIRST)) == still
     concluded = report("done", rule_met=True, conclusion="It is a.", brief=SURER, refutation=refuted)
@@ -544,12 +562,41 @@ def test_a_report_out_of_shape_is_no_report_and_why_names_the_field(sent: dict[s
         CONTRACT.asked().input().model_validate(whole)
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        decision(why=" "),
+        decision(answer=""),
+        decision(effect=" "),
+        decision(answer="A" * 201),
+        decision(effect="A" * 401),
+        decision(why="A" * 401),
+        {"why": "Only one log.", "options": [{"answer": "Only.", "effect": "Done."}]},
+        {**decision(), "source": "/elsewhere"},
+    ],
+)
+def test_a_partial_or_oversized_decision_is_rejected_whole(bad: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        report("stuck", question="Which log?", decision=bad)
+
+
+def test_only_stuck_asks_and_gives_distinct_answers_with_consequences() -> None:
+    with pytest.raises(ValidationError):
+        report("stuck", question="q" * 601, decision=decision())
+    for status in ("revised", "unchanged", "failed", "done"):
+        assert refusal(report(status, decision=decision()), standing()) == (
+            "only `stuck` carries a `question` or a `decision`"
+        )
+    for bad in (None, decision(answer=" south "), decision(effect="Check the disk.")):
+        assert refusal(report("stuck", question="Which log?", decision=bad), standing()) is not None
+
+
 def test_a_reports_text_is_bounded() -> None:
     told = report(
         "done",
         summary="s" * 700,
         conclusion=" " + "c" * 1300,
-        question="q" * 700,
+        question="q" * 600,
         step={"kind": "read", "why": "two\nlines " + "w" * 300},
         reads=[{"source": SOURCE, "path": "log.txt", "gist": "g" * 250}],
         answers=[{"advice": 1, "answer": "a" * 700}],
@@ -622,7 +669,8 @@ def test_no_status_carries_evidence_of_a_file_nobody_read(drawn: Brief, status: 
         status,
         summary="Read.",
         step={"kind": "read", "why": "First."},
-        question="Which?",
+        question="Which?" if status == "stuck" else None,
+        decision=decision() if status == "stuck" else None,
         conclusion="It is.",
         rule_met=True,
         brief=drawn,

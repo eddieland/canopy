@@ -44,6 +44,8 @@ class Exploration(Row):
     seen_version: int
     #: When they last read it, or found there was none to read; None until they looked.
     seen_at: str | None
+    #: The round number whose question waits, or after which canopy stopped a repeat. None before migration 0072.
+    waiting_after: int | None = None
 
 
 @dataclass(frozen=True)
@@ -155,6 +157,8 @@ class ExplorationRound(Row):
     said: str | None = None
     #: Digest of the files given when the idea assigned in duties_json held. None without such a result.
     held_against: str | None = None
+    #: A stuck round's explanation and alternatives, if any, as exploration_result.Decision.
+    decision_json: str | None = None
 
 
 @dataclass(frozen=True)
