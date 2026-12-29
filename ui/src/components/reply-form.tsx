@@ -56,7 +56,7 @@ export type ReplyTarget =
     | { kind: 'ticket'; key: string; isPublic: boolean }
     | { kind: 'chore'; name: string; noted: boolean }
     | { kind: 'task'; id: number }
-    | { kind: 'exploration'; id: number; enabled: boolean }
+    | { kind: 'exploration'; id: number; enabled: boolean; answering?: boolean }
 
 /**
  * Answers a ticket, as `canopy reply` does, notes something to a chore, as `canopy reply chore:NAME` does, or gives a
@@ -179,8 +179,8 @@ export function ReplyForm({
     let label = chore ? 'Note' : 'Reply'
     let send = chore ? 'Add note' : 'Reply'
     if (target.kind === 'exploration') {
-        label = 'Advice'
-        send = 'Send advice'
+        label = target.answering ? 'Your answer' : 'Advice'
+        send = target.answering ? 'Send answer' : 'Send advice'
     }
     // What the form itself is called, whatever message it answers.
     const named = label
@@ -194,7 +194,9 @@ export function ReplyForm({
     } else if (target.kind === 'task') {
         placeholder = 'Its next run reads it as your next instruction, with the conversation so far.'
     } else if (target.kind === 'exploration') {
-        placeholder = 'Its next round reads it as your advice, and answers it. It opens a stuck or done one again.'
+        placeholder = target.answering
+            ? 'Answer in your own words. The next round counts against the same budget.'
+            : 'Its next round reads it as your advice, and answers it. It opens a stuck or done one again.'
     } else if (chore) {
         placeholder = 'Its next runs read it as an instruction, a later note winning, such as a finding to leave out.'
         if (!target.noted) {
@@ -272,7 +274,10 @@ export function ReplyForm({
                     />
                 )}
                 <Button
-                    className={cn(!near && running === undefined && 'ml-auto')}
+                    className={cn(
+                        !near && running === undefined && 'ml-auto',
+                        target.kind === 'exploration' && target.answering && 'min-h-11',
+                    )}
                     type="submit"
                     disabled={mutation.isPending || !body.trim()}
                     aria-keyshortcuts={sendKeys.shortcut}

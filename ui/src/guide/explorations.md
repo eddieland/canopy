@@ -89,8 +89,10 @@ Top to bottom, the page is the order you'd want on a Monday morning.
 **Waiting for your answer** comes first when an exploration needs your help. A round can ask for a fact missing
 from your files. If a round found nothing new and the next would get the same material, canopy asks what to
 change before spending that round. You'll see the whole question, why it matters and what each likely answer
-would change. Older questions may lack that explanation. Answer in your own words under **Advice** or run
-`canopy reply exploration:1 "Use the runbooks alone."`. You can leave it waiting. Reading costs no rounds.
+would change. Older questions may lack that explanation. Write your own reply under **Your answer** and use
+**Send answer**, or run `canopy reply exploration:1 "Use the runbooks alone."`. Your answer reaches the next
+round as advice, with the question for context. It makes that round due within the same budget. You can also
+leave it waiting. Reading costs no rounds.
 
 **The question** is yours, with the stopping rule if you gave one. The line under the title says where it
 stands, what it has used, and how often a round is due. If it stopped for another reason, canopy says why here.

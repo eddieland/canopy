@@ -10,6 +10,7 @@ import type { ExplorationDetail } from '@/api/types'
 import {
     ExplorationActions,
     ExplorationAdvicePanel,
+    ExplorationAnswerPanel,
     ExplorationNews,
     ExplorationOpening,
     ExplorationQuestionPanel,
@@ -170,6 +171,21 @@ describe('ExplorationQuestionPanel', () => {
         expect(screen.queryByTestId('exploration-reason')).toBeNull()
         expect(screen.getByTestId('round-3').textContent).not.toContain(question)
         expect(screen.getByTestId('round-3').textContent).not.toContain(decision.why)
+    })
+
+    it('offers one empty answer field and cannot submit a suggested answer for you', () => {
+        const asked = detail({ waiting: { round: 3, question, decision }, advice: [] })
+        show(
+            <>
+                <ExplorationAnswerPanel detail={asked} enabled />
+                <ExplorationAdvicePanel detail={asked} enabled />
+            </>,
+        )
+        const panel = within(screen.getByRole('region', { name: 'Waiting for your answer' }))
+        fireEvent.click(panel.getByText('Both regions.'))
+        expect(screen.getAllByRole('textbox')).toHaveLength(1)
+        expect(panel.getByRole('button', { name: 'Send answer' }).hasAttribute('disabled')).toBe(true)
+        expect(bodies).toEqual([])
     })
 
     it('keeps a past question with the decision in the round that asked it', () => {

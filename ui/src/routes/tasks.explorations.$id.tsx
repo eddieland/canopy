@@ -9,7 +9,7 @@ import {
     ExplorationAdvicePanel,
     ExplorationBriefPanel,
     ExplorationNews,
-    ExplorationQuestionPanel,
+    ExplorationAnswerPanel,
     ExplorationReason,
     DraftPanel,
     ExplorationRounds,
@@ -85,7 +85,7 @@ function Exploration({ detail }: { detail: ExplorationDetail }) {
                 <Age at={exploration.opened_at} variant="ago" />
             </PageHeader>
             <div className="flex stagger flex-col gap-6">
-                {detail.waiting !== null && <ExplorationQuestionPanel waiting={detail.waiting} />}
+                <ExplorationAnswerPanel detail={detail} enabled={enabled} />
                 <Panel data-testid="exploration-question">
                     <PanelHeader label="Question" />
                     <div className="flex flex-col gap-2 p-3 text-sm">

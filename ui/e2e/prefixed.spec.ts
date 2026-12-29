@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { openRepoPicker, plan, select } from './helpers.ts'
+import { expectWhole, openRepoPicker, plan, select } from './helpers.ts'
 
 // Served under /canopy, signing nobody in, with the mock journal changing every 250 ms (playwright.config.ts). The
 // writes happen here, not on the root server, whose screenshots need its journal as seeded.
@@ -1286,6 +1286,31 @@ test('a hidden ticket is listed again, and hidden for a week, as canopy hide doe
     await expect(page.getByTestId('toast')).toContainText('ABC-103 is hidden from the attention list until')
     await expect(rows).toHaveCount(0)
     await expect(count).toHaveText('1 hidden')
+})
+
+test.describe('An exploration waiting on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+    test('a reply to a stuck round is advice and the question returns to its history', async ({ page }) => {
+        await page.goto('tasks/explorations/2')
+        const panel = page.getByRole('region', { name: 'Waiting for your answer' })
+        const answer = panel.getByRole('form', { name: 'Your answer' })
+        const send = answer.getByRole('button', { name: 'Send answer' })
+        const advice = page.getByTestId('exploration-advice')
+        await expect(advice.getByRole('textbox')).toHaveCount(0)
+        await expect(send).toBeDisabled()
+        const words = 'Use only the runbooks and flag the uncertain parts.'
+        await answer.getByRole('textbox').fill(words)
+        await send.tap()
+        await expect(panel).toHaveCount(0)
+        await expectWhole(page.getByText(/Recorded message .* on exploration:2/u))
+        await expect(advice.getByText(words)).toHaveCount(1)
+        await expect(advice.getByRole('form', { name: 'Advice' })).toBeVisible()
+        await page.reload()
+        await expect(advice.getByText(words)).toHaveCount(1)
+        await expect(page.getByTestId('round-4')).toContainText('Use the runbooks alone.')
+        await expect(panel).toHaveCount(0)
+    })
 })
 
 test.describe('Source decisions on a phone', () => {

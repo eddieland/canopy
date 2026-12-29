@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Square } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useState } from 'react'
 
 import {
@@ -110,8 +111,43 @@ export function ExplorationNews({ detail }: { detail: ExplorationDetail }) {
     )
 }
 
+// When the form goes away the receipt can land above the visible part of the page, especially on a phone.
+// Focus it on mount only, so a later refresh cannot pull the operator away from the brief.
+function focusReceipt(element: HTMLDivElement | null) {
+    element?.focus()
+}
+
+/** Answer in the existing advice channel. Keep the receipt in place while the answer awaits its round. */
+export function ExplorationAnswerPanel({ detail, enabled }: { detail: ExplorationDetail; enabled: boolean }) {
+    const [receipt, setReceipt] = useState<{ id: number; line: string } | null>(null)
+    const { exploration, waiting } = detail
+    if (waiting === null) {
+        const last = detail.advice.at(-1)
+        return receipt !== null && last?.message_id === receipt.id && last.answer === null ? (
+            <div ref={focusReceipt} tabIndex={-1} className="wrap-anywhere">
+                <Notice>{receipt.line}</Notice>
+            </div>
+        ) : null
+    }
+    return (
+        <ExplorationQuestionPanel waiting={waiting}>
+            <ReplyForm
+                key={exploration.id}
+                target={{ kind: 'exploration', id: exploration.id, enabled, answering: true }}
+                onReplied={(reply, line) => setReceipt({ id: reply.message_id, line })}
+            />
+        </ExplorationQuestionPanel>
+    )
+}
+
 /** What needs an answer now, in full. Name who asks so the model's words stay distinct from canopy's. */
-export function ExplorationQuestionPanel({ waiting }: { waiting: ExplorationQuestion }) {
+export function ExplorationQuestionPanel({
+    waiting,
+    children,
+}: {
+    waiting: ExplorationQuestion
+    children?: ReactNode
+}) {
     return (
         <Panel aria-label="Waiting for your answer" className="border-status-blocked/40">
             <PanelHeader label="Waiting for your answer">
@@ -125,6 +161,7 @@ export function ExplorationQuestionPanel({ waiting }: { waiting: ExplorationQues
                 </p>
                 {waiting.decision !== null && <Decision decision={waiting.decision} />}
             </div>
+            {children}
         </Panel>
     )
 }
@@ -276,7 +313,9 @@ export function ExplorationAdvicePanel({ detail, enabled }: { detail: Exploratio
             </PanelHeader>
             {advice.length === 0 ? (
                 <Empty>
-                    {stopped ? 'none was given' : 'none yet: what you write below, its next round reads and answers'}
+                    {stopped || detail.waiting !== null
+                        ? 'none was given'
+                        : 'none yet: what you write below, its next round reads and answers'}
                 </Empty>
             ) : (
                 <ol className="flex flex-col divide-y">
@@ -288,11 +327,13 @@ export function ExplorationAdvicePanel({ detail, enabled }: { detail: Exploratio
             {stopped ? (
                 <Empty className="border-t">it is stopped, and takes no advice; open a new exploration instead</Empty>
             ) : (
-                <ReplyForm
-                    key={exploration.id}
-                    target={{ kind: 'exploration', id: exploration.id, enabled }}
-                    className="border-t"
-                />
+                detail.waiting === null && (
+                    <ReplyForm
+                        key={exploration.id}
+                        target={{ kind: 'exploration', id: exploration.id, enabled }}
+                        className="border-t"
+                    />
+                )
             )}
             <ExplorationActions detail={detail} />
         </Panel>
