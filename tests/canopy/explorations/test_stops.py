@@ -202,13 +202,22 @@ def test_a_large_queue_cannot_buy_another_round(scenario: Scenario, tmp_path: Pa
 
 
 @pytest.mark.parametrize(
-    ("result", "rotated"),
-    [("unchanged", False), ("unchanged", True), ("failed", False), ("failed", True), ("new leader", True)],
+    ("result", "rotated", "on_main"),
+    [
+        ("unchanged", False, 3),
+        ("unchanged", True, 5),
+        ("failed", False, 3),
+        ("failed", True, 5),
+        ("new leader", True, 5),
+        ("question", True, 5),
+        ("edit", True, 6),
+    ],
 )
 def test_input_after_an_early_pause_cannot_buy_another_three_attempts(
     scenario: Scenario,
     tmp_path: Path,
     result: str,
+    on_main: int,
     *,
     rotated: bool,
 ) -> None:
@@ -233,6 +242,8 @@ def test_input_after_an_early_pause_cannot_buy_another_three_attempts(
     if result == "new leader":
         changed = brief(leading="disk", candidates=[ideas[0], candidate("disk", supports=[evidence(path="c.md")])])
         reports[-1] = revised(changed, refutation=refutation("disk"), reads=reads("c.md"))
+    elif result == "question":
+        reports[-1] = report("stuck", question="Which time?", refutation=refutation("disk"))
     advise_on = len(reports)
     before = datetime.now(UTC)
     for day in range(advise_on + 4):
@@ -250,7 +261,8 @@ def test_input_after_an_early_pause_cannot_buy_another_three_attempts(
                     # The same report is new evidence here and a refusal on main, where the old leader still leads.
                     follow = report("unchanged", refutation=refutation("disk"), reads=reads("d.md"), answers=answers)
                 else:
-                    follow = report(result, summary="No result.", refutation=held if rotated else None, answers=answers)
+                    status = "failed" if result == "failed" else "unchanged"
+                    follow = report(status, summary="No result.", refutation=held if rotated else None, answers=answers)
                 reports.append(follow)
             elif day > advise_on:
                 sourced(tmp_path, {"b.md": f"Measurement {day}"})
@@ -259,6 +271,9 @@ def test_input_after_an_early_pause_cannot_buy_another_three_attempts(
                     ready = start.prepare(ctx, due, tick_id=None, now=now)
                 except start.NotStarted:
                     continue
-                with round_reports(reports[min(day, advise_on)], step_cost="0.125"):
+                if day == advise_on and result == "edit":
+                    explorations.edit(ctx.conn, found.id, question="Which measurement needs a second look?")
+                sent = reports[day] if day <= advise_on else report("unchanged", refutation=held if rotated else None)
+                with round_reports(sent, step_cost="0.125"):
                     assert main(["_explore", str(ready.round.id)], runner=InlineRunner()) == 0
-    _check_stop(scenario, ctx, 5 if rotated else 3, 1.25 if rotated else 0.75)
+    _check_stop(scenario, ctx, on_main, on_main * 0.25)

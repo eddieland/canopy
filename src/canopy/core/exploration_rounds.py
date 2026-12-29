@@ -490,6 +490,7 @@ def settle(
             version = _adopt(conn, found, taken, standing, now)
         summary = (taken.summary or None) if taken is not None else (note if report is None else None)
         step = taken.step if taken is not None else None
+        carried = _carried_hold(standing, taken)
         records.update(records.ExplorationRound).set(
             outcome=outcome,
             step_kind=step.kind if step is not None else None,
@@ -501,7 +502,8 @@ def settle(
             said=_said(outcome, taken),
             decision_json=taken.decision.model_dump_json() if taken and taken.decision else None,
             held_against=_held_against(found, standing, taken),
-            carried_hold=_carried_hold(standing, taken),
+            carried_hold=carried,
+            early_pause=carried and outcome in (RoundOutcome.STUCK, RoundOutcome.DONE),
         ).where("id = ?", round_id).run(conn)
         said = f"canopy refused the round's result: {refused}" if refused is not None else note
         stored: dict[str, object] = {}
@@ -656,11 +658,10 @@ def _adopt(
 
 
 def _carried_hold(standing: Standing, taken: Report | None) -> bool:
-    """Return whether this unfinished report relied on a previous test of the leader."""
-    leader = standing.brief.leading
-    if leader is None or taken is None or taken.status not in ("unchanged", "revised"):
+    """Return whether the old duty to test the leader would have refused this accepted report."""
+    if taken is None or standing.refute == standing.brief.leading:
         return False
-    return taken.refutation is None or taken.refutation.target != leader
+    return exploration_result.refusal(taken, replace(standing, refute=standing.brief.leading)) is not None
 
 
 def _held_against(found: records.ExplorationRound, standing: Standing, taken: Report | None) -> str | None:
@@ -689,6 +690,15 @@ def _pause(conn: sqlite3.Connection, found: records.ExplorationRound, reason: st
     explorations.set_status(conn, found.exploration_id, ExplorationStatus.STUCK, reason, waiting_after=waiting)
 
 
+def paused_early(conn: sqlite3.Connection, exploration_id: int) -> bool:
+    """Return whether an early pause left further rounds of this exploration up to the operator."""
+    query = records.select(records.ExplorationRound).where(
+        "exploration_id = ? AND early_pause = 1",
+        exploration_id,
+    )
+    return query.exists(conn)
+
+
 def _needs_direction(conn: sqlite3.Connection, found: records.ExplorationRound, *, answered: bool) -> bool:
     """Return whether to stop before a difference in accepted work could extend automatic spending."""
     # A quiet test can pass the duty on within the original flat limit. With a new brief, read or
@@ -702,15 +712,8 @@ def _needs_direction(conn: sqlite3.Connection, found: records.ExplorationRound, 
         return True
     # An early pause may have skipped the last attempt before the flat limit. Allow the requested
     # follow-up, but never turn that pause into a fresh automatic run on a different history.
-    if (
-        not records.select(records.ExplorationRound)
-        .where(
-            "exploration_id = ? AND n = ? AND early_pause = 1",
-            found.exploration_id,
-            found.n - 1,
-        )
-        .exists(conn)
-    ):
+    # A concurrent edit or changed page can intervene between the pause and the round on its inputs.
+    if not paused_early(conn, found.exploration_id):
         return False
     reason = f"round {found.n} finished the requested check. Reply or edit to continue."
     if found.outcome in _NOTHING:

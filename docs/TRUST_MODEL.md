@@ -750,7 +750,8 @@ Controls in code, not prompts:
   round, so the bound in rounds always holds. Only the operator raises a bound. A run of rounds that bring nothing new,
   a failed or refused round among them, leaves the exploration stuck, and a stuck one starts no round until the operator
   replies, edits it or approves a new source, or a refresh brings new text. A refresh cannot reopen a
-  conclusion held for outstanding advice. Work that relies on a previous test of the leading idea can
+  conclusion held for outstanding advice or resume work after an early pause. Once canopy pauses early,
+  the operator directs one round at a time. Work that relies on a previous test of the leading idea can
   pass the next test on within the same limit, but cannot extend automatic work. canopy copies sources
   in code: regular files of UTF-8 text only, never through a link, in a source or on the way to it, never a hidden file
   or one the runtime would read as its config or instructions, each file, each source, and the round bounded in files

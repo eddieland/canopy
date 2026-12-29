@@ -161,7 +161,7 @@ class ExplorationRound(Row):
     decision_json: str | None = None
     #: The operator's first reply to the question that waited after this round, if any.
     reply_message_id: int | None = None
-    #: An unfinished report accepted on a previous test of the leading idea.
+    #: A report accepted on a previous test of the leading idea.
     carried_hold: bool = False
     #: Canopy stopped early. Continuing allows one follow-up within the budget.
     early_pause: bool = False

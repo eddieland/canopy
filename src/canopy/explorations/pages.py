@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from canopy.core import conversation, db, exploration_budget, explorations, records
+from canopy.core import conversation, db, exploration_budget, exploration_rounds, explorations, records
 from canopy.core.conversation import Refused
 from canopy.core.vocab import ExplorationSourceKind, ExplorationStatus, RoundOutcome, SourceState
 from canopy.infra import procs
@@ -196,8 +196,12 @@ def _store(
     records.update(records.ExplorationSource).set(after_round=last.n if last else 0).where("id = ?", source.id).run(
         conn,
     )
-    # A conclusion held for the operator's outstanding advice cannot be reopened by a page check.
-    if found.status is ExplorationStatus.STUCK and not (last and last.outcome is RoundOutcome.DONE):
+    # Even a refresh already in flight cannot release a conclusion held for advice or a wait for direction.
+    if (
+        found.status is ExplorationStatus.STUCK
+        and not (last and last.outcome is RoundOutcome.DONE)
+        and not exploration_rounds.paused_early(conn, found.id)
+    ):
         over = exploration_budget.over_budget(found, exploration_budget.spent(conn, found.id))
         explorations.set_status(conn, found.id, ExplorationStatus.SPENT if over else ExplorationStatus.OPEN, over)
     if source.page_text is None:

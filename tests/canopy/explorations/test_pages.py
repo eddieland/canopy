@@ -175,7 +175,8 @@ def test_unsafe_or_ambiguous_address_is_refused_before_a_fetch(ctx: Context, add
     assert explorations.every(ctx.conn) == []
 
 
-def test_a_changed_page_cannot_restart_a_conclusion_held_for_advice(ctx: Context) -> None:
+@pytest.mark.parametrize("stop", ["conclusion", "early pause", "failed follow-up"])
+def test_a_changed_page_does_not_replace_the_operator(ctx: Context, stop: str) -> None:
     e = explorations.open_(ctx.conn, QUESTION, sources=[explorations.parse_source("manual=" + ADDRESS)])
     [s] = explorations.resources(ctx.conn, e.id)
     explorations.decide(ctx.conn, e.id, s.id, accept=True)
@@ -185,13 +186,27 @@ def test_a_changed_page_cannot_restart_a_conclusion_held_for_advice(ctx: Context
     ):
         pages.refresh(ctx, e.id, s.id)
         ready = start.prepare(ctx, e, tick_id=None)
-        advised(ctx.conn, e.id, "Check the latest.")
-        done = report("done", rule_met=True, conclusion="Cold.", brief=brief("Cold."))
-        exploration_rounds.settle(ctx.conn, ready.round.id, done)
+        if stop == "conclusion":
+            advised(ctx.conn, e.id, "Check the latest.")
+            done = report("done", rule_met=True, conclusion="Cold.", brief=brief("Cold."))
+            exploration_rounds.settle(ctx.conn, ready.round.id, done)
+        else:
+            exploration_rounds.settle(ctx.conn, ready.round.id, report("unchanged"))
+            with pytest.raises(start.NotStarted, match="no new input"):
+                start.prepare(ctx, e, tick_id=None)
+            if stop == "failed follow-up":
+                advised(ctx.conn, e.id, "Check the latest.", question_id=ready.round.id)
+                [due] = start.due(ctx.conn)
+                check = start.prepare(ctx, due, tick_id=None)
+                exploration_rounds.settle(ctx.conn, check.round.id, None)
+        [before] = explorations.every(ctx.conn)
+        assert before.status is ExplorationStatus.STUCK
         clock.return_value = "2026-12-28T13:01:00.000Z"
         run.return_value = _result(text="Second.")
         pages.refresh(ctx, e.id, s.id)
         [held] = explorations.every(ctx.conn)
-        assert held.status is ExplorationStatus.STUCK
+        assert held == before
+        [refreshed] = explorations.resources(ctx.conn, e.id)
+        assert refreshed.page_text == "Second."
         assert not start.due(ctx.conn)
-        assert explorations.pending_advice(ctx.conn, e.id)
+        assert bool(explorations.pending_advice(ctx.conn, e.id)) == (stop != "early pause")
