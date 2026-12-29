@@ -53,7 +53,8 @@ holds waits.
 
 After a successful round with no new read or change that counts, canopy compares the next selection before
 spending a round. If the same paths from the same sources would supply the same bytes, with no new advice or
-edit, it stops as stuck. A file taking its turn counts as different input. Time alone buys no retry.
+edit or new duty, it stops as stuck. A file taking its turn or a different candidate to test counts as
+different input. Finishing all the tests or the passage of time alone buys no retry.
 
 A round is a chore's run (§19) in every way its lifecycle cares about: the chores' command, started detached in a
 directory of the exploration's own, with a timeout and no lease, branch, or push, counted within `capacity.max_chores`,
@@ -132,8 +133,15 @@ Each rule answers one way an exploration goes wrong:
   yielded, and which files have changed since; a read of unchanged content is recorded as a repeat, and counts as
   nothing new.
 - **Self-deception.** While an idea leads, canopy asks a round to try to refute it. Once it holds against the
-  files given, the duty passes to the next candidate yet to hold against those files, if any. A refuted idea
-  no longer leads. canopy checks that the attempt is there. Its quality is for the operator to judge.
+  files given, the duty passes to the next candidate yet to hold against those files. Editing the question
+  or stopping rule invalidates previous tests. A report testing the leader remains valid, but cannot discharge
+  another candidate's duty. A refuted idea no longer leads. canopy checks that the attempt is there. Its
+  quality is for the operator to judge.
+
+A test that relies on an earlier result for the leader cannot extend automatic work. A quiet test can pass
+the duty on within the same three-round limit. If it changes the brief, adds a read or answers advice,
+canopy keeps that work and asks for direction. After an early pause, new input gives the exploration
+one follow-up within its budget. It must finish or wait again. A skipped attempt cannot reset the limit.
 
 What a round did is typed, never read out of its prose. A run of rounds that bring nothing new that canopy counts, no
 file not read before, no evidence, candidate, or question added or closed, the leading idea and its confidence as they
@@ -153,14 +161,16 @@ as an older round gives it, still stops work at once.
 ### Advice and edits
 
 Advice is a reply to the exploration (§22). It makes the next round due at once within the same budget.
-The first reply while a question waits links to the round it follows. When the next round gets that advice,
+The page and `canopy show` give each question the journal id of its round. The reply must name this id.
+Canopy checks the current question and links its reply in one transaction. When a round gets that advice,
 it sees the question and possible answers as data in the history. Only what the operator wrote is advice.
 An example answer never fills or sends a reply. No reply grants a source, changes a limit or starts a run
-outside a live tick. If earlier advice fills the round's allowance, one place within it goes to the reply.
-A retried web form sent before the question cannot answer it.
-The reply says when and which round of the budget it will use. That round answers each piece it has
-not answered, in a sentence canopy keeps beside the advice: what it did with it. A result that leaves advice
-unanswered is refused. Advice reopens an exploration that is stuck or done; one that is spent waits for its budget,
+outside a live tick. The original limit of twenty messages per round applies in order, even to a reply.
+A retried web form sent before the question cannot answer it. A question canopy asked stays beside its reply.
+A prompt missing the history needed for an answer leaves the exploration stuck without spending a round.
+A round answers each message it was given, in a sentence canopy keeps beside the advice. A result that
+leaves one out is refused. If the round reports done while other advice waits, the exploration stays stuck
+until the operator acts. Advice reopens an exploration that is stuck or done; one that is spent waits for its budget,
 and one the operator stopped stays stopped.
 
 An edit has the same effect on when work resumes. A running round finishes on the old wording and counts, but

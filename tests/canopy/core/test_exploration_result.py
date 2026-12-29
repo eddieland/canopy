@@ -308,6 +308,7 @@ def test_a_refuted_idea_no_longer_leads() -> None:
     )
     assert refusal(report("unchanged", refutation=refuted), SECOND_ROUND) == still
     assert refusal(report("unchanged", refutation=refuted), standing(FIRST)) == still
+    assert refusal(report("unchanged", refutation=refutation("unknown")), standing(FIRST)) is not None
     concluded = report("done", rule_met=True, conclusion="It is a.", brief=SURER, refutation=refuted)
     assert refusal(concluded, SECOND_ROUND) == still
     b_leads = FIRST.model_copy(update={"leading": "b"})
@@ -581,12 +582,9 @@ def test_a_partial_or_oversized_decision_is_rejected_whole(bad: dict[str, object
 
 
 def test_only_stuck_asks_and_gives_distinct_answers_with_consequences() -> None:
-    with pytest.raises(ValidationError):
-        report("stuck", question="q" * 601, decision=decision())
+    assert report("stuck", question="q" * 601, decision=decision()).question == "q" * 597 + "..."
     for status in ("revised", "unchanged", "failed", "done"):
-        assert refusal(report(status, decision=decision()), standing()) == (
-            "only `stuck` carries a `question` or a `decision`"
-        )
+        assert refusal(report(status, decision=decision()), standing()) == ("only `stuck` carries a `decision`")
     assert refusal(report("stuck", question="Which log?"), standing()) is None
     for bad in (decision(answer=" south "), decision(effect="Check the disk.")):
         assert refusal(report("stuck", question="Which log?", decision=bad), standing()) is not None

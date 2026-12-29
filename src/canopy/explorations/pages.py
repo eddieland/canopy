@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from canopy.core import conversation, db, exploration_budget, explorations, records
 from canopy.core.conversation import Refused
-from canopy.core.vocab import ExplorationSourceKind, ExplorationStatus, SourceState
+from canopy.core.vocab import ExplorationSourceKind, ExplorationStatus, RoundOutcome, SourceState
 from canopy.infra import procs
 
 if TYPE_CHECKING:
@@ -196,7 +196,8 @@ def _store(
     records.update(records.ExplorationSource).set(after_round=last.n if last else 0).where("id = ?", source.id).run(
         conn,
     )
-    if found.status is ExplorationStatus.STUCK:
+    # A conclusion held for the operator's outstanding advice cannot be reopened by a page check.
+    if found.status is ExplorationStatus.STUCK and not (last and last.outcome is RoundOutcome.DONE):
         over = exploration_budget.over_budget(found, exploration_budget.spent(conn, found.id))
         explorations.set_status(conn, found.id, ExplorationStatus.SPENT if over else ExplorationStatus.OPEN, over)
     if source.page_text is None:

@@ -144,7 +144,11 @@ def no_repeat_after_quiet(world: World) -> Iterator[str]:
         for before, after in itertools.pairwise(explorations.rounds_of(world.conn, exploration.id)):
             if before.outcome not in (RoundOutcome.UNCHANGED, RoundOutcome.REVISED):
                 continue
-            if json.loads(after.duties_json).get("answer") or explorations.change_after(
+            previous = json.loads(before.duties_json)
+            duties = json.loads(after.duties_json)
+            if any(duties.get(k) and duties[k] != previous.get(k) for k in ("refute", "prune")):
+                continue
+            if duties.get("answer") or explorations.change_after(
                 world.conn,
                 exploration.id,
                 before.n,

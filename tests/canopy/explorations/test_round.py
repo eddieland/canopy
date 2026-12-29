@@ -300,7 +300,7 @@ def test_held_ideas_yield_to_the_next_candidate_only_on_the_same_material(
     sourced(tmp_path, FILES)
     ready = start.prepare(ctx, exploration, tick_id=None)
     assert ready.standing.refute == "disk"
-    wrong = report("unchanged", refutation=refutation("cache"))
+    wrong = report("unchanged", refutation=refutation("network"))
     reason = exploration_result.check(wrong, {exploration_result.STANDING_ENV: str(ready.standing_path)})
     assert reason
     assert "disk" in reason
@@ -309,12 +309,20 @@ def test_held_ideas_yield_to_the_next_candidate_only_on_the_same_material(
     assert refused.held_against is None
     second = run_round(ctx, exploration.id, report("unchanged", refutation=refutation("disk"), reads=reads("c.md")))
     assert second.held_against == held.held_against
-    ready = start.prepare(ctx, exploration, tick_id=None)
+    assert second.carried_hold
+    assert not start.due(ctx.conn, datetime.now(UTC) + timedelta(days=60))
+    question = present(exploration_rounds.waiting_question(standing_now(ctx, exploration.id), second))
+    assert question.question == "What should I check next?"
+    reply = advised(ctx.conn, exploration.id, "Compare both checks.", question_id=second.id)
+    ready = start.prepare(ctx, standing_now(ctx, exploration.id), tick_id=None)
     assert ready.standing.refute is None
     assert "none assigned" in ready.prompt
-    exploration_round.settle(ctx, ready.round.id, report("unchanged"))
+    done = report("unchanged", refutation=refutation("cache"), answers=[{"advice": reply, "answer": "Compared."}])
+    exploration_round.settle(ctx, ready.round.id, done)
     sourced(tmp_path, {"c.md": "A new timing."})
-    assert start.prepare(ctx, exploration, tick_id=None).standing.refute == "cache"
+    assert not start.due(ctx.conn, datetime.now(UTC) + timedelta(days=60))
+    advised(ctx.conn, exploration.id, "Check the new timing.", question_id=ready.round.id)
+    assert start.prepare(ctx, standing_now(ctx, exploration.id), tick_id=None).standing.refute == "cache"
 
 
 @pytest.mark.parametrize("status", ["failed", "refused", "weakened"])
@@ -347,7 +355,51 @@ def test_an_edit_undone_before_the_tick_does_not_buy_the_same_round(
     assert standing_now(ctx, exploration.id).status is ExplorationStatus.STUCK
 
 
-def test_a_reply_keeps_its_place_when_advice_piles_up_during_a_round(
+def test_a_quiet_hold_gives_the_next_idea_a_turn_before_stopping(
+    ctx: Context,
+    exploration: records.Exploration,
+) -> None:
+    run_round(ctx, exploration.id, revised(cache(extra=("disk",)), reads=reads("a.md")))
+    quiet = run_round(ctx, exploration.id, report("unchanged", refutation=refutation("cache")))
+    assert not exploration_rounds.brought_new(ctx.conn, quiet)
+    next_up = start.prepare(ctx, exploration, tick_id=None)
+    assert next_up.standing.refute == "disk"
+    exploration_round.settle(ctx, next_up.round.id, report("unchanged", refutation=refutation("disk")))
+    with pytest.raises(start.NotStarted, match="no new input"):
+        start.prepare(ctx, exploration, tick_id=None)
+    assert len(explorations.rounds_of(ctx.conn, exploration.id)) == 3
+
+
+@pytest.mark.parametrize("during", [False, True])
+@pytest.mark.parametrize("field", ["question", "until"])
+def test_a_hold_on_the_old_wording_does_not_discharge_the_new_test(
+    ctx: Context,
+    exploration: records.Exploration,
+    field: str,
+    *,
+    during: bool,
+) -> None:
+    run_round(ctx, exploration.id, first())
+    ready = start.prepare(ctx, exploration, tick_id=None)
+
+    def edit() -> records.Exploration:
+        if field == "question":
+            return explorations.edit(ctx.conn, exploration.id, question="Why did the test fail twice?")
+        return explorations.edit(ctx.conn, exploration.id, until="Find two failures.")
+
+    if during:
+        edit()
+    exploration_round.settle(ctx, ready.round.id, report("unchanged", refutation=refutation("cache")))
+    if not during:
+        edit()
+    again = start.prepare(ctx, standing_now(ctx, exploration.id), tick_id=None)
+    assert again.standing.refute == "cache"
+    conclusion = cache().model_copy(update={"thinking": "Both failures were cache misses."})
+    done = report("done", rule_met=True, conclusion="The cache.", brief=conclusion)
+    assert exploration_round.settle(ctx, again.round.id, done).outcome is RoundOutcome.REFUSED
+
+
+def test_oldest_advice_keeps_its_place_and_a_reply_keeps_its_question(
     ctx: Context,
     exploration: records.Exploration,
 ) -> None:
@@ -360,10 +412,29 @@ def test_a_reply_keeps_its_place_when_advice_piles_up_during_a_round(
     assert advised(ctx.conn, 1, "The second one.", question_id=running.round.id) == same
     [due] = start.due(ctx.conn)
     ready = start.prepare(ctx, due, tick_id=None)
-    assert ready.standing.advice == (*notes[:-1], same)
-    assert "Which cluster?" in ready.prompt
-    assert "The second one." in ready.prompt
+    assert ready.standing.advice == tuple(notes)
+    assert "Which cluster?" not in ready.prompt
+    assert "The second one." not in ready.prompt
     assert len(explorations.pending_advice(ctx.conn, 1)) == len(notes) + 1
+    answers = [{"advice": i, "answer": "Checked."} for i in ready.standing.advice]
+    done = report("done", rule_met=True, conclusion="A disk fault.", brief=brief("Disk."), answers=answers)
+    exploration_round.settle(ctx, ready.round.id, done)
+    [pending] = explorations.pending_advice(ctx.conn, 1)
+    assert pending.id == same
+    now = standing_now(ctx, 1)
+    assert now.status is ExplorationStatus.STUCK
+    assert "advice still waits" in present(now.status_reason)
+    assert start.due(ctx.conn, datetime.now(UTC) + timedelta(days=3)) == []
+    retry = advised(ctx.conn, 1, "Finish the remaining check.")
+    final = start.prepare(ctx, standing_now(ctx, 1), tick_id=None)
+    assert final.standing.advice == (pending.id, retry)
+    assert "Which cluster?" in final.prompt
+    assert "The second one." in final.prompt
+    checked = [{"advice": i, "answer": "Checked."} for i in final.standing.advice]
+    finished = report("done", rule_met=True, conclusion="Confirmed.", brief=brief("Confirmed."), answers=checked)
+    exploration_round.settle(ctx, final.round.id, finished)
+    assert standing_now(ctx, 1).status is ExplorationStatus.DONE
+    assert not explorations.pending_advice(ctx.conn, 1)
 
 
 def test_a_reply_keeps_its_question_after_failed_rounds_and_a_manual_retry(
@@ -380,6 +451,25 @@ def test_a_reply_keeps_its_question_after_failed_rounds_and_a_manual_retry(
     assert f'"answered_by_advice": {first_reply}' in ready.prompt
     assert ready.prompt.count("Which cluster?") == 1
     assert "The second one." in ready.prompt
+    assert ready.prompt.count('"round":') == start.MAX_ROUNDS_SHOWN
+
+
+def test_multiple_delayed_answers_each_keep_their_own_question(ctx: Context, exploration: records.Exploration) -> None:
+    running = start.prepare(ctx, exploration, tick_id=None)
+    notes = [advised(ctx.conn, 1, f"Check build {n}") for n in range(exploration_result.MAX_ANSWERS)]
+    first_ask = exploration_round.settle(ctx, running.round.id, report("stuck", question="Which site?"))
+    site = advised(ctx.conn, 1, "The first.", question_id=first_ask.id)
+    answers = [{"advice": n, "answer": "Checked."} for n in notes]
+    second = run_round(ctx, 1, report("stuck", question="Which process?", answers=answers))
+    process = advised(ctx.conn, 1, "The last.", question_id=second.id)
+    for _ in range(start.MAX_ROUNDS_SHOWN):
+        if standing_now(ctx, 1).status is ExplorationStatus.STUCK:
+            advised(ctx.conn, 1, "Retry.")
+        run_round(ctx, 1, None)
+    ready = start.prepare(ctx, standing_now(ctx, 1), tick_id=None)
+    assert ready.standing.advice[:2] == (site, process)
+    assert f'"question": "Which site?",\n  "answered_by_advice": {site}' in ready.prompt
+    assert f'"question": "Which process?",\n  "answered_by_advice": {process}' in ready.prompt
     assert ready.prompt.count('"round":') == start.MAX_ROUNDS_SHOWN
 
 
@@ -822,14 +912,14 @@ def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) ->
     weakened = candidate("cache", supports=[on_a], against=[on_c])
     three = brief(candidates=[weakened, disk_idea], leading="cache")
     answer = [{"advice": advice, "answer": "Read the resize note: it weakens the cache idea."}]
-    answered = revised(three, reads=reads("c.md"), refutation=refutation("disk", "weakened"), answers=answer)
+    answered = revised(three, reads=reads("c.md"), refutation=refutation("cache", "weakened"), answers=answer)
     assert a_day_later(answered).version == 3
     assert explorations.pending_advice(ctx.conn, exploration.id) == []
     # A revision that drops an idea without ruling it out is refused, and a round that reads nothing new is flat.
-    dropped = a_day_later(revised(brief(candidates=[weakened], leading="cache"), refutation=refutation("disk")))
+    dropped = a_day_later(revised(brief(candidates=[weakened], leading="cache"), refutation=held))
     assert (dropped.outcome, version()) == (RoundOutcome.REFUSED, 3)
     assert "disk" in present(dropped.refused_reason)
-    repeat = a_day_later(report("unchanged", reads=reads("a.md"), refutation=refutation("disk")))
+    repeat = a_day_later(report("unchanged", reads=reads("a.md"), refutation=held))
     assert repeat.outcome is RoundOutcome.UNCHANGED
     assert not exploration_rounds.brought_new(ctx.conn, repeat)
 
@@ -848,7 +938,7 @@ def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) ->
     )
     assert a_day_later(revised(five, refutation=disk_held)).version == 5
     back = brief(candidates=[disk_now, candidate("cache")], leading="disk", confidence=Confidence.MEDIUM)
-    returned = a_day_later(revised(back))
+    returned = a_day_later(revised(back, refutation=disk_held))
     assert (returned.outcome, version()) == (RoundOutcome.REFUSED, 5)
     assert exploration_rounds.ruled_out(ctx.conn, exploration.id) == {"cache"}
 
@@ -863,7 +953,7 @@ def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) ->
         dead_ends=five.dead_ends,
         open_questions=[question("queue")],
     )
-    assert a_day_later(revised(six)).version == 6
+    assert a_day_later(revised(six, refutation=disk_held)).version == 6
     small = [candidate(f"net-{i}") for i in range(1, 8)]
     seven = brief(
         candidates=[disk_now, *small],
@@ -872,19 +962,10 @@ def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) ->
         dead_ends=five.dead_ends,
         open_questions=[question("queue")],
     )
-    pruned = a_day_later(
-        revised(seven, refutation=refutation("net-1"), step={"kind": "prune", "why": "Told to."}),
-        prune=True,
-    )
+    pruned = a_day_later(revised(seven, refutation=disk_held, step={"kind": "prune", "why": "Told to."}), prune=True)
     assert (pruned.version, pruned.step_kind) == (7, "prune")
     # A round advised to wrap up says the stopping rule is not met yet, and the exploration goes on.
-    unmet = report(
-        "done",
-        rule_met=False,
-        conclusion="The shared disk, untested.",
-        brief=seven,
-        refutation=refutation("net-2"),
-    )
+    unmet = report("done", rule_met=False, conclusion="The shared disk, untested.", brief=seven, refutation=disk_held)
     early = a_day_later(unmet)
     assert (early.outcome, version()) == (RoundOutcome.REFUSED, 7)
     assert standing_now(ctx, exploration.id).status is ExplorationStatus.OPEN
@@ -905,7 +986,7 @@ def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) ->
             rule_met=True,
             conclusion="The shared disk; a second one halves the wait.",
             brief=final,
-            refutation=refutation("net-1"),
+            refutation=disk_held,
         ),
     )
 

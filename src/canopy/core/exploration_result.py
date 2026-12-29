@@ -65,7 +65,7 @@ MAX_STANDING_BYTES: Final = 16 * 1024 * 1024
 
 #: The model's text of a few sentences: trimmed, and cut to its bound.
 Summary = Annotated[StrictStr, AfterValidator(str.strip), bounded(MAX_SUMMARY)]
-Question = Annotated[StrictStr, one_line, Field(max_length=MAX_QUESTION)]
+Question = Annotated[StrictStr, AfterValidator(str.strip), bounded(MAX_QUESTION)]
 Conclusion = Annotated[StrictStr, AfterValidator(str.strip), bounded(MAX_CONCLUSION)]
 
 
@@ -536,8 +536,8 @@ def _scope_refusal(report: Report, standing: Standing) -> str | None:
 
 def _question_refusal(report: Report) -> str | None:
     if report.status != "stuck":
-        extra = report.question is not None or report.decision is not None
-        return "only `stuck` carries a `question` or a `decision`" if extra else None
+        # Older reports can include an unused question, even with done. Only stuck displays it.
+        return "only `stuck` carries a `decision`" if report.decision is not None else None
     if not report.question:
         return "`stuck` asks the operator in `question` what you need to go on"
     if report.decision is None:
@@ -610,7 +610,8 @@ def _failed_refusal(report: Report) -> str | None:
 
 def _refutation_refusal(report: Report, standing: Standing) -> str | None:
     target = standing.refute
-    if report.status == "failed":
+    leader = standing.brief.leading
+    if report.status == "failed" or (target is None and leader is None):
         return None
     made = report.refutation
     if made is None:
@@ -618,8 +619,14 @@ def _refutation_refusal(report: Report, standing: Standing) -> str | None:
         if target is None or (report.status == "stuck" and (report.brief is None or report.brief == standing.brief)):
             return None
         return f"the assigned idea, `{target}`, has no `refutation`: say how you tested it and what you found"
-    if target is not None and made.target != target:
-        return f"`refutation.target` is `{made.target}`: try to refute the assigned idea, `{target}`"
+    # A report testing the leader under the original contract can still end the exploration.
+    # It never discharges a different candidate's duty.
+    if made.target not in (target, leader):
+        return (
+            f"`refutation.target` is `{made.target}`: try to refute the assigned idea, `{target}`"
+            if target is not None
+            else "no new test is due: leave out `refutation` or report how you tested the leader"
+        )
     now = report.brief if report.brief is not None else standing.brief
     if made.outcome == "refuted" and now.leading == made.target:
         return (

@@ -77,7 +77,8 @@ the brief has a version you haven't read. Where one stands is one of five words:
 - **open**: a round starts when one is due.
 - **stuck**: its rounds stopped finding anything new or kept failing, its leading idea went back and forth, its
   sources couldn't be read, or a round asked you something. If a round found nothing new and the next would get
-  the same files, canopy stops before spending that round. Reply, edit the question or add a source to help it along.
+  the same materials and assignment, canopy stops before spending that round. Reply, edit the question or add a
+  source to help it along.
 - **done**: a round found its stopping rule met. Advice or an edit opens it again.
 - **budget spent**: its rounds used what you allowed. A larger budget, from the shell, opens it again.
 - **stopped**: you stopped it. Nothing starts it again; its brief stays to read.
@@ -87,12 +88,18 @@ the brief has a version you haven't read. Where one stands is one of five words:
 Top to bottom, the page is the order you'd want on a Monday morning.
 
 **Waiting for your answer** comes first when an exploration needs your help. A round can ask for a fact missing
-from your files. If a round found nothing new and the next would get the same material, canopy asks what to
-change before spending that round. You'll see the whole question, why it matters and what each likely answer
-would change. Older questions may lack that explanation. Write your own reply under **Your answer** and use
-**Send answer**, or run `canopy reply exploration:1 "Use the runbooks alone."`. Your answer reaches the next
-round as advice, with the question for context. It makes that round due within the same budget. You can also
-leave it waiting. Reading costs no rounds.
+from your files. If another round would repeat the same work, canopy asks what to change before spending
+that round. A test that relies on a previous result for the leading idea can uncover new information.
+Canopy keeps it and asks for direction before spending more. After either early pause, your input allows
+one follow-up within budget. If it doesn't finish, it waits again. You'll see the whole question, why it matters
+and what each likely answer would change. Older questions may lack that explanation.
+Write your own reply under **Your answer** and use **Send answer**.
+If another tab has already answered, canopy refuses the old form. Reload to see what needs an answer now.
+
+In the shell, use the question id from `canopy show exploration:1`, for example
+`canopy reply exploration:1 --question-id 42 "Use the runbooks alone."`. Your answer joins the advice in
+order, with the question for context. It makes the next round due within the same budget. You can also leave it
+waiting. Reading costs no rounds.
 
 **The question** is yours, with the stopping rule if you gave one. The line under the title says where it
 stands, what it has used, and how often a round is due. If it stopped for another reason, canopy says why here.
@@ -115,10 +122,14 @@ with a reason, and a dead end never comes back under its old name. Read it as a 
 is what it is. **Earlier versions** fold beneath it; each loads when you open it.
 
 **Advice** makes the next round due now or as soon as the running round ends. It skips the interval and counts
-against your budget. Write it in the box and the next round has to answer it. The answer appears
-under your words, and until then it says *not answered yet*. Advice opens a stuck or done exploration again. A stopped
-one takes none. **Stop** is under the box and asks once more, since nothing undoes it; a round that's running
-finishes.
+against your budget. When you answer a question canopy itself asked, the question stays above your words
+here. A round's answer appears under your words, and until then it says *not answered yet*.
+
+A round takes the oldest 20 messages. If the queue is full, your answer and its question wait together.
+If a round reports that it's done while advice still waits, the exploration stays stuck. Reply or edit
+your question to continue.
+Advice also opens a done exploration again. A stopped one takes none. **Stop** is under the box and asks
+once more, since nothing undoes it. A round that's running finishes.
 
 **Rounds** lists each round, newest first: how it ended, the step it chose and why, and what it says it did. A
 *refused* round is one whose revision broke a rule: the brief stayed as it was, and the row says which rule in
