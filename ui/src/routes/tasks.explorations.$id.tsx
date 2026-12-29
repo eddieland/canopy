@@ -113,11 +113,7 @@ function Exploration({ detail }: { detail: ExplorationDetail }) {
                 <ExplorationNews detail={detail} />
                 <ExplorationBriefPanel detail={detail} />
                 <ExplorationAdvicePanel detail={detail} enabled={enabled} />
-                <ExplorationRounds
-                    exploration={exploration.id}
-                    rounds={detail.rounds}
-                    waitingRound={detail.waiting?.round ?? null}
-                />
+                <ExplorationRounds detail={detail} />
                 {exploration.waiting === null && sources}
             </div>
         </>

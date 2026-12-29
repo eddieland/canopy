@@ -19,13 +19,12 @@ from unittest import mock
 import pytest
 from _pytest.mark import ParameterSet
 
-from canopy.core import config, conversation, db, dead_runs, exploration_rounds, recorded_runs, records, workspace
+from canopy.core import config, conversation, db, dead_runs, recorded_runs, records, workspace
 from canopy.core.context import Context
 from canopy.infra import logs, procs
 from canopy.loop import phases, tick
 from canopy.runs import checkpoint, dispatch, ended_slots, policy, reconcile, tasks, tidy, worker
 from canopy.runtime.implementation import Version
-from tests.canopy import exploration_helpers, helpers
 from tests.soak import invariants, machine, plan
 from tests.soak.events import Event, Step
 from tests.soak.world import Settings, World, opened
@@ -179,18 +178,6 @@ def played(steps: list[Step], settings: Settings) -> Generator[World]:
 
 
 # Each guard of canopy's, taken out: the machine must see it gone, or a plan that holds proves nothing.
-
-
-def test_the_machine_notices_a_repeat_of_a_quiet_round(settings: Settings) -> None:
-    with played([], settings) as world:
-        ctx = helpers.context(world.env, migrate=True)
-        source = exploration_helpers.sourced(world.tmp, {"a": "one reading"})
-        exploration = exploration_helpers.opened(ctx.conn, "Which gauge is right?", source)
-        quiet = exploration_helpers.report("unchanged")
-        exploration_helpers.run_round(ctx, exploration.id, quiet)
-        with mock.patch.object(exploration_rounds, "_same_inputs", autospec=True, return_value=False):
-            exploration_helpers.run_round(ctx, exploration.id, quiet)
-        assert list(invariants.no_repeat_after_quiet(world)) == ["exploration 1 repeated quiet round 1"]
 
 
 def _planned(

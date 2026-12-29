@@ -142,21 +142,25 @@ or a rule above stopped it.
 
 A round that cannot go further without the operator asks one question, explains why it matters and what
 the likely answers would change, and stops. The page and `canopy show` show it in full. Only a reply naming
-that question can answer it. The next round sees the question as data and the operator's reply as advice.
-The answer makes one round due within the existing budget. It can conclude, ask another question or leave
-the work waiting. A page refresh cannot release either wait. The ordinary rules for testing the leader,
-counting quiet rounds and choosing files stay the same.
+that question can answer it. When the reply reaches the front of the advice queue, the round gets the
+question as data alongside the operator's words.
+
+Once a round asks, each reply, edit or source approval can make one round due within the existing budget.
+It can conclude, ask another question or leave the work waiting. A page refresh or a higher budget cannot
+buy a second attempt. The ordinary rules for testing the leader, counting quiet rounds and choosing files
+stay the same.
 
 ### Advice and edits
 
 Advice is a reply to the exploration (§22). It makes the next round due at once within the same budget.
-The reply says when and which round of the budget it will use. That round answers each piece it has
-not answered, in a sentence canopy keeps beside the advice: what it did with it. A result that leaves advice
-unanswered is refused. Advice reopens an exploration that is stuck or done; one that is spent waits for its budget,
+The round answers up to twenty messages in order. A result leaving out one it received is refused.
+A conclusion with more advice waiting stays in the history and the exploration waits for the operator.
+Advice reopens an exploration that is stuck or done. One that is spent waits for its budget,
 and one the operator stopped stays stopped.
 
 An edit has the same effect on when work resumes. A running round finishes on the old wording and counts, but
-cannot end work on the new wording. The next round gets both to reconsider the same brief under the same rules.
+cannot conclude on the new wording. A question from the running round still waits for an answer.
+The next round gets both wordings to reconsider the same brief under the same rules.
 canopy keeps every wording with its date.
 
 ### Speaking up

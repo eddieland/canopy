@@ -113,43 +113,6 @@ def test_a_due_round_is_started_once_and_not_again_before_its_time(
     assert len(start_due(ctx)) == 1
 
 
-def test_a_new_date_and_a_change_outside_the_message_buy_no_round(
-    scenario: Scenario,
-    tmp_path: Path,
-    spawned: list[list[str]],
-) -> None:
-    ctx = allowed(scenario)
-    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, {"a.md": "data", "big": "x" * 400}))
-    with mock.patch.object(sources, "MAX_TEXT_BYTES", 120):
-        run_round(ctx, exploration.id, unchanged(), now=datetime.now(UTC) - timedelta(days=2))
-        sourced(tmp_path, {"a.md": "data", "big": "y" * 400})
-        assert start_due(ctx) == []
-        assert spawned == []
-        held = present(explorations.get(ctx.conn, exploration.id))
-        assert held.status is ExplorationStatus.STUCK
-        assert "same files" in present(held.status_reason)
-        assert not sources.copied(ctx.state_dir)
-        assert start_due(ctx) == []
-        assert present(explorations.get(ctx.conn, exploration.id)) == held
-        assert chore_runs.get_chore_run(ctx.conn, 2) is None
-        advised(
-            ctx.conn,
-            held.id,
-            "Consider the weekend jobs.",
-            question_id=present(explorations.latest_round(ctx.conn, held.id)).id,
-        )
-        assert len(start_due(ctx)) == 1
-
-
-def test_a_reworded_brief_is_still_quiet(ctx: Context, tmp_path: Path) -> None:
-    exploration = explored(ctx, tmp_path)
-    run_round(ctx, exploration.id, revised(brief("First wording."), reads=reads("a.md")))
-    run_round(ctx, exploration.id, revised(brief("Same answer.")))
-    with pytest.raises(start.NotStarted, match="no new input"):
-        start.prepare(ctx, exploration, tick_id=None)
-    assert len(explorations.rounds_of(ctx.conn, exploration.id)) == 2
-
-
 def test_the_capacity_for_rounds_and_for_chore_runs_holds(
     scenario: Scenario,
     tmp_path: Path,
@@ -200,38 +163,25 @@ def test_an_exploration_no_source_of_which_can_be_read_is_stuck(
     assert chore_runs.get_chore_run(ctx.conn, 1) is None
 
 
-def test_an_override_missing_the_answered_question_spends_no_round(
-    scenario: Scenario,
-    tmp_path: Path,
-    spawned: Sequence[list[str]],
-) -> None:
+def test_a_reply_with_a_valid_override_without_rounds_keeps_the_question(scenario: Scenario, tmp_path: Path) -> None:
     overrides = scenario.env.user_file.parent / "prompts"
     overrides.mkdir()
     template = overrides / "exploration.md"
-    required = " ".join("{{" + name + "}}" for name in prompts.REQUIRED_EXPLORATION)
-    template.write_text(required)
+    template.write_text(" ".join("{{" + name + "}}" for name in prompts.REQUIRED_EXPLORATION))
     ctx = allowed(scenario)
     exploration = explored(ctx, tmp_path, max_rounds=3)
     asked = run_round(ctx, exploration.id, report("stuck", question="Which log?"))
     reply = advised(ctx.conn, exploration.id, "The latest.", question_id=asked.id)
-    before = exploration_budget.spent(ctx.conn, exploration.id)
-    for _ in range(2):
-        assert not start_due(ctx)
-    assert not spawned
-    assert exploration_budget.spent(ctx.conn, exploration.id) == before
-    assert chore_runs.get_chore_run(ctx.conn, asked.run_id + 1) is None
-    assert [m.id for m in explorations.pending_advice(ctx.conn, exploration.id)] == [reply]
-    found = present(explorations.get(ctx.conn, exploration.id))
-    assert found.status is ExplorationStatus.STUCK
-    assert "{{ROUNDS}}" in present(found.status_reason)
-    assert not sources.copied(ctx.state_dir)
-    template.write_text(required + " {{ROUNDS}}")
-    advised(ctx.conn, exploration.id, "Use the revised template.")
     [due] = start.due(ctx.conn)
     ready = start.prepare(ctx, due, tick_id=None)
-    assert ready.round.n == 2
-    assert "Which log?" in ready.prompt
-    assert "The latest." in ready.prompt
+    instructions, data = ready.prompt.split("Questions from earlier rounds")
+    assert "The latest." in instructions
+    assert "Which log?" not in instructions
+    assert "Which log?" in data
+    assert f'"answered_by_advice": {reply}' in data
+    assert ready.round.n == exploration_budget.spent(ctx.conn, exploration.id).rounds == 2
+    exploration_round.settle(ctx, ready.round.id, None)
+    assert not start.due(ctx.conn, datetime.now(UTC) + timedelta(days=7))
 
 
 def test_a_round_that_cannot_be_spawned_is_closed_failed(scenario: Scenario, tmp_path: Path) -> None:

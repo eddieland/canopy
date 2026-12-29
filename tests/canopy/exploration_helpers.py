@@ -101,8 +101,8 @@ def legacy_open(conn: sqlite3.Connection, source: explorations.Source) -> record
     return before
 
 
-def legacy_round(conn: sqlite3.Connection, *, outcome: RoundOutcome) -> int:
-    """Record the first round before migration 0071, without selecting the columns added later. Return its id."""
+def legacy_round(conn: sqlite3.Connection, *, outcome: RoundOutcome, n: int = 1) -> int:
+    """Record a round before migration 0071, without selecting the columns added later. Return its id."""
     now = db.now()
     run = records.insert(
         records.ChoreRun,
@@ -116,7 +116,7 @@ def legacy_round(conn: sqlite3.Connection, *, outcome: RoundOutcome) -> int:
     made = records.insert(
         records.ExplorationRound,
         exploration_id=1,
-        n=1,
+        n=n,
         run_id=db.rowid(run),
         sources_json="[]",
         duties_json="{}",

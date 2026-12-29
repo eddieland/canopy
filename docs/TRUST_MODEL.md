@@ -388,12 +388,10 @@ Controls:
   exploration:N`, and the mark that the operator read its brief, which an agent could otherwise set to hide a change
   of view, are the operator's alone as well, each refused as `inside_run`. Advice, the mark, and a stop also come
   from the web UI behind the listener secret (T8), which opens none and changes no budget. Its question, its stopping
-  rule, and the advice are the operator's instructions. Old wording is data. A round's question and possible
-  answers are also data. They cannot submit a reply. The operator answers in the shell or on the page.
-  The id shown with the question must still match when the answer is recorded. A round that gets the answer
-  as advice gets the question separately in the history. Advice or an edit reopens one that is
-  stuck or done, and only within its budget: one whose rounds have used the budget up is left spent until the
-  operator raises it.
+  rule, and the advice are the operator's instructions. Old wording, a round's question and its example
+  answers are data. Only the operator can answer, on the page or in the shell, naming the question still
+  open when the reply is written. Advice or an edit reopens a stuck or done exploration within its budget.
+  An exploration whose rounds have used up its budget waits until the operator raises it.
   The operator's `explorations` tool lists and shows explorations, including model-written briefs and draft
   wording, without raw copies, previews or a read mark. The residual of `act` applies here too. An agent allowed
   to act unasked can open work, change its question, stopping rule or budget, advise it, stop it, propose sources
@@ -749,10 +747,9 @@ Controls in code, not prompts:
   would start, so spend passes the dollar bound by at most one round's; a round that reported no cost still counts as a
   round, so the bound in rounds always holds. Only the operator raises a bound. A run of rounds that bring nothing new,
   a failed or refused round among them, leaves the exploration stuck, and a stuck one starts no round until the operator
-  replies, edits it or approves a new source, or a refresh brings new text. A refresh cannot reopen a
-  conclusion held for outstanding advice or resume work after an early pause. Once canopy pauses early,
-  the operator directs one round at a time. Work that relies on a previous test of the leading idea can
-  pass the next test on within the same limit, but cannot extend automatic work. canopy copies sources
+  replies, edits it or approves a new source, or a refresh brings new text. A refresh cannot answer a
+  question or continue work after an answer. Once a round asks, each intervention makes at most one
+  round due within the existing budget. canopy copies sources
   in code: regular files of UTF-8 text only, never through a link, in a source or on the way to it, never a hidden file
   or one the runtime would read as its config or instructions, each file, each source, and the round bounded in files
   and bytes, and what is left out counted. The text of the copies a round's message holds is bounded in bytes too, a

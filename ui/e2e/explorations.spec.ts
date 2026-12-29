@@ -159,13 +159,13 @@ test('a stuck round asks once, with the reason and what each answer would change
     expect(fits).toBe(true)
 })
 
-test('a finished exploration keeps the question canopy asked with the reply and result', async ({ page }) => {
+test('a finished exploration keeps the question with the reply and result', async ({ page }) => {
     await page.goto('tasks/explorations/3')
     await settled(page)
     await expect(page.getByRole('region', { name: 'Waiting for your answer' })).toHaveCount(0)
     const entry = page.getByTestId('exploration-advice').getByRole('listitem')
-    await expect(entry).toContainText('What new fact or change of scope would help?')
-    await expect(entry.getByRole('definition')).toHaveCount(3)
+    await expect(entry).toContainText('Round 2 asked')
+    await expect(entry).toContainText('Where can I check whether the suites also fail when run one at a time?')
     await expect(entry).toContainText('Look at the runs with a single worker in flaky/serial-runs.md.')
     await expect(entry).toContainText('All 40 runs with a single worker passed.')
 })

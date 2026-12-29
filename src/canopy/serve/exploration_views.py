@@ -89,16 +89,9 @@ def exploration_detail(ctx: Context, exploration_id: int, now: datetime) -> Expl
             missing=scope.missing,
         )
     waiting = exploration_rounds.waiting_question(found, latest)
-    # A quiet round alone does not establish that canopy ever asked for help. Only an actual reply does.
-    questions = {
-        row.reply_message_id: _question(row, asked)
-        for row in rounds
-        if row.reply_message_id is not None
-        and (asked := exploration_rounds.question_after(row)) is not None
-        and asked.round is None
-    }
+    questions = {row.reply_message_id: _question(row) for row in rounds if row.reply_message_id is not None}
     return ExplorationDetail(
-        waiting=_question(latest, waiting) if latest and waiting else None,
+        waiting=_question(waiting) if waiting is not None else None,
         draft=draft,
         exploration=_summary(ctx.conn, found),
         question=lines(found.question),
@@ -210,12 +203,12 @@ def _decision(decision: Decision | None) -> ExplorationDecision | None:
     )
 
 
-def _question(row: records.ExplorationRound, asked: exploration_rounds.Question) -> ExplorationQuestion:
+def _question(row: records.ExplorationRound) -> ExplorationQuestion:
     return ExplorationQuestion(
         question_id=row.id,
-        round=asked.round,
-        question=_flat(asked.question),
-        decision=_decision(asked.decision),
+        round=row.n,
+        question=_flat(row.said or ""),
+        decision=_decision(exploration_rounds.decision_of(row)),
     )
 
 
@@ -241,11 +234,11 @@ def _advice(
     row: records.Message,
     answer: records.ExplorationAnswer | None,
     numbers: Mapping[int, int],
-    canopy_question: ExplorationQuestion | None,
+    question: ExplorationQuestion | None,
 ) -> ExplorationAdvice:
     return ExplorationAdvice(
         message_id=row.id,
-        canopy_question=canopy_question,
+        question=question,
         at=db.parse_time(row.at),
         channel=row.channel or "",
         text=lines(row.body),

@@ -207,8 +207,8 @@ def test_done_and_stuck_end_the_rounds_with_the_rounds_own_word(
     assert "Which cluster" not in kept
     assert "different clusters" not in kept
     waiting = present(exploration_rounds.waiting_question(now, asked))
-    assert waiting.round == asked.n
-    assert present(waiting.decision).model_dump(mode="json") == decision()
+    assert waiting == asked
+    assert present(exploration_rounds.decision_of(waiting)).model_dump(mode="json") == decision()
     assert start.due(ctx.conn, datetime.now(UTC) + timedelta(days=60)) == []
 
 
@@ -242,6 +242,12 @@ def test_an_edit_during_a_round_takes_effect_next_round(scenario: Scenario, tmp_
     assert "What about weekends?" not in old
     assert present(explorations.latest_round(ctx.conn, 1)).outcome == outcome
     assert exploration_rounds.current(ctx.conn, 1) == (1, cache())
+    if outcome == "stuck":
+        assert not start.due(ctx.conn)
+        latest = explorations.latest_round(ctx.conn, 1)
+        asked = present(exploration_rounds.waiting_question(standing_now(ctx, 1), latest))
+        assert asked.said == "Which cluster?"
+        explorations.edit(ctx.conn, 1, until="Two fixes. Include their cost.")
     assert len(start.due(ctx.conn)) == 1
     # Even a caller holding the exploration from before the edit starts on the latest committed words.
     next_round = start.prepare(ctx, original, tick_id=None)
@@ -286,117 +292,6 @@ def test_an_edit_wakes_the_loop_once_and_cannot_extend_the_last_round(ctx: Conte
     explorations.set_budget(ctx.conn, 1, max_rounds=3)
     [due] = start.due(ctx.conn)
     assert due.question == "What else?"
-
-
-def test_held_ideas_yield_to_the_next_candidate_only_on_the_same_material(
-    ctx: Context,
-    exploration: records.Exploration,
-    tmp_path: Path,
-) -> None:
-    run_round(ctx, exploration.id, revised(cache(extra=("disk",)), reads=reads("a.md")))
-    held = run_round(ctx, exploration.id, report("unchanged", refutation=refutation("cache"), reads=reads("b.md")))
-    assert held.held_against == exploration_rounds.material_digest(held.sources_json)
-    # Even a fresh copy of the same bytes leaves the duty with the second candidate.
-    sourced(tmp_path, FILES)
-    ready = start.prepare(ctx, exploration, tick_id=None)
-    assert ready.standing.refute == "disk"
-    wrong = report("unchanged", refutation=refutation("network"))
-    reason = exploration_result.check(wrong, {exploration_result.STANDING_ENV: str(ready.standing_path)})
-    assert reason
-    assert "disk" in reason
-    refused = exploration_round.settle(ctx, ready.round.id, wrong)
-    assert refused.refused_reason == reason
-    assert refused.held_against is None
-    second = run_round(ctx, exploration.id, report("unchanged", refutation=refutation("disk"), reads=reads("c.md")))
-    assert second.held_against == held.held_against
-    assert second.carried_hold
-    assert not start.due(ctx.conn, datetime.now(UTC) + timedelta(days=60))
-    question = present(exploration_rounds.waiting_question(standing_now(ctx, exploration.id), second))
-    assert question.question == "What should I check next?"
-    reply = advised(ctx.conn, exploration.id, "Compare both checks.", question_id=second.id)
-    ready = start.prepare(ctx, standing_now(ctx, exploration.id), tick_id=None)
-    assert ready.standing.refute is None
-    assert "none assigned" in ready.prompt
-    done = report("unchanged", refutation=refutation("cache"), answers=[{"advice": reply, "answer": "Compared."}])
-    exploration_round.settle(ctx, ready.round.id, done)
-    sourced(tmp_path, {"c.md": "A new timing."})
-    assert not start.due(ctx.conn, datetime.now(UTC) + timedelta(days=60))
-    advised(ctx.conn, exploration.id, "Check the new timing.", question_id=ready.round.id)
-    assert start.prepare(ctx, standing_now(ctx, exploration.id), tick_id=None).standing.refute == "cache"
-
-
-@pytest.mark.parametrize("status", ["failed", "refused", "weakened"])
-def test_only_an_accepted_held_result_moves_the_duty(
-    ctx: Context,
-    exploration: records.Exploration,
-    status: str,
-) -> None:
-    run_round(ctx, exploration.id, first())
-    attempted = refutation("cache")
-    sent = {
-        "failed": report("failed", summary="Could not finish.", refutation=attempted),
-        "refused": report("unchanged", reads=reads("missing"), refutation=attempted),
-        "weakened": report("unchanged", reads=reads("b.md"), refutation=refutation("cache", "weakened")),
-    }
-    assert run_round(ctx, exploration.id, sent[status]).held_against is None
-    assert start.prepare(ctx, exploration, tick_id=None).standing.refute == "cache"
-
-
-def test_an_edit_undone_before_the_tick_does_not_buy_the_same_round(
-    ctx: Context,
-    exploration: records.Exploration,
-) -> None:
-    run_round(ctx, exploration.id, report("unchanged"))
-    explorations.edit(ctx.conn, exploration.id, until="What about weekends?")
-    undone = explorations.edit(ctx.conn, exploration.id, clear_until=True)
-    with pytest.raises(start.NotStarted, match="no new input"):
-        start.prepare(ctx, undone, tick_id=None)
-    assert len(explorations.rounds_of(ctx.conn, exploration.id)) == 1
-    assert standing_now(ctx, exploration.id).status is ExplorationStatus.STUCK
-
-
-def test_a_quiet_hold_gives_the_next_idea_a_turn_before_stopping(
-    ctx: Context,
-    exploration: records.Exploration,
-) -> None:
-    run_round(ctx, exploration.id, revised(cache(extra=("disk",)), reads=reads("a.md")))
-    quiet = run_round(ctx, exploration.id, report("unchanged", refutation=refutation("cache")))
-    assert not exploration_rounds.brought_new(ctx.conn, quiet)
-    next_up = start.prepare(ctx, exploration, tick_id=None)
-    assert next_up.standing.refute == "disk"
-    exploration_round.settle(ctx, next_up.round.id, report("unchanged", refutation=refutation("disk")))
-    with pytest.raises(start.NotStarted, match="no new input"):
-        start.prepare(ctx, exploration, tick_id=None)
-    assert len(explorations.rounds_of(ctx.conn, exploration.id)) == 3
-
-
-@pytest.mark.parametrize("during", [False, True])
-@pytest.mark.parametrize("field", ["question", "until"])
-def test_a_hold_on_the_old_wording_does_not_discharge_the_new_test(
-    ctx: Context,
-    exploration: records.Exploration,
-    field: str,
-    *,
-    during: bool,
-) -> None:
-    run_round(ctx, exploration.id, first())
-    ready = start.prepare(ctx, exploration, tick_id=None)
-
-    def edit() -> records.Exploration:
-        if field == "question":
-            return explorations.edit(ctx.conn, exploration.id, question="Why did the test fail twice?")
-        return explorations.edit(ctx.conn, exploration.id, until="Find two failures.")
-
-    if during:
-        edit()
-    exploration_round.settle(ctx, ready.round.id, report("unchanged", refutation=refutation("cache")))
-    if not during:
-        edit()
-    again = start.prepare(ctx, standing_now(ctx, exploration.id), tick_id=None)
-    assert again.standing.refute == "cache"
-    conclusion = cache().model_copy(update={"thinking": "Both failures were cache misses."})
-    done = report("done", rule_met=True, conclusion="The cache.", brief=conclusion)
-    assert exploration_round.settle(ctx, again.round.id, done).outcome is RoundOutcome.REFUSED
 
 
 def test_oldest_advice_keeps_its_place_and_a_reply_keeps_its_question(
@@ -447,6 +342,7 @@ def test_a_reply_keeps_its_question_after_failed_rounds_and_a_manual_retry(
         if standing_now(ctx, 1).status is ExplorationStatus.STUCK:
             advised(ctx.conn, 1, "Retry with the same answer.")
         run_round(ctx, 1, None)
+    advised(ctx.conn, 1, "Try again.")
     ready = start.prepare(ctx, standing_now(ctx, 1), tick_id=None)
     assert f'"answered_by_advice": {first_reply}' in ready.prompt
     assert ready.prompt.count("Which cluster?") == 1
@@ -466,6 +362,7 @@ def test_multiple_delayed_answers_each_keep_their_own_question(ctx: Context, exp
         if standing_now(ctx, 1).status is ExplorationStatus.STUCK:
             advised(ctx.conn, 1, "Retry.")
         run_round(ctx, 1, None)
+    advised(ctx.conn, 1, "Try again.")
     ready = start.prepare(ctx, standing_now(ctx, 1), tick_id=None)
     assert ready.standing.advice[:2] == (site, process)
     assert f'"question": "Which site?",\n  "answered_by_advice": {site}' in ready.prompt
@@ -477,62 +374,9 @@ def test_a_legacy_question_still_stops_at_once(ctx: Context, exploration: record
     old = run_round(ctx, exploration.id, report("stuck", question="Which log?"))
     assert old.outcome is RoundOutcome.STUCK
     waiting = exploration_rounds.waiting_question(standing_now(ctx, exploration.id), old)
-    assert waiting == exploration_rounds.Question(1, "Which log?", None)
+    assert waiting == old
+    assert old.said == "Which log?"
     assert start.due(ctx.conn, datetime.now(UTC) + timedelta(days=30)) == []
-
-
-def replay(scenario: Scenario, tmp_path: Path) -> Context:
-    """Return the journal's context after four days with fixed sources, a leader and no further evidence."""
-    ctx = context(scenario.env)
-    opened(ctx.conn, QUESTION, sourced(tmp_path, FILES))
-    again = report("unchanged", refutation=refutation("cache"), reads=reads("a.md"))
-    for day, sent in enumerate((first(), again, again, again)):
-        now = datetime.now(UTC) + timedelta(days=day)
-        for due in start.due(ctx.conn, now):
-            try:
-                ready = start.prepare(ctx, due, tick_id=None, now=now)
-            except start.NotStarted:
-                continue
-            with round_reports(sent, step_cost="0.125"):
-                assert main(["_explore", str(ready.round.id)], runner=InlineRunner()) == 0
-    assert standing_now(ctx, 1).status is ExplorationStatus.STUCK
-    return ctx
-
-
-def test_spend_before_the_guard(scenario: Scenario, tmp_path: Path) -> None:
-    """Same replay under the old rules. The leader is tested each day until three rounds in a row are flat."""
-    with (
-        mock.patch.object(exploration_rounds, "_same_inputs", autospec=True, return_value=False),
-        mock.patch.object(exploration_rounds, "_held", autospec=True, return_value=set()),
-    ):
-        ctx = replay(scenario, tmp_path)
-    assert len(agent_runs(scenario.agent_log)) == 4
-    assert exploration_budget.spent(ctx.conn, 1) == exploration_budget.Spent(rounds=4, priced=4, cost_usd=1.00)
-
-
-def test_no_more_spend_on_the_same_round(scenario: Scenario, tmp_path: Path) -> None:
-    ctx = replay(scenario, tmp_path)
-    assert len(agent_runs(scenario.agent_log)) == 2
-    shown = scenario.operator("show", "exploration:1").out
-    assert shown.count("What new fact or change of scope would help?") == 1
-    assert "Leave this unanswered" in shown
-    assert exploration_budget.spent(ctx.conn, 1) == exploration_budget.Spent(rounds=2, priced=2, cost_usd=0.50)
-    assert chore_runs.get_chore_run(ctx.conn, 3) is None
-    assert sources.copied(ctx.state_dir) == []
-    last = present(explorations.latest_round(ctx.conn, 1))
-    scenario.operator(
-        "reply",
-        "exploration:1",
-        "--question-id",
-        str(last.id),
-        "The cache expired just before the build.",
-    )
-    [reopened] = start.due(ctx.conn)
-    ready = start.prepare(ctx, reopened, tick_id=None)
-    assert ready.round.n == 3
-    assert '"canopy_question": "What new fact or change of scope would help?"' in ready.prompt
-    assert "The cache expired just before the build." in ready.prompt
-    assert start.due(ctx.conn) == []
 
 
 def test_a_reply_starts_one_due_round_and_only_the_operators_words_are_instructions(
@@ -571,26 +415,21 @@ def test_a_reply_starts_one_due_round_and_only_the_operators_words_are_instructi
     assert f'"answered_by_advice": {entry.id}' in data
     assert explorations.answers_of(ctx.conn, 1)[entry.id].round_id == next_round.round.id
     assert not explorations.pending_advice(ctx.conn, 1)
-    assert standing_now(ctx, 1).status is ExplorationStatus.SPENT
+    assert standing_now(ctx, 1).status is ExplorationStatus.STUCK
     assert exploration_budget.spent(ctx.conn, 1) == exploration_budget.Spent(rounds=2, priced=2, cost_usd=0.50)
-    assert not start.due(ctx.conn)
+    assert not explorations.set_budget(ctx.conn, 1, max_rounds=4).reopened
+    assert not start.due(ctx.conn, datetime.now(UTC) + timedelta(days=30))
 
 
-def test_three_quiet_rounds_even_on_changing_files_leave_it_stuck(
-    ctx: Context,
-    exploration: records.Exploration,
-    tmp_path: Path,
-) -> None:
+def test_three_rounds_that_bring_nothing_new_leave_it_stuck(ctx: Context, exploration: records.Exploration) -> None:
     run_round(ctx, exploration.id, first())
     again = report("unchanged", refutation=refutation("cache"), reads=reads("a.md"))
-    for n in range(2):
+    for _ in range(2):
         run_round(ctx, exploration.id, again)
-        sourced(tmp_path, {"b.md": f"disk entry {n}"})
         assert standing_now(ctx, exploration.id).status is ExplorationStatus.OPEN
     run_round(ctx, exploration.id, again)
     now = standing_now(ctx, exploration.id)
     assert (now.status, now.status_reason) == (ExplorationStatus.STUCK, "3 rounds in a row found nothing new")
-    assert now.waiting_after == 4
 
 
 def test_three_failed_rounds_leave_it_stuck_with_the_last_reason(
@@ -608,13 +447,11 @@ def test_three_failed_rounds_leave_it_stuck_with_the_last_reason(
 
 def test_a_failure_after_quiet_rounds_is_named_when_they_leave_it_stuck(
     ctx: Context,
-    tmp_path: Path,
     exploration: records.Exploration,
 ) -> None:
     run_round(ctx, exploration.id, first())
-    for n in range(2):
+    for _ in range(2):
         run_round(ctx, exploration.id, report("unchanged", refutation=refutation("cache"), reads=reads("a.md")))
-        sourced(tmp_path, {"b.md": f"disk entry {n}"})
     run_round(ctx, exploration.id, None, note="the round reported no result")
     now = standing_now(ctx, exploration.id)
     assert (now.status, now.status_reason) == (

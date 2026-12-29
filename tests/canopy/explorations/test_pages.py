@@ -175,7 +175,7 @@ def test_unsafe_or_ambiguous_address_is_refused_before_a_fetch(ctx: Context, add
     assert explorations.every(ctx.conn) == []
 
 
-@pytest.mark.parametrize("stop", ["conclusion", "early pause", "failed follow-up"])
+@pytest.mark.parametrize("stop", ["conclusion", "question", "failed follow-up"])
 def test_a_changed_page_does_not_replace_the_operator(ctx: Context, stop: str) -> None:
     e = explorations.open_(ctx.conn, QUESTION, sources=[explorations.parse_source("manual=" + ADDRESS)])
     [s] = explorations.resources(ctx.conn, e.id)
@@ -191,9 +191,7 @@ def test_a_changed_page_does_not_replace_the_operator(ctx: Context, stop: str) -
             done = report("done", rule_met=True, conclusion="Cold.", brief=brief("Cold."))
             exploration_rounds.settle(ctx.conn, ready.round.id, done)
         else:
-            exploration_rounds.settle(ctx.conn, ready.round.id, report("unchanged"))
-            with pytest.raises(start.NotStarted, match="no new input"):
-                start.prepare(ctx, e, tick_id=None)
+            exploration_rounds.settle(ctx.conn, ready.round.id, report("stuck", question="Which log?"))
             if stop == "failed follow-up":
                 advised(ctx.conn, e.id, "Check the latest.", question_id=ready.round.id)
                 [due] = start.due(ctx.conn)
@@ -209,4 +207,4 @@ def test_a_changed_page_does_not_replace_the_operator(ctx: Context, stop: str) -
         [refreshed] = explorations.resources(ctx.conn, e.id)
         assert refreshed.page_text == "Second."
         assert not start.due(ctx.conn)
-        assert bool(explorations.pending_advice(ctx.conn, e.id)) == (stop != "early pause")
+        assert bool(explorations.pending_advice(ctx.conn, e.id)) == (stop != "question")

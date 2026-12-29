@@ -13,7 +13,7 @@ it keeps no answer it is refining. Neither holds an idea still for weeks while i
 
 So canopy keeps **explorations**. The operator opens one with a question, the sources to read, a cadence, a budget,
 and a stopping rule. A tick starts a **round** when one is due; a round takes the one step it judges most valuable,
-tries to refute the assigned idea, and revises the **brief**. The operator's advice lands in the next round and is
+tries to refute its own leading idea, and revises the **brief**. The operator's advice lands in the next round and is
 answered there. canopy says something only when the view really changed, it is stuck, or it is done, with a digest
 of what is new since the operator last read.
 
@@ -58,7 +58,7 @@ Each in its own PRs, in order, and each used before the next is built.
     an agent of its own, `canopy-exploration`, closed to every tool but its result.
   - The brief is structured and versioned, and a revision is held to §47's rules in code: no dead end's name
     taken up again, nothing dropped silently, evidence that cites a recorded read, bounds on each part and the
-    whole, a refutation of the assigned idea, and every piece of advice answered.
+    whole, a refutation of the leading idea, and every piece of advice answered.
   - File ages from the rounds' hashes and any earlier `Fetched: YYYY-MM-DD` first line, in the round, the brief,
     and the source list. An optional `--fresh notes=30d` raises `exploration_source_stale` once, with a snooze.
     Only the operator updates a source. Stage 3 can record a page's actual fetch time separately.
@@ -127,7 +127,7 @@ operator's to decide.
 
 - Whether a round should count within `capacity.max_chores`, as designed, or apart from the chores.
 - The defaults: a round a day, 20 rounds, no dollar bound, three rounds that bring nothing new before it is stuck,
-  and the order in which to test candidates. Each is a guess until an exploration has run for weeks.
+  and a refutation asked of every round with a leading idea. Each is a guess until an exploration has run for weeks.
 - Whether a ruled-out idea should come back only under a new name, as designed, or by the operator's word on the
   old one.
 - Whether reading the brief should be what clears `exploration_changed`, as designed, or looking at the page at all.

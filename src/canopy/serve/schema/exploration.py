@@ -204,12 +204,12 @@ class ExplorationDecision(Model):
 
 
 class ExplorationQuestion(Model):
-    """A question for the operator, asked by a round or by canopy itself."""
+    """A round's question for the operator."""
 
     question_id: int
-    """The journal id of the round after which it was asked, unique even when two questions read alike."""
-    round: int | None
-    """The round asking, or None for canopy's own question when it stopped a repeat."""
+    """The journal id of the round that asked, unique even when two questions read alike."""
+    round: int
+    """Which round of this exploration asked."""
     question: str
     """What is missing, in full."""
     decision: ExplorationDecision | None
@@ -233,7 +233,7 @@ class ExplorationRound(Model):
     """What the round itself said when it ended stuck or done: its question for the operator, or its conclusion. A
     model's words, data; None for any other round."""
     decision: ExplorationDecision | None = None
-    """What hangs on the round's question. Absent before migration 0072."""
+    """What hangs on the round's question, when reported."""
     refused_reason: str | None = None
     """Why canopy's rules turned its revision down, in canopy's words; None unless it was refused."""
     version: int | None = None
@@ -270,8 +270,8 @@ class ExplorationAdvice(Model):
     """The channel it came through, such as `cli` or `web`; empty when none was recorded."""
     text: str
     """The operator's words."""
-    canopy_question: ExplorationQuestion | None = None
-    """The question canopy itself asked that this advice answers. A round's own question stays with the round."""
+    question: ExplorationQuestion | None = None
+    """The question this reply answers. None for ordinary advice."""
     answer: ExplorationAnswer | None = None
     """The answer a round gave it; None while none has."""
 

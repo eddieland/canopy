@@ -200,7 +200,7 @@ def _store(
     if (
         found.status is ExplorationStatus.STUCK
         and not (last and last.outcome is RoundOutcome.DONE)
-        and not exploration_rounds.paused_early(conn, found.id)
+        and not exploration_rounds.has_asked(conn, found.id)
     ):
         over = exploration_budget.over_budget(found, exploration_budget.spent(conn, found.id))
         explorations.set_status(conn, found.id, ExplorationStatus.SPENT if over else ExplorationStatus.OPEN, over)

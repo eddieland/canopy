@@ -76,9 +76,8 @@ the brief has a version you haven't read. Where one stands is one of five words:
 
 - **open**: a round starts when one is due.
 - **stuck**: its rounds stopped finding anything new or kept failing, its leading idea went back and forth, its
-  sources couldn't be read, or a round asked you something. If a round found nothing new and the next would get
-  the same materials and assignment, canopy stops before spending that round. Reply, edit the question or add a
-  source to help it along.
+  sources couldn't be read, or a round asked you something. If a round needs your help, answer on its page
+  or in the shell.
 - **done**: a round found its stopping rule met. Advice or an edit opens it again.
 - **budget spent**: its rounds used what you allowed. A larger budget, from the shell, opens it again.
 - **stopped**: you stopped it. Nothing starts it again; its brief stays to read.
@@ -87,19 +86,21 @@ the brief has a version you haven't read. Where one stands is one of five words:
 
 Top to bottom, the page is the order you'd want on a Monday morning.
 
-**Waiting for your answer** comes first when an exploration needs your help. A round can ask for a fact missing
-from your files. If another round would repeat the same work, canopy asks what to change before spending
-that round. A test that relies on a previous result for the leading idea can uncover new information.
-Canopy keeps it and asks for direction before spending more. After either early pause, your input allows
-one follow-up within budget. If it doesn't finish, it waits again. You'll see the whole question, why it matters
-and what each likely answer would change. Older questions may lack that explanation.
-Write your own reply under **Your answer** and use **Send answer**.
-If another tab has already answered, canopy refuses the old form. Reload to see what needs an answer now.
+**Waiting for your answer** comes first when a round needs your help. You'll see the whole question, why it
+matters and what each likely answer would change. Older questions may lack that explanation. Write your own
+reply under **Your answer** and use **Send answer**. If another tab has already answered, canopy refuses the
+old form. Reload to see what needs an answer now.
 
 In the shell, use the question id from `canopy show exploration:1`, for example
-`canopy reply exploration:1 --question-id 42 "Use the runbooks alone."`. Your answer joins the advice in
-order, with the question for context. It makes the next round due within the same budget. You can also leave it
-waiting. Reading costs no rounds.
+`canopy reply exploration:1 --question-id 42 "Use the runbooks alone."`.
+Once a round asks, your answer, an edit or a source approval makes one round due within the same budget.
+That round can finish, ask another question or wait for more advice. Raising the budget can pay for a
+waiting answer, but cannot buy a second attempt. You can also leave the question open. Reading costs no rounds.
+
+After an upgrade, you may see a question you've already answered. Older journals kept your words without
+the question id. Check your earlier messages under **Advice**, then confirm your answer in the form above.
+If a missing source kept the round from starting after a shell reply, restore it and repeat the same command.
+Once the round starts, repeating that command cannot start another.
 
 **The question** is yours, with the stopping rule if you gave one. The line under the title says where it
 stands, what it has used, and how often a round is due. If it stopped for another reason, canopy says why here.
@@ -122,8 +123,8 @@ with a reason, and a dead end never comes back under its old name. Read it as a 
 is what it is. **Earlier versions** fold beneath it; each loads when you open it.
 
 **Advice** makes the next round due now or as soon as the running round ends. It skips the interval and counts
-against your budget. When you answer a question canopy itself asked, the question stays above your words
-here. A round's answer appears under your words, and until then it says *not answered yet*.
+against your budget. When you answer a question, the question stays above your words here. The round's
+response appears under your words, and until then it says *not answered yet*.
 
 A round takes the oldest 20 messages. If the queue is full, your answer and its question wait together.
 If a round reports that it's done while advice still waits, the exploration stays stuck. Reply or edit
@@ -133,8 +134,8 @@ once more, since nothing undoes it. A round that's running finishes.
 
 **Rounds** lists each round, newest first: how it ended, the step it chose and why, and what it says it did. A
 *refused* round is one whose revision broke a rule: the brief stayed as it was, and the row says which rule in
-canopy's words. When a question leaves the top of the page, you can still read it here with the round that asked
-it. A round that said it was done shows its conclusion here too. Both are the model's words.
+canopy's words. A question you left unanswered stays with the round that asked it. A round that said it was
+done shows its conclusion here too. Both are the model's words.
 
 **Show files** lists what that round received, what it said it used, what waited and what was too large. Entries
 skipped during copying count by reason where known. A skipped directory counts once. The shell gives a short list

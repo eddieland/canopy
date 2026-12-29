@@ -1395,7 +1395,7 @@ export const mockExploration: ExplorationDetail = {
     advice: [
         {
             message_id: 22,
-            canopy_question: null,
+            question: null,
             at: '2026-09-24T12:00:00Z',
             channel: 'cli',
             text: 'Could the shipping price change explain it?',
@@ -1403,7 +1403,7 @@ export const mockExploration: ExplorationDetail = {
         },
         {
             message_id: 24,
-            canopy_question: null,
+            question: null,
             at: '2026-10-06T12:05:00Z',
             channel: 'web',
             text: 'Check the regions still on the old gateway.',

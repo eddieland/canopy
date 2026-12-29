@@ -718,7 +718,7 @@ def set_status(
     status: ExplorationStatus,
     reason: str | None,
     *,
-    waiting_after: int | None = None,
+    waiting_question_id: int | None = None,
 ) -> bool:
     """Record where exploration `exploration_id` stands, as the harness finds it, and why, in canopy's words.
 
@@ -731,7 +731,7 @@ def set_status(
         status=status,
         status_reason=reason,
         status_at=db.now(),
-        waiting_after=waiting_after,
+        waiting_question_id=waiting_question_id,
     )
     written = update.where("id = ? AND status != ?", exploration_id, ExplorationStatus.STOPPED).run(conn)
     return written.rowcount > 0

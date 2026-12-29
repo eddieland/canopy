@@ -49,6 +49,7 @@ from canopy.core.vocab import (
     DismissalReason,
     ExplorationStatus,
     ReviewRunStatus,
+    RoundOutcome,
     RunKind,
     RunStatus,
     SeenKind,
@@ -712,13 +713,12 @@ def _check_exploration_reply(
         .where("subject_kind = ? AND subject_id = ? AND submission = ?", ref.kind, ref.id, stored)
         .one(conn)
     )
-    if found.waiting_after is not None:
+    if found.waiting_question_id is not None:
         # The CLI may deliberately repeat pending words with this question's id. A reused form predates it.
         same_question = (
             found.status is ExplorationStatus.STUCK
             and last is not None
-            and last.n == found.waiting_after
-            and last.id == question_id
+            and last.id == found.waiting_question_id == question_id
             and last.reply_message_id is None
         )
         if same_question and (previous is None or submission is None):
@@ -727,7 +727,12 @@ def _check_exploration_reply(
         rounds = records.select(records.ExplorationRound).where("exploration_id = ?", found.id)
         asked = rounds.where("reply_message_id = ?", previous.id).one(conn)
         if asked is not None and asked.id == question_id and previous.body == text:
-            return Replied(message_id=previous.id, answers=previous.answers, new=False)
+            retry = Replied(message_id=previous.id, answers=previous.answers, new=False)
+            # A deliberate CLI retry can resume preparation (e.g. a missing source repaired).
+            # Once another round has started, an old submission can never buy a second attempt.
+            if submission is None and last == asked and found.status is ExplorationStatus.STUCK:
+                _advise_exploration(conn, found.id, retry, question_id=None)
+            return retry
         if asked is None and question_id is None:
             return None
     elif question_id is None:
@@ -775,10 +780,10 @@ def _advise_exploration(
         # The operator's own message alone is advice. Link it to the question before clearing the wait.
         link = records.update(records.ExplorationRound).set(reply_message_id=replied.message_id)
         linked = link.where(
-            "id = ? AND exploration_id = ? AND n = ? AND reply_message_id IS NULL",
+            "id = ? AND exploration_id = ? AND outcome = ? AND reply_message_id IS NULL",
             question_id,
             exploration_id,
-            found.waiting_after,
+            RoundOutcome.STUCK,
         ).run(conn)
         if not linked.rowcount:
             raise Refused("stale", "the question changed before your answer was recorded")
@@ -786,7 +791,7 @@ def _advise_exploration(
         status=status,
         status_reason=used_up,
         status_at=now,
-        waiting_after=None,
+        waiting_question_id=None,
     )
     reopened.where("id = ?", exploration_id).run(conn)
 

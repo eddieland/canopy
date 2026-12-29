@@ -35,7 +35,7 @@ from canopy.infra import logs
 from canopy.infra.text import one_line, printable
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
     from canopy.core import records
     from canopy.core.context import Context
@@ -99,7 +99,7 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
 ) -> int:
     """Open an exploration from PROMPT, or read from stdin when PROMPT is `-`.
 
-    Each round reads the sources as data, tests an idea against them, and revises a brief: what it thinks
+    Each round reads the sources as data, tries to refute its own leading idea, and revises a brief: what it thinks
     now, the candidates with the evidence for and against each, the open questions, and the dead ends. It writes
     nothing but that brief. `canopy show exploration:N` shows where it stands, and `canopy stop exploration:N` ends it.
 
@@ -392,6 +392,8 @@ def show(ctx: Context, exploration_id: int) -> None:
         found = explorations.get(ctx.conn, exploration_id)
         changes = explorations.changes(exploration_id).all(ctx.conn)
         rounds = explorations.rounds_of(ctx.conn, exploration_id)
+        advice = explorations.advice_of(ctx.conn, exploration_id)
+        answers = explorations.answers_of(ctx.conn, exploration_id)
     if found is None:
         raise CliError(f"canopy has no {_ref(exploration_id)}")
     click.echo(f"{_ref(found.id)}: {found.status}, opened {age(found.opened_at)} ago via {found.channel}")
@@ -406,10 +408,9 @@ def show(ctx: Context, exploration_id: int) -> None:
     _show_wording(found, changes)
     waiting = exploration_rounds.waiting_question(found, rounds[-1] if rounds else None)
     if waiting is not None:
-        who = f"Round {waiting.round}" if waiting.round is not None else "canopy"
-        click.echo(f"\n{who} asks: {_whole(waiting.question)}")
-        _show_decision(waiting.decision)
-        click.echo(f"  Reply with `canopy reply {_ref(found.id)} --question-id {rounds[-1].id} TEXT`.")
+        click.echo(f"\nRound {waiting.n} asks: {_whole(waiting.said or '')}")
+        _show_decision(exploration_rounds.decision_of(waiting))
+        click.echo(f"  Reply with `canopy reply {_ref(found.id)} --question-id {waiting.id} TEXT`.")
     _show_digest(ctx, found)
     if wait := explorations.waiting(ctx.conn, found.id):
         click.echo(f"  {wait} in the web UI")
@@ -424,12 +425,12 @@ def show(ctx: Context, exploration_id: int) -> None:
             click.echo(f"    {source.fetch_note}  {source.fetched_at or 'never fetched'}  {source.sha256 or ''}")
     click.echo(f"\nRounds ({len(rounds)}):")
     for entry in rounds:
-        _show_round(entry, shown=waiting is not None and waiting.round == entry.n)
+        _show_round(entry, shown=entry is waiting or entry.reply_message_id is not None)
     if not rounds:
         click.echo("  none yet")
     else:
         click.echo(f"  Files by round: `canopy exploration files {_ref(found.id)} --round N` (--all lists every path)")
-    _show_advice(ctx, found, rounds)
+    _show_advice(rounds, advice, answers)
 
 
 def replied(ctx: Context, exploration_id: int) -> None:
@@ -648,7 +649,7 @@ def _show_decision(decision: Decision | None) -> None:
 
 
 def _show_round(entry: records.ExplorationRound, *, shown: bool) -> None:
-    # The active question appears once, above the history.
+    # A question appears once, at the top while it waits or with its reply below.
     when = f"ended {age(entry.ended_at)} ago" if entry.ended_at else f"started {age(entry.started_at)} ago"
     made = f"  made version {entry.version}" if entry.version is not None else ""
     click.echo(f"  round {entry.n}  {entry.outcome or 'running'}  {when}{made}")
@@ -669,23 +670,20 @@ def _show_round(entry: records.ExplorationRound, *, shown: bool) -> None:
         click.echo(f"    refused: {one_line(entry.refused_reason)}")
 
 
-def _show_advice(ctx: Context, found: records.Exploration, rounds: Collection[records.ExplorationRound]) -> None:
-    advice = explorations.advice_of(ctx.conn, found.id)
+def _show_advice(
+    rounds: Collection[records.ExplorationRound],
+    advice: Collection[records.Message],
+    answers: Mapping[int, records.ExplorationAnswer],
+) -> None:
     if not advice:
         return
-    answers = explorations.answers_of(ctx.conn, found.id)
     numbers = {r.id: r.n for r in rounds}
-    # A round's own question appears with the round. Keep canopy's with the message that answered it.
-    asked = {
-        r.reply_message_id: exploration_rounds.question_after(r)
-        for r in rounds
-        if r.reply_message_id is not None and r.outcome is not RoundOutcome.STUCK
-    }
+    questions = {r.reply_message_id: r for r in rounds if r.reply_message_id is not None}
     click.echo(f"\nAdvice ({len(advice)}):")
     for message in advice:
-        if question := asked.get(message.id):
-            click.echo(f"  canopy asked: {_whole(question.question)}")
-            _show_decision(question.decision)
+        if asked := questions.get(message.id):
+            click.echo(f"  Round {asked.n} asked: {_whole(asked.said or '')}")
+            _show_decision(exploration_rounds.decision_of(asked))
         click.echo(f"  message {message.id}, your advice via {message.channel}, {age(message.at)} ago:")
         for line in printable(message.body).splitlines() or [""]:
             click.echo(f"    {line}")

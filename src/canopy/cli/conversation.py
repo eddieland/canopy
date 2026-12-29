@@ -513,6 +513,7 @@ def cmd_reply(click_ctx: click.Context, ref: str, text: str | None, question_id:
     On `exploration:N` your advice makes the next round due without waiting for the interval. That round takes the
     oldest 20 messages and counts against the budget. Advice reopens stuck or done work if the budget allows.
     To answer a waiting question, include the --question-id given with it by `canopy show exploration:N`.
+    Your answer makes one round due. If it cannot finish in that round, the exploration waits again.
 
     On a running run, `run:ID` for a worker or a planner and `review:ID` for a review, a lone letter is one of the
     options its question offers: the agent hears it on its next tool call, and has worked around the question

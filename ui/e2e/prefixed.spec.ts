@@ -1291,7 +1291,7 @@ test('a hidden ticket is listed again, and hidden for a week, as canopy hide doe
 test.describe('An exploration waiting on a phone', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
-    test('a reply to a stuck round is advice and the question returns to its history', async ({ page }) => {
+    test('a reply to a stuck round keeps the question beside it in Advice', async ({ page }) => {
         await page.goto('tasks/explorations/2')
         const panel = page.getByRole('region', { name: 'Waiting for your answer' })
         const answer = panel.getByRole('form', { name: 'Your answer' })
@@ -1308,7 +1308,10 @@ test.describe('An exploration waiting on a phone', () => {
         await expect(advice.getByRole('form', { name: 'Advice' })).toBeVisible()
         await page.reload()
         await expect(advice.getByText(words)).toHaveCount(1)
-        await expect(page.getByTestId('round-4')).toContainText('Use the runbooks alone.')
+        const reply = advice.getByRole('listitem').filter({ hasText: words })
+        await expect(reply).toContainText('Round 4 asked')
+        await expect(reply).toContainText('Use the runbooks alone.')
+        await expect(page.getByText('Use the runbooks alone.')).toHaveCount(1)
         await expect(panel).toHaveCount(0)
     })
 })

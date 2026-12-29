@@ -13,7 +13,6 @@ import {
     ExplorationAnswerPanel,
     ExplorationNews,
     ExplorationOpening,
-    ExplorationQuestionPanel,
     ExplorationReason,
     ExplorationRounds,
     ExplorationSources,
@@ -138,7 +137,7 @@ describe('ExplorationNews', () => {
     })
 })
 
-describe('ExplorationQuestionPanel', () => {
+describe('ExplorationAnswerPanel', () => {
     const question = `Did the test include ${'x'.repeat(200)} <b>at checkout</b>?`
     const decision = {
         why: 'Only that case can explain the drop in <b>both</b> regions.',
@@ -154,15 +153,16 @@ describe('ExplorationQuestionPanel', () => {
             throw new Error('no mock rounds')
         }
         const waiting = { question_id: 28, round: newest.n, question, decision }
+        const current = detail({
+            waiting,
+            status_reason: 'round 3 asks you a question',
+            rounds: [{ ...newest, outcome: 'stuck', version: null, said: question, decision }],
+        })
         show(
             <>
-                <ExplorationQuestionPanel waiting={waiting} />
-                <ExplorationReason detail={detail({ waiting, status_reason: 'round 3 asks you a question' })} />
-                <ExplorationRounds
-                    exploration={1}
-                    rounds={[{ ...newest, outcome: 'stuck', version: null, said: question, decision }]}
-                    waitingRound={waiting.round}
-                />
+                <ExplorationAnswerPanel detail={current} enabled />
+                <ExplorationReason detail={current} />
+                <ExplorationRounds detail={current} />
             </>,
         )
         const panel = within(screen.getByRole('region', { name: 'Waiting for your answer' }))
@@ -196,7 +196,7 @@ describe('ExplorationQuestionPanel', () => {
     it('binds a draft and its submission to one question even if a refresh repeats its wording', async () => {
         const client = new QueryClient()
         function page(id: number | null) {
-            const waiting = id === null ? null : { question_id: id, round: null, question, decision }
+            const waiting = id === null ? null : { question_id: id, round: 3, question, decision }
             const current = detail({ waiting })
             return (
                 <QueryClientProvider client={client}>
@@ -234,16 +234,26 @@ describe('ExplorationQuestionPanel', () => {
         expect(first?.submission).not.toBe(second?.submission)
     })
 
-    it('keeps the question canopy asked alongside the answer', () => {
+    it('shows the question once beside its reply, even before another round starts', () => {
         const [first] = mockExploration.advice
-        if (first === undefined) {
-            throw new Error('no mock advice')
+        const [newest] = mockExploration.rounds
+        if (first === undefined || newest === undefined) {
+            throw new Error('no mock advice or rounds')
         }
-        const asked = { question_id: 38, round: null, question, decision }
-        const past = detail({ advice: [{ ...first, canopy_question: asked }] })
-        show(<ExplorationAdvicePanel detail={past} enabled />)
+        const asked = { question_id: 38, round: newest.n, question, decision }
+        const past = detail({
+            advice: [{ ...first, question: asked, answer: null }],
+            rounds: [{ ...newest, outcome: 'stuck', version: null, said: question, decision }],
+        })
+        show(
+            <>
+                <ExplorationAdvicePanel detail={past} enabled />
+                <ExplorationRounds detail={past} />
+            </>,
+        )
         const entry = within(screen.getByTestId(`advice-${String(first.message_id)}`))
-        expect(entry.getByText('canopy asked')).toBeTruthy()
+        expect(screen.getAllByText(question)).toHaveLength(1)
+        expect(entry.getByText('Round 3 asked')).toBeTruthy()
         expect(entry.getByText(question)).toBeTruthy()
         expect(entry.getByText(decision.why)).toBeTruthy()
         expect(entry.getByText('Compare the two sets of declines.')).toBeTruthy()
@@ -255,27 +265,17 @@ describe('ExplorationQuestionPanel', () => {
         if (newest === undefined) {
             throw new Error('no mock rounds')
         }
-        show(
-            <ExplorationRounds
-                exploration={1}
-                rounds={[{ ...newest, outcome: 'stuck', version: null, said: question, decision }]}
-            />,
-        )
+        const past = detail({ rounds: [{ ...newest, outcome: 'stuck', version: null, said: question, decision }] })
+        show(<ExplorationRounds detail={past} />)
         const round = within(screen.getByTestId('round-3'))
         expect(round.getByText(question)).toBeTruthy()
         expect(round.getByText(decision.why)).toBeTruthy()
         expect(round.getByText('Compare the two sets of declines.')).toBeTruthy()
     })
 
-    it('credits canopy with a question asked before another round could start', () => {
-        const ask = 'What new fact or change of scope would help?'
-        show(<ExplorationQuestionPanel waiting={{ question_id: 28, round: null, question: ask, decision }} />)
-        expect(screen.getByText('canopy asks')).toBeTruthy()
-        expect(screen.getByText(ask)).toBeTruthy()
-    })
-
     it('still shows questions written before rounds explained their decision', () => {
-        show(<ExplorationQuestionPanel waiting={{ question_id: 28, round: 2, question, decision: null }} />)
+        const past = detail({ waiting: { question_id: 28, round: 2, question, decision: null } })
+        show(<ExplorationAnswerPanel detail={past} enabled />)
         expect(screen.getByText('Round 2 asks')).toBeTruthy()
         expect(screen.getByText(question)).toBeTruthy()
         expect(screen.queryByRole('heading', { name: 'Why it matters' })).toBeNull()
@@ -380,7 +380,7 @@ describe('ExplorationRounds', () => {
         const client = new QueryClient()
         const rounds = (running: boolean) => (
             <QueryClientProvider client={client}>
-                <ExplorationRounds exploration={1} rounds={[running ? { ...round, outcome: null } : round]} />
+                <ExplorationRounds detail={detail({ rounds: [running ? { ...round, outcome: null } : round] })} />
             </QueryClientProvider>
         )
         const view = render(rounds(true))
@@ -401,7 +401,7 @@ describe('ExplorationRounds', () => {
     })
 
     it('lists each round with how it ended, its step, and canopy’s reason for a refused one', () => {
-        show(<ExplorationRounds exploration={1} rounds={mockExploration.rounds} />)
+        show(<ExplorationRounds detail={mockExploration} />)
         const refused = within(screen.getByTestId('round-2'))
         expect(refused.getByText('refused')).toBeTruthy()
         expect(refused.getByText('step prune: The brief repeats itself.')).toBeTruthy()
@@ -421,12 +421,8 @@ describe('ExplorationRounds', () => {
             throw new Error('no mock rounds')
         }
         const asked = 'Which gateway do you mean: <b>the old one</b>?'
-        show(
-            <ExplorationRounds
-                exploration={1}
-                rounds={[{ ...newest, outcome: 'stuck', version: null, said: asked }, ...earlier]}
-            />,
-        )
+        const past = detail({ rounds: [{ ...newest, outcome: 'stuck', version: null, said: asked }, ...earlier] })
+        show(<ExplorationRounds detail={past} />)
         const line = screen.getByTestId('round-3-said')
         // As text: markup in a model's words is shown, never rendered.
         expect(line.textContent).toBe(`The round asks: ${asked}`)
@@ -443,19 +439,15 @@ describe('ExplorationRounds', () => {
         if (newest === undefined) {
             throw new Error('no mock rounds')
         }
-        show(
-            <ExplorationRounds
-                exploration={1}
-                rounds={[{ ...newest, outcome: 'done', said: 'The gateway client is the cause.' }]}
-            />,
-        )
+        const done = detail({ rounds: [{ ...newest, outcome: 'done', said: 'The gateway client is the cause.' }] })
+        show(<ExplorationRounds detail={done} />)
         expect(screen.getByTestId('round-3-said').textContent).toBe(
             'The round concludes: The gateway client is the cause.',
         )
     })
 
     it('says none has run yet', () => {
-        show(<ExplorationRounds exploration={1} rounds={[]} />)
+        show(<ExplorationRounds detail={detail({ rounds: [] })} />)
         expect(screen.getByText('none yet: a tick starts its first when one is due')).toBeTruthy()
     })
 })

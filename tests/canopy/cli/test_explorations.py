@@ -663,7 +663,13 @@ def test_show_keeps_the_entire_question_and_its_options_once(scenario: Scenario,
     asked = a_round(scenario.conn, 1, outcome=RoundOutcome.STUCK, said=question)
     details = json.dumps(decision(why=why, answer=answer, effect=effect))
     records.update(records.ExplorationRound).set(decision_json=details).where("id = ?", asked.id).run(scenario.conn)
-    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, "round 1 asks you a question", waiting_after=1)
+    explorations.set_status(
+        scenario.conn,
+        1,
+        ExplorationStatus.STUCK,
+        "round 1 asks you a question",
+        waiting_question_id=asked.id,
+    )
     showing = scenario.operator("show", REF).out
     assert showing.index("Round 1 asks:") < showing.index("Sources (1)")
     assert f"canopy reply exploration:1 --question-id {asked.id} TEXT" in showing
@@ -674,12 +680,19 @@ def test_show_keeps_the_entire_question_and_its_options_once(scenario: Scenario,
         assert showing.count(field) == history.count(field) == 1
 
 
-def test_reply_to_canopy_names_the_question_shown_and_keeps_it_with_the_answer(scenario: Scenario, notes: Path) -> None:
+def test_reply_uses_the_question_id_and_keeps_the_question_with_the_answer(scenario: Scenario, notes: Path) -> None:
     open_one(scenario, notes)
     open_one(scenario, notes)
-    other = a_round(scenario.conn, 2)
-    asked = a_round(scenario.conn, 1)
-    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, FLAT, waiting_after=asked.n)
+    question = "Which step should I check?"
+    other = a_round(scenario.conn, 2, outcome=RoundOutcome.STUCK, said=question)
+    asked = a_round(scenario.conn, 1, outcome=RoundOutcome.STUCK, said=question)
+    explorations.set_status(
+        scenario.conn,
+        1,
+        ExplorationStatus.STUCK,
+        "round 1 asks you a question",
+        waiting_question_id=asked.id,
+    )
     showing = scenario.operator("show", REF).out
     assert f"canopy reply {REF} --question-id {asked.id} TEXT" in showing
     for args in ((), ("--question-id", str(other.id))):
@@ -689,11 +702,43 @@ def test_reply_to_canopy_names_the_question_shown_and_keeps_it_with_the_answer(s
     assert explorations.advice_of(scenario.conn, 1) == []
     scenario.operator("reply", REF, "--question-id", str(asked.id), ADVICE)
     history = scenario.operator("show", REF).out
-    question = "What new fact or change of scope would help?"
-    for field in (question, "Why it matters", "I have more information.", "Leave this unanswered"):
-        assert showing.count(field) == history.count(field) == 1
+    assert showing.count(question) == history.count(question) == 1
+    assert f"Round 1 asked: {question}" in history
     assert history.index("Advice (1)") < history.index(question) < history.index(ADVICE)
     assert "--question-id" not in history
+
+
+def test_an_identical_cli_answer_can_retry_preparation_only_until_the_round_starts(
+    scenario: Scenario,
+    notes: Path,
+) -> None:
+    open_one(scenario, notes)
+    asked = a_round(scenario.conn, 1, outcome=RoundOutcome.STUCK, said="Which step should I check?")
+    explorations.set_status(
+        scenario.conn,
+        1,
+        ExplorationStatus.STUCK,
+        "round 1 asks you a question",
+        waiting_question_id=asked.id,
+    )
+    command = ("reply", REF, "--question-id", str(asked.id))
+    scenario.operator(*command, ADVICE)
+    [message] = explorations.pending_advice(scenario.conn, 1)
+
+    # Preparation failed before recording a round. The operator restores the missing source and retries.
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, "no source could be read")
+    assert "reply refused (stale)" in scenario.operator(*command, "Different answer.", code=1).err
+    retry = scenario.operator(*command, ADVICE).out
+    assert f"Message {message.id} on {REF} already says this" in retry
+    assert "Round 2 of 20 is due now." in retry
+    assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.OPEN
+    assert present(explorations.latest_round(scenario.conn, 1)).reply_message_id == message.id
+
+    a_round(scenario.conn, 1, outcome=RoundOutcome.FAILED)
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, "round 2 failed")
+    assert "reply refused (stale)" in scenario.operator(*command, ADVICE, code=1).err
+    assert present(explorations.get(scenario.conn, 1)).status is ExplorationStatus.STUCK
+    assert explorations.advice_of(scenario.conn, 1) == [message]
 
 
 def test_a_question_id_does_not_send_a_message_to_a_different_kind_of_subject(scenario: Scenario) -> None:

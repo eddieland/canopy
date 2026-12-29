@@ -43,7 +43,7 @@ def test_only_an_exact_first_line_can_age_the_file_and_never_renew_it(ctx: Conte
     docs = sourced(tmp_path, files)
     os.utime(tmp_path / "docs" / "copied", (0, 0))
     opened(ctx.conn, QUESTION, docs)
-    one = run_round(ctx, 1, report("unchanged", reads=reads("old")), now=FIRST)
+    one = run_round(ctx, 1, report("unchanged"), now=FIRST)
     dates = exploration_age.files_of(ctx.conn, one)
     assert dates["docs", "copied"].modified == "1970-01-01"
     assert dates["docs", "old"].fetched == "2026-11-27"

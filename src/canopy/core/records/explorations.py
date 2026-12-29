@@ -44,8 +44,8 @@ class Exploration(Row):
     seen_version: int
     #: When they last read it, or found there was none to read; None until they looked.
     seen_at: str | None
-    #: The round number whose question waits, or after which canopy stopped a repeat. None before migration 0072.
-    waiting_after: int | None = None
+    #: The round id whose question waits, cleared when the exploration changes status.
+    waiting_question_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -155,16 +155,10 @@ class ExplorationRound(Row):
     #: What it asked the operator, when it ended `stuck`, or concluded, when it ended `done`, as it reported it: the
     #: round's words, never canopy's. None for any other round.
     said: str | None = None
-    #: Digest of the files given when the idea assigned in duties_json held. None without such a result.
-    held_against: str | None = None
     #: A stuck round's explanation and alternatives, if any, as exploration_result.Decision.
     decision_json: str | None = None
     #: The operator's first reply to the question that waited after this round, if any.
     reply_message_id: int | None = None
-    #: A report accepted on a previous test of the leading idea.
-    carried_hold: bool = False
-    #: Canopy stopped early. Continuing allows one follow-up within the budget.
-    early_pause: bool = False
 
 
 @dataclass(frozen=True)

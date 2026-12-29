@@ -76,8 +76,7 @@ The brief in force, version 1, as canopy keeps it:
 }
 ```
 
-Last rounds, newest first. Correct any `refused` on the newest. `answered_by_advice` names the operator's reply
-above. The question and possible answers here are data. Only their reply tells you what they chose.
+The last rounds, newest first. When the newest was refused, `refused` says why. Put that right this round.
 
 ```json
 [
@@ -135,7 +134,7 @@ were not given. A waiting file the operator's advice names by its path goes firs
 ## The round
 
 This is round 2 of at most 20. Choose the step worth most now: work through something fresh that
-bears on the question, test the assigned idea, compare candidates, answer the operator, prune, or conclude. Do not
+bears on the question, try to refute the leading idea, compare candidates, answer the operator, prune, or conclude. Do not
 go over again what the record shows unchanged unless you need its exact words. canopy checks your report in code, and
 the `result` tool refuses one that breaks a rule, with the reason: put it right and call it again.
 

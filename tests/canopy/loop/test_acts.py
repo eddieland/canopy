@@ -83,12 +83,12 @@ def test_act_messages_a_running_run_and_stops_its_ticket_as_asked(scenario: Scen
 def test_an_unbound_act_cannot_answer_a_waiting_question(scenario: Scenario) -> None:
     opened(scenario.conn)
     asked = a_round(scenario.conn, 1, outcome=RoundOutcome.STUCK, said="Which log?")
-    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, FLAT, waiting_after=asked.n)
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, FLAT, waiting_question_id=asked.id)
     refused = act({"verb": "reply", "ref": "exploration:1", "text": "The second one."}).said()
     assert refused.error
     assert "--question-id" in refused.text
     assert not explorations.pending_advice(scenario.conn, 1)
-    assert present(explorations.get(scenario.conn, 1)).waiting_after == asked.n
+    assert present(explorations.get(scenario.conn, 1)).waiting_question_id == asked.id
 
 
 def test_act_advises_an_exploration_and_stops_it(scenario: Scenario) -> None:

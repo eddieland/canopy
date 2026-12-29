@@ -17,7 +17,7 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import exploration_brief, exploration_budget, exploration_result, exploration_rounds, records
+from canopy.core import exploration_brief, exploration_budget, exploration_result, records
 from canopy.core.exploration_brief import Brief
 from canopy.core.vocab import ChoreRunStatus, ExplorationSourceKind, ExplorationStatus, RoundOutcome, SourceState
 
@@ -280,8 +280,7 @@ class _Round:
     decision: exploration_result.Decision | None = None
     #: The advice it answered, by its place in the exploration's advice, and each answer.
     answers: Mapping[int, str] | None = None
-    held: str | None = None
-    #: The operator's reply to a question canopy asked after this round, by its place in the advice.
+    #: The operator's reply to this round's question, by its place in the advice.
     reply: int | None = None
 
 
@@ -424,7 +423,6 @@ _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
                 RoundOutcome.UNCHANGED,
                 ("read", "The runbooks may say who writes the audit table."),
                 "The runbooks name no writer of the audit table.",
-                held="audit-join",
             ),
             _Round(
                 -8 * _DAY,
@@ -479,9 +477,10 @@ _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
             ),
             _Round(
                 -15 * _DAY,
-                RoundOutcome.UNCHANGED,
+                RoundOutcome.STUCK,
                 ("read", "The runner logs are unread."),
                 "The runner notes show failures on every runner alike.",
+                said="Where can I check whether the suites also fail when run one at a time?",
                 reply=0,
             ),
             _Round(
@@ -595,7 +594,6 @@ def _seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], e
         max_cost_usd=None,
         status=e.status,
         status_reason=e.reason,
-        waiting_after=len(e.rounds) if e.status is ExplorationStatus.STUCK else None,
         status_at=at(last if e.status is not ExplorationStatus.OPEN else e.opened),
         channel="cli",
         opened_at=at(e.opened),
@@ -814,8 +812,7 @@ def _round(
             digest="ab" * 32,
         )
     answers = tuple(messages[place] for place in entry.answers or ())
-    duties = exploration_result.Duties(answer=answers, refute=entry.held, prune=False)
-    snapshot = json.dumps(sources)
+    duties = exploration_result.Duties(answer=answers, refute=None, prune=False)
     insert = records.insert(
         records.ExplorationRound,
         exploration_id=e.id,
@@ -823,10 +820,8 @@ def _round(
         run_id=ran.id,
         tick_id=None,
         message_id=None,
-        sources_json=snapshot,
+        sources_json=json.dumps(sources),
         duties_json=duties.to_json(scoping=e.id == NEW),
-        held_against=exploration_rounds.material_digest(snapshot) if entry.held else None,
-        early_pause=entry.reply is not None,
         reply_message_id=messages[entry.reply] if entry.reply is not None else None,
         outcome=entry.outcome,
         step_kind=entry.step[0],
@@ -840,6 +835,8 @@ def _round(
         ended_at=at(entry.started + 15),
     )
     [written] = insert.returned(conn)
+    if newest and entry.outcome is RoundOutcome.STUCK:
+        records.update(records.Exploration).set(waiting_question_id=written.id).where("id = ?", e.id).run(conn)
     return written.id
 
 

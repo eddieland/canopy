@@ -114,6 +114,7 @@ def test_answering_on_the_page_waits_for_budget_and_cannot_answer_twice(ctx: Con
     assert after["waiting"] is None
     assert after["exploration"]["standing"] == "spent"
     assert after["rounds"][0]["decision"] == decision()
+    assert after["advice"][0]["question"] == waiting
     [answer] = explorations.pending_advice(ctx.conn, found.id)
     assert present(exploration_rounds.get(ctx.conn, asked.id)).reply_message_id == answer.id
     assert not start.due(ctx.conn)
@@ -134,7 +135,9 @@ def test_answering_on_the_page_waits_for_budget_and_cannot_answer_twice(ctx: Con
     for submission in (form["submission"], "other-tab"):
         stale = c.post(f"{path}/replies", json={**form, "submission": submission}, headers=headers)
         assert refused(stale).startswith("stale:")
-    latest = c.get(path).json()["waiting"]
+    shown = c.get(path).json()
+    assert shown["advice"][0]["question"] == waiting
+    latest = shown["waiting"]
     assert (latest["question"], latest["question_id"]) == ("Which day?", settled.id)
     assert explorations.advice_of(ctx.conn, found.id) == [answer]
     assert present(exploration_rounds.get(ctx.conn, settled.id)).reply_message_id is None
@@ -147,7 +150,8 @@ def test_answers_belong_only_to_the_question_shown_even_for_identical_questions(
     asked = "Which sample?"
     for found in (first, second):
         row = a_round(ctx.conn, found.id, outcome=RoundOutcome.STUCK, said=asked)
-        explorations.set_status(ctx.conn, found.id, ExplorationStatus.STUCK, FLAT, waiting_after=row.n)
+        reason = "round 1 asks you a question"
+        explorations.set_status(ctx.conn, found.id, ExplorationStatus.STUCK, reason, waiting_question_id=row.id)
     path = f"/api/explorations/{second.id}"
     other = c.get(f"/api/explorations/{first.id}").json()["waiting"]
     waiting = c.get(path).json()["waiting"]
@@ -170,26 +174,32 @@ def test_answers_belong_only_to_the_question_shown_even_for_identical_questions(
     assert c.get(f"/api/explorations/{first.id}").json()["waiting"] == other
 
 
-def test_canopys_question_stays_with_its_reply_and_never_with_other_advice(ctx: Context) -> None:
+def test_the_question_stays_with_its_reply_and_never_with_other_advice(ctx: Context) -> None:
     c, headers = signed_in_client(ctx)
     a_round(ctx.conn, opened(ctx.conn).id)  # Put the journal id ahead of the round number.
     found = opened(ctx.conn)
     path = f"/api/explorations/{found.id}"
     a_round(ctx.conn, found.id)
     assert c.post(f"{path}/replies", json=ADVICE, headers=headers).json()["new"]
-    quiet = a_round(ctx.conn, found.id)
-    explorations.set_status(ctx.conn, found.id, ExplorationStatus.STUCK, FLAT, waiting_after=quiet.n)
+    asked = a_round(ctx.conn, found.id, outcome=RoundOutcome.STUCK, said="Which sample?")
+    explorations.set_status(
+        ctx.conn,
+        found.id,
+        ExplorationStatus.STUCK,
+        "round 2 asks you a question",
+        waiting_question_id=asked.id,
+    )
     waiting = c.get(path).json()["waiting"]
-    assert (waiting["round"], waiting["question_id"]) == (None, quiet.id)
-    assert waiting["decision"]["why"].startswith("Round 2")
+    assert (waiting["round"], waiting["question_id"]) == (2, asked.id)
+    assert waiting["question"] == asked.said
     form = {**ADVICE, "submission": "form-0002", "question_id": waiting["question_id"]}
     sent = c.post(f"{path}/replies", json=form, headers=headers).json()
     after = c.get(path).json()
     assert after["waiting"] is None
     before, reply = after["advice"]
-    assert before["canopy_question"] is None
+    assert before["question"] is None
     assert reply["message_id"] == sent["message_id"]
-    assert reply["canopy_question"] == waiting
+    assert reply["question"] == waiting
 
 
 def test_marking_an_exploration_read_clears_what_is_new(ctx: Context) -> None:

@@ -51,7 +51,8 @@ def test_deciding_during_a_round_cannot_change_its_inputs_or_lose_the_next_round
     assert not start.due(ctx.conn)
     assert "next" not in exploration_rounds.standing_of(ctx.conn, running.round).sources
     exploration_rounds.settle(ctx.conn, running.round.id, report("stuck", decision=decision(), question="why?"))
-    assert start.due(ctx.conn) == [e]
+    assert not start.due(ctx.conn)
+    advised(ctx.conn, e.id, "Check the new source.", question_id=running.round.id)
     assert set(start.prepare(ctx, e, tick_id=None).standing.sources) == {"docs", "next"}
 
 

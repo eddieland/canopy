@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Square } from 'lucide-react'
-import type { ReactNode } from 'react'
 import { useState } from 'react'
 
 import {
@@ -18,7 +17,6 @@ import type {
     ExplorationBrief,
     ExplorationDecision,
     ExplorationDetail,
-    ExplorationQuestion,
     ExplorationRound,
     ExplorationSource,
     ExplorationVersion,
@@ -130,30 +128,9 @@ export function ExplorationAnswerPanel({ detail, enabled }: { detail: Exploratio
         ) : null
     }
     return (
-        <ExplorationQuestionPanel waiting={waiting}>
-            <ReplyForm
-                key={waiting.question_id}
-                target={{ kind: 'exploration', id: exploration.id, enabled, questionId: waiting.question_id }}
-                onReplied={(reply, line) => setReceipt({ id: reply.message_id, line })}
-            />
-        </ExplorationQuestionPanel>
-    )
-}
-
-/** What needs an answer now, in full. Name who asks so the model's words stay distinct from canopy's. */
-export function ExplorationQuestionPanel({
-    waiting,
-    children,
-}: {
-    waiting: ExplorationQuestion
-    children?: ReactNode
-}) {
-    return (
         <Panel aria-label="Waiting for your answer" className="border-status-blocked/40">
             <PanelHeader label="Waiting for your answer">
-                <span className="readout text-xs text-status-blocked">
-                    {waiting.round === null ? 'canopy asks' : `Round ${String(waiting.round)} asks`}
-                </span>
+                <span className="readout text-xs text-status-blocked">{`Round ${String(waiting.round)} asks`}</span>
             </PanelHeader>
             <div className="bg-status-blocked/8 p-3 text-sm">
                 <p className="max-w-3xl font-medium wrap-anywhere whitespace-pre-wrap">
@@ -161,7 +138,11 @@ export function ExplorationQuestionPanel({
                 </p>
                 {waiting.decision !== null && <Decision decision={waiting.decision} />}
             </div>
-            {children}
+            <ReplyForm
+                key={waiting.question_id}
+                target={{ kind: 'exploration', id: exploration.id, enabled, questionId: waiting.question_id }}
+                onReplied={(reply, line) => setReceipt({ id: reply.message_id, line })}
+            />
         </Panel>
     )
 }
@@ -341,12 +322,12 @@ export function ExplorationAdvicePanel({ detail, enabled }: { detail: Exploratio
 }
 
 function Advice({ advice }: { advice: ExplorationAdvice }) {
-    const asked = advice.canopy_question
+    const asked = advice.question
     return (
         <li className="flex flex-col gap-2 px-3 py-2 text-sm" data-testid={`advice-${String(advice.message_id)}`}>
             {asked && (
                 <div className="wrap-anywhere">
-                    <p className="text-xs text-muted-foreground">canopy asked</p>
+                    <p className="text-xs text-muted-foreground">{`Round ${String(asked.round)} asked`}</p>
                     <p className="font-medium whitespace-pre-wrap">
                         <LinkedText text={asked.question} />
                     </p>
@@ -434,17 +415,11 @@ export function ExplorationActions({ detail }: { detail: ExplorationDetail }) {
 /**
  * An exploration's rounds, newest first: each one's number, how it ended, the step it chose and why, and what it says
  * it did, a model's words, as text; a refused one shows canopy's reason, and one that made a version of the brief
- * says which. A round's question stays here except while the page leads with it.
+ * says which. A question shows once, at the top while waiting, beside its reply or here if left unanswered.
  */
-export function ExplorationRounds({
-    exploration,
-    rounds,
-    waitingRound,
-}: {
-    exploration: number
-    rounds: ExplorationRound[]
-    waitingRound?: number | null
-}) {
+export function ExplorationRounds({ detail }: { detail: ExplorationDetail }) {
+    const { rounds, exploration, waiting, advice } = detail
+    const answered = new Set(advice.map((entry) => entry.question?.round))
     return (
         <Panel data-testid="exploration-rounds">
             <PanelHeader label="Rounds">
@@ -457,9 +432,9 @@ export function ExplorationRounds({
                     {rounds.map((round) => (
                         <Round
                             key={round.n}
-                            exploration={exploration}
+                            exploration={exploration.id}
                             round={round}
-                            asking={round.n === waitingRound}
+                            questionShown={round.n === waiting?.round || answered.has(round.n)}
                         />
                     ))}
                 </ol>
@@ -478,7 +453,15 @@ const OUTCOME_TEXT: Record<NonNullable<ExplorationRound['outcome']>, string> = {
     failed: 'text-status-failed',
 }
 
-function Round({ exploration, round, asking }: { exploration: number; round: ExplorationRound; asking: boolean }) {
+function Round({
+    exploration,
+    round,
+    questionShown,
+}: {
+    exploration: number
+    round: ExplorationRound
+    questionShown: boolean
+}) {
     const [open, setOpen] = useState(false)
     return (
         <Collapsible asChild open={open} onOpenChange={setOpen}>
@@ -507,7 +490,7 @@ function Round({ exploration, round, asking }: { exploration: number; round: Exp
                     </p>
                 )}
                 {round.summary !== null && <p className="whitespace-pre-wrap">{round.summary}</p>}
-                {!asking && round.said !== null && (
+                {!questionShown && round.said !== null && (
                     <div className="max-w-3xl">
                         <p className="wrap-anywhere whitespace-pre-wrap" data-testid={`round-${String(round.n)}-said`}>
                             <span className="text-xs text-muted-foreground">

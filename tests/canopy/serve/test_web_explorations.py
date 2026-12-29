@@ -13,13 +13,14 @@ from tests.canopy.exploration_helpers import a_round, a_version, advised, answer
 from tests.canopy.web_helpers import client, signed_in_client
 
 
-def test_the_question_canopy_asked_stays_with_the_answer_after_completion(backend: Backend) -> None:
+def test_the_question_stays_with_the_answer_after_completion(backend: Backend) -> None:
     number = mock_explorations.DONE
     shown = client(None, backend).get(f"/api/explorations/{number}").json()
     with backend.open() as ctx:
         _, asked, _ = explorations.rounds_of(ctx.conn, number)
     [reply] = shown["advice"]
-    assert reply["canopy_question"]["question_id"] == asked.id
+    assert reply["question"]["question_id"] == asked.id
+    assert reply["question"]["question"] == asked.said
     assert reply["message_id"] == asked.reply_message_id
     assert reply["answer"]["round"] == 3
 
