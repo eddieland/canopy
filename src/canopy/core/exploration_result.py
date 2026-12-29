@@ -168,8 +168,9 @@ class Report(BaseModel):
 
     status: Literal["revised", "unchanged", "stuck", "done", "failed"] = Field(
         description="How the round ended: `revised` when you changed the brief, which `brief` then carries whole; "
-        "`unchanged` when you did your step and nothing in the brief needs to change; `stuck` when you cannot get "
-        "further without the operator, which `question` asks; `done` when the operator's stopping rule is met, with "
+        "`stuck` when you need the operator to proceed. If nothing new turned up and one answer would decide what "
+        "to try next, ask now in `question`. Use `unchanged` when the brief stands and no such answer is needed. "
+        "Use `done` when the operator's stopping rule is met, with "
         "`rule_met`, the answer in `conclusion`, and the brief's final version in `brief`; `failed` when you could "
         "not do the round, with why in `summary`.",
     )
@@ -212,8 +213,9 @@ class Report(BaseModel):
     )
     question: Question | None = Field(
         default=None,
-        description="Only with `stuck`: what you need from the operator to go on, in at most "
-        f"{MAX_QUESTION} characters.",
+        description="Only with `stuck`. Ask one question in one sentence, including why the answer matters. "
+        "Do not ask for what the sources or advice settle, or what you can check yourself. "
+        f"At most {MAX_QUESTION} characters.",
     )
     conclusion: Conclusion | None = Field(
         default=None,

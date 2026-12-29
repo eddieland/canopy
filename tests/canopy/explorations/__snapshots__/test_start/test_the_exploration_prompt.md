@@ -154,8 +154,13 @@ the `result` tool refuses one that breaks a rule, with the reason: put it right 
 - The idea to try to refute: `cache`. When one is named, look for what would make it wrong, and report in
   `refutation` how that came out: `held`, `weakened`, or `refuted`. A refuted idea no longer leads the brief.
 - The brief is within its bound: this round owes no pruning.
-- `unchanged` when your step changed nothing in the brief. `stuck`, with your `question` for the operator, when you
-  cannot get further without them. `failed`, with why in `summary`, when you could not do the round.
+- Before reporting `unchanged`, consider what to try next. If you found nothing new and one answer from the operator
+  would decide your next step, report `stuck` now, even if the leading idea held. In `question`, ask for the one fact,
+  choice or clarification that matters most. Use one sentence that says why you need it. Listing gaps in `summary`
+  alone does not ask the operator.
+- Do not ask if the sources or advice already tell you, a useful check remains, or the answer would change nothing.
+  Use `unchanged` when the brief stands, no answer is needed and the stopping rule is still unmet.
+- `failed`, with why in `summary`, when you could not do the round.
 - `done` only when the operator's stopping rule is met, every part of it as they wrote it, or, when they gave none,
   the question is answered as well as these sources allow. Send `rule_met`, your `conclusion`, and the whole brief,
   with the conclusion at the top of `thinking`.
