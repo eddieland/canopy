@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, NamedTuple
 
 from canopy.core import db, records, spend, sql
-from canopy.core.vocab import BuildAction, ConnectorRunStatus, Decider, Phase, TickStatus
+from canopy.core.vocab import BuildAction, BuildHold, ConnectorRunStatus, Decider, Phase, TickStatus
 from canopy.loop import phases, red_builds, requested_reviews, rulings
 
 if TYPE_CHECKING:
@@ -55,11 +55,13 @@ MOVES: Final[Mapping[BuildAction, str]] = {
     BuildAction.RESUME: f"{Phase.CI_RED}_resume",
     BuildAction.WAIT: f"{Phase.CI_RED}_wait",
 }
+#: A wait on one hold supplies no evidence about another. Only the CI waits replay uses these rows.
+WAITS: Final = {hold: f"{MOVES[BuildAction.WAIT]}:{hold}" for hold in BuildHold}
 #: The row a ticket with no row held counts under: `closed` when the tracker said it was closed, else `none`.
 CLOSED: Final = "closed"
 NONE: Final = "none"
 #: The rows in the order the report lists them: the vocabulary's, then those above.
-ROW_ORDER: Final[Sequence[str]] = (*(str(p) for p in Phase), *MOVES.values(), REQUEST, CLOSED, NONE)
+ROW_ORDER: Final[Sequence[str]] = (*(str(p) for p in Phase), *MOVES.values(), REQUEST, CLOSED, NONE, *WAITS.values())
 #: How many of the overseer's rationales a pattern gives as examples, each a different ticket's.
 EXAMPLES: Final = 3
 
@@ -231,13 +233,14 @@ class Agreement:
         }
 
 
-def agreement(conn: sqlite3.Connection, now: datetime, days: int) -> Agreement:
+def agreement(conn: sqlite3.Connection, now: datetime, days: int, *, ci_waits: bool = False) -> Agreement:
     """Read how the derivation agreed with the overseer in the ticks that started in the last `days` local days.
 
-    The window is `canopy spend`'s (`spend.window`), and a tick is in it by when it started.
+    The window is `canopy spend`'s (`spend.window`), and a tick is in it by when it started. With `ci_waits`, replay
+    only the waits recorded in shadow, by hold, keeping each disagreement's tick and rationale for review.
 
     Returns:
-        The counts per row, each disagreement grouped, and each source's cost.
+        The counts per row and the disagreements. The full report includes what each source cost.
     """
     start, end = spend.window(now, days)
     since, until = db.format_time(start), db.format_time(end)
@@ -252,7 +255,7 @@ def agreement(conn: sqlite3.Connection, now: datetime, days: int) -> Agreement:
         .order_by("id")
         .all(conn)
     )
-    tally = _Tally()
+    tally = _Tally(ci_waits=ci_waits)
     for tick in ticks:
         tally.read(conn, tick.id)
     return Agreement(
@@ -268,7 +271,7 @@ def agreement(conn: sqlite3.Connection, now: datetime, days: int) -> Agreement:
         alone=tally.alone.rows(),
         disagreements=tally.grouped(),
         patterns=tally.patterns(),
-        sources=_sources(conn, since, until),
+        sources=() if ci_waits else _sources(conn, since, until),
     )
 
 
@@ -343,6 +346,7 @@ def _shared(row: str, mismatch: phases.Mismatch, compared: phases.Compared) -> _
 class _Tally:
     """The window's comparisons as they are read, tick by tick, oldest first."""
 
+    ci_waits: bool
     decisions: int = 0
     stale: int = 0
     stale_tickets: set[str] = field(default_factory=set[str])
@@ -350,10 +354,9 @@ class _Tally:
     #: Each subject under every row that held for it, and under its row when that was its only one.
     every: _Counts = field(default_factory=_Counts)
     alone: _Counts = field(default_factory=_Counts)
-    #: By ticket and the comparison's words: the rows, the ticks, the rationale, and the comparison, each but the ticks
-    #: the latest tick's.
-    found: dict[tuple[str, str], tuple[Sequence[str], list[int], str, phases.Compared]] = field(
-        default_factory=dict[tuple[str, str], tuple[Sequence[str], list[int], str, phases.Compared]],
+    #: By ticket and the comparison's words, and in the CI waits replay by tick too. Each but the ticks is the latest.
+    found: dict[tuple[str, str, int], tuple[Sequence[str], list[int], str, phases.Compared]] = field(
+        default_factory=dict[tuple[str, str, int], tuple[Sequence[str], list[int], str, phases.Compared]],
     )
     #: Each row's disagreements by what they share: how many, and each ticket's latest tick and rationale.
     shared: dict[_Shared, tuple[int, dict[str, tuple[int, str]]]] = field(
@@ -362,14 +365,24 @@ class _Tally:
 
     def read(self, conn: sqlite3.Connection, tick_id: int) -> None:
         """Add tick `tick_id`'s comparisons: its tickets', its red builds' moves, then its review requests'."""
-        held = _rows_held(conn, tick_id)
+        moves = red_builds.compare(conn, tick_id)
+        if self.ci_waits and not moves:
+            return
         rationale = _rationales(conn, tick_id)
-        for compared in phases.compare(conn, tick_id):
-            key = compared.ticket_key
-            self.decisions += 1
-            self.add(tick_id, key, held.get(key, (NONE,)), compared, rationale=rationale.get(key, ""))
-        for move in red_builds.compare(conn, tick_id):
-            # The ticket is counted already, under `ci_red`: this asks more of the same decision.
+        if not self.ci_waits:
+            held = _rows_held(conn, tick_id)
+            for compared in phases.compare(conn, tick_id):
+                key = compared.ticket_key
+                self.decisions += 1
+                self.add(tick_id, key, held.get(key, (NONE,)), compared, rationale=rationale.get(key, ""))
+        for move in moves:
+            # The full report counts the ticket under ci_red already. The replay counts only the recorded waits.
+            row = MOVES[move.action]
+            if self.ci_waits:
+                if move.action is not BuildAction.WAIT or move.held_by is None:
+                    continue
+                row = WAITS[move.held_by]
+                self.decisions += 1
             compared = phases.Compared(
                 move.ticket_key,
                 "agrees" if move.why is None else "disagrees",
@@ -382,10 +395,12 @@ class _Tally:
             self.add(
                 tick_id,
                 move.ticket_key,
-                (MOVES[move.action],),
+                (row,),
                 compared,
                 rationale=rationale.get(move.ticket_key, ""),
             )
+        if self.ci_waits:
+            return
         for asked in requested_reviews.compare(conn, tick_id):
             # A request has no phase the overseer sets: a disagreement on one is about what it did.
             mismatch: phases.Mismatch | None = "action" if asked.verdict == "disagrees" else None
@@ -419,8 +434,9 @@ class _Tally:
             self.alone.add(key, rows, compared)
         if compared.mismatch is not None:
             said = compared.why or ""
-            _, seen, _, _ = self.found.get((key, said), ((), [], "", compared))
-            self.found[key, said] = (rows, [*seen, tick_id], rationale, compared)
+            group = key, said, tick_id if self.ci_waits else 0
+            _, seen, _, _ = self.found.get(group, ((), [], "", compared))
+            self.found[group] = (rows, [*seen, tick_id], rationale, compared)
             for row in rows:
                 self.share(_shared(row, compared.mismatch, compared), tick_id, key, rationale)
 
@@ -472,7 +488,7 @@ class _Tally:
                 last_tick=seen[-1],
                 rationale=rationale,
             )
-            for (key, why), (rows, seen, rationale, compared) in self.found.items()
+            for (key, why, _), (rows, seen, rationale, compared) in self.found.items()
             if compared.mismatch is not None
         ]
         return sorted(found, key=lambda d: (-d.last_tick, d.ticket_key, d.why))

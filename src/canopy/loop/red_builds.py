@@ -122,6 +122,8 @@ class Compared:
     ticket_key: str
     #: `resume` or `wait`: a move left to the overseer is not compared.
     action: BuildAction
+    #: The reason for waiting, even when the overseer agreed.
+    held_by: BuildHold | None
     #: Why it disagrees; None when it agrees.
     why: str | None = None
     #: On a disagreement, what the overseer decided, or what a guard refused it when it decided nothing, as
@@ -137,8 +139,7 @@ def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
     """Compare tick `tick_id`'s moves with the overseer's decisions about their tickets.
 
     A `resume` agrees when the overseer dispatched one, or asked for one a guard refused for what the tick met. A
-    `wait` agrees when it recorded `wait` and dispatched nothing, or asked for a `resume` the guard that is its hold
-    refused.
+    `wait` agrees when it recorded only waits, or a `resume` met the same hold and it took no other action.
 
     Returns:
         One comparison per ticket with a move the harness did not decide, by key; none for a move left to the overseer.
@@ -152,28 +153,35 @@ def compare(conn: sqlite3.Connection, tick_id: int) -> list[Compared]:
     if not rows:
         return []
     said = phases.Decisions.read(conn, tick_id)
-    return [
-        _compared(row, said.chosen(row.ticket_key), sorted(said.refused.get(row.ticket_key, ())))
-        for row in rows
-        if row.ticket_key not in said.by_harness
-    ]
+    return [_compared(row, said) for row in rows if row.ticket_key not in said.by_harness]
 
 
-def _compared(row: records.BuildDerivation, chosen: Sequence[str], refused: Sequence[str]) -> Compared:
-    dispatched = any(a.startswith("dispatch:") for a in chosen)
+def _compared(row: records.BuildDerivation, said: phases.Decisions) -> Compared:
+    refused = sorted(said.refused.get(row.ticket_key, ()))
     if row.action is BuildAction.RESUME:
+        chosen = said.chosen(row.ticket_key)
+        dispatched = any(a.startswith("dispatch:") for a in chosen)
         agrees = _RESUME in chosen or (not dispatched and not _MET.isdisjoint(refused))
         allowed = _RESUME
     else:
-        agrees = not dispatched and ("wait" in chosen or f"{RunKind.RESUME}:{row.held_by}" in refused)
+        # Taking the ticket to wait would lose a new attention item the overseer recorded beside its wait.
+        # Only the attempt limit's own refusal records an item that the harness would raise too.
+        chosen = said.decided.get(row.ticket_key, ())
+        same_hold = f"{RunKind.RESUME}:{row.held_by}" in refused
+        actions = set(chosen)
+        if same_hold and row.held_by is BuildHold.ATTEMPT_LIMIT:
+            actions.discard(f"{attention.ACTION_PREFIX}{BuildHold.ATTEMPT_LIMIT}")
+        agrees = actions == {"wait"} or (not actions and same_hold)
         allowed = "wait"
     if agrees:
-        return Compared(row.ticket_key, row.action)
+        return Compared(row.ticket_key, row.action, row.held_by)
     despite = "" if row.held_by is None else f" despite {row.held_by}"
+    guards = f", refused {', '.join(refused)}" if refused and not chosen else ""
     return Compared(
         row.ticket_key,
         row.action,
-        f"derived {row.action}: {row.reason}; decided {', '.join(chosen) or 'nothing'}",
+        row.held_by,
+        f"derived {row.action}: {row.reason}; decided {', '.join(chosen) or 'nothing'}{guards}",
         decided=tuple(f"{a}{despite}" for a in chosen),
         refused=() if chosen else tuple(f"{guard}{despite}" for guard in refused),
         allowed=(allowed,),

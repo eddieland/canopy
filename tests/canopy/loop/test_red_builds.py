@@ -21,6 +21,7 @@ from canopy.core.vocab import (
     RunStatus,
     TickStatus,
 )
+from canopy.infra import metrics, tracing
 from canopy.loop import agreement, harness, harness_dispatches, phases, red_builds
 from tests.canopy.helpers import KEY, READ_PR, check_fails, context, in_tick, last_tick, waits
 from tests.canopy.observation_helpers import (
@@ -53,6 +54,8 @@ BLOCKER_PR: Final = "https://github.com/acme/repo/pull/8"
 BASE: Final = "agent/PROJ-9-base"
 RESUME: Final = red_builds.Move(KEY, "repo", BuildAction.RESUME, "build")
 WAIT: Final = red_builds.Move(KEY, "repo", BuildAction.WAIT, "its PR carries the label On Hold", BuildHold.HOLD_LABEL)
+COOLING: Final = red_builds.Move(KEY, "repo", BuildAction.WAIT, "still cooling", BuildHold.COOLDOWN)
+LIMITED: Final = red_builds.Move(KEY, "repo", BuildAction.WAIT, "no attempts left", BuildHold.ATTEMPT_LIMIT)
 
 
 @pytest.fixture
@@ -438,10 +441,15 @@ def test_a_ticket_another_row_holds_for_or_with_a_stale_subject_has_no_move(
         (RESUME, [], "cooldown", False),
         (RESUME, [], None, False),
         (WAIT, ["wait"], None, True),
+        (WAIT, ["wait", "done"], None, False),
+        (WAIT, ["wait", "attention:notice_rerun"], None, False),
+        (COOLING, ["skip"], "cooldown", False),
+        (COOLING, ["attention:needs_author"], "cooldown", False),
+        (LIMITED, ["attention:attempt_limit"], "attempt_limit", True),
         (WAIT, ["dispatch:resume"], None, False),
         (WAIT, ["wait", "dispatch:resume"], None, False),
         (WAIT, [], "cooldown", False),
-        (red_builds.Move(KEY, "repo", BuildAction.WAIT, "cooling", BuildHold.COOLDOWN), [], "cooldown", True),
+        (COOLING, [], "cooldown", True),
         (red_builds.Move(KEY, "repo", BuildAction.LEAVE, "a notice"), ["wait"], None, None),
     ],
 )
@@ -512,6 +520,76 @@ def test_the_agreement_counts_the_move_as_a_row_of_its_own_and_the_ticket_once(
     [pattern] = found.patterns
     assert (pattern.row, pattern.decided) == ("ci_red_wait", ("dispatch:resume despite hold_label",))
     assert pattern.examples[0].rationale == "the build failed"
+
+
+def test_replay_counts_each_hold_alone_and_keeps_each_difference(scenario: Scenario) -> None:
+    """One ticket can wait for different reasons. A repeated difference needs both ticks' explanations."""
+    conn = scenario.conn
+    other = red_builds.Move("PROJ-2", "repo", BuildAction.WAIT, "just ran", BuildHold.COOLDOWN)
+    different: list[int] = []
+    for why in ("new failure", "try again"):
+        with in_tick(conn, ends_ok=True) as tick:
+            db.set_tick_overseer(conn, tick, runs=1)
+            red_builds.record(conn, tick, [COOLING, other])
+            db.record_decision(conn, tick, KEY, "dispatch:resume", why)
+            db.record_decision(conn, tick, "PROJ-2", "refused:cooldown", "too soon", kind=RunKind.RESUME)
+            different.append(tick)
+    with in_tick(conn, ends_ok=True) as tick:
+        db.set_tick_overseer(conn, tick, runs=1)
+        red_builds.record(conn, tick, [WAIT, other])
+        db.record_decision(conn, tick, KEY, "wait", "shelved")
+        db.record_decision(conn, tick, "PROJ-2", "wait", "already decided", decider=Decider.HARNESS)
+    with in_tick(conn, ends_ok=True) as tick:
+        db.set_tick_overseer(conn, tick, runs=1)
+        red_builds.record(conn, tick, [RESUME, red_builds.Move("PROJ-2", "repo", BuildAction.LEAVE, "notice")])
+    with in_tick(conn, dry_run=True, ends_ok=True) as tick:
+        db.set_tick_overseer(conn, tick, runs=1)
+        red_builds.record(conn, tick, [COOLING])
+    with in_tick(conn, ends_ok=True) as tick:
+        red_builds.record(conn, tick, [COOLING])
+
+    report = json.loads(scenario.operator("agreement", "--ci-waits", "--days", "14", "--json").out)
+    assert (report["ticks"], report["decisions"]) == (4, 5)
+    assert report["sources"] == []
+    assert [(r["row"], r["situations"], r["decisions"], r["agrees"], r["to_rule"]) for r in report["rows"]] == [
+        ("ci_red_wait:hold_label", 1, 1, 1, 0),
+        ("ci_red_wait:cooldown", 2, 4, 2, 2),
+    ]
+    [pattern] = report["patterns"]
+    assert (pattern["row"], pattern["tickets"], pattern["decisions"]) == ("ci_red_wait:cooldown", [KEY], 2)
+    assert [(d["first_tick"], d["last_tick"], d["rationale"]) for d in report["disagreements"]] == [
+        (different[1], different[1], "try again"),
+        (different[0], different[0], "new failure"),
+    ]
+    assert all("still cooling" in d["why"] for d in report["disagreements"])
+
+
+def test_a_replay_reads_the_hold_of_the_tick_and_starts_nothing(scenario: Scenario, github_state: Path) -> None:
+    """The PR's label and the workspace policy have both changed since the tick."""
+    assert "No recorded CI waits" in scenario.operator("agreement", "--ci-waits").out
+    scenario.seen()
+    db.set_unit(scenario.conn, KEY, str(scenario.env.root), "repo", pr_url=READ_PR)
+    scenario.configures("workspace", policy={"hold_labels": ["shelved"]})
+    check_fails(github_state)
+    state = json.loads(github_state.read_text())
+    state["prs"][READ_PR]["pr"] = {"labels": ["shelved"]}
+    github_state.write_text(json.dumps(state))
+    scenario.tick(*waits(KEY))
+    scenario.configures("workspace", policy={"hold_labels": []})
+    check_fails(github_state)
+    scenario.tick(*waits(KEY))
+    tick = last_tick(scenario.conn)
+    with (
+        mock.patch.object(db, "migrate", autospec=True) as migrate,
+        mock.patch.object(tracing, "configure", autospec=True) as traces,
+        mock.patch.object(metrics, "configure", autospec=True) as meters,
+    ):
+        printed = scenario.operator("agreement", "--ci-waits")
+        migrate.assert_not_called()
+        traces.assert_not_called()
+        meters.assert_not_called()
+    assert "ci_red_wait:hold_label 1 1 0" in " ".join(printed.out.split())
+    assert last_tick(scenario.conn) == tick
 
 
 def test_a_tick_records_the_move_and_leaves_the_ticket_to_the_overseer(scenario: Scenario, github_state: Path) -> None:

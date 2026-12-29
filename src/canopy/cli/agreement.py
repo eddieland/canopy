@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final
 
 import click
 
-from canopy.cli.common import open_context
+from canopy.cli.common import CliError, open_context, require_workspace, runner_of
 from canopy.cli.spend import since_text
-from canopy.core import spend
-from canopy.infra import text
+from canopy.core import config, db, spend, sql
+from canopy.infra import logs, text
 from canopy.loop import agreement
 
 if TYPE_CHECKING:
@@ -49,8 +51,13 @@ _TICKETS: Final = 5
     help="How many local days to read, today's so far included.",
 )
 @click.option("--json", "as_json", is_flag=True, help="Print the agreement as one JSON object instead.")
+@click.option(
+    "--ci-waits",
+    is_flag=True,
+    help="Replay recorded waits on red builds by cause, read-only and offline. With --json, keep every differing tick.",
+)
 @click.pass_context
-def cmd_agreement(click_ctx: click.Context, *, days: int, as_json: bool) -> int:
+def cmd_agreement(click_ctx: click.Context, *, days: int, as_json: bool, ci_waits: bool) -> int:
     """Count, per row of the phase table, how the derivation agreed with the overseer over the last days.
 
     A row moves into the harness only on a measurement that shows the derivation right on it: over the tickets the row
@@ -72,13 +79,33 @@ def cmd_agreement(click_ctx: click.Context, *, days: int, as_json: bool) -> int:
     ruling, and each disagreement once per ticket or PR and reason, with the ticks it held across and the overseer's
     rationale.
     """
-    ctx = open_context(click_ctx)
-    found = agreement.agreement(ctx.conn, datetime.now(UTC), days)
-    click.echo(json.dumps(found.as_json(), indent=2) if as_json else "\n".join(render(found)))
+    if ci_waits:
+        found = _replay_waits(click_ctx, days)
+    else:
+        found = agreement.agreement(open_context(click_ctx).conn, datetime.now(UTC), days)
+    click.echo(json.dumps(found.as_json(), indent=2) if as_json else "\n".join(render(found, ci_waits=ci_waits)))
     return 0
 
 
-def render(found: Agreement) -> list[str]:
+def _replay_waits(click_ctx: click.Context, days: int) -> Agreement:
+    # Keep the workspace's trust checks without starting telemetry, running migrations or loading today's policy.
+    root = require_workspace()
+    config.check_untracked(runner_of(click_ctx), root)
+    state = root / config.WORKSPACE_STATE_DIR
+    if not logs.private_dir(state):
+        raise CliError(f"{state} must exist and be private to you")
+    uri = f"{(state / db.DB_FILE_NAME).as_uri()}?mode=ro"
+    try:
+        with (
+            closing(sqlite3.connect(uri, uri=True, timeout=db.BUSY_SECONDS, factory=sql.Connection)) as conn,
+            db.read_snapshot(conn),
+        ):
+            return agreement.agreement(conn, datetime.now(UTC), days, ci_waits=True)
+    except sqlite3.Error as exc:
+        raise CliError(f"Cannot replay CI waits from this journal: {exc}") from exc
+
+
+def render(found: Agreement, *, ci_waits: bool = False) -> list[str]:
     """The agreement as `canopy agreement` prints it: the rows, the disagreements by pattern, then the sources.
 
     A rationale is the overseer's text, which read tickets and PRs: shown as data, made printable on a line of its own,
@@ -92,6 +119,11 @@ def render(found: Agreement) -> list[str]:
         f"{_counted(found.ticks, 'tick')} compared, {_counted(found.decisions, 'ticket decision')}."
     )
     lines = [head, ""]
+    if ci_waits:
+        lines.append("Waits proposed for red builds, by cause. Each situation is one distinct ticket per cause.")
+        if not found.rows:
+            return [*lines, "No recorded CI waits to compare."]
+        return [*lines, *_rows(found.rows), "", *_patterns(found.patterns)]
     if not found.rows and not found.stale:
         lines.append("No live tick of the window that ran its overseer derived a ticket.")
     else:

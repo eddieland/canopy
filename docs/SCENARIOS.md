@@ -472,6 +472,14 @@ Each records its numbers in `MEASUREMENTS.md`, as a dated section.
   reason, count(*), count(DISTINCT ticket_key) FROM build_derivations WHERE action = 'leave' GROUP BY reason`. Record
   the rows, and each pattern, ruled on, in `MEASUREMENTS.md`. Three situations on a move, with every pattern ruled the
   overseer's mistake or fixed in the derivation, let a PR enable that move.
+  To measure one reason to wait, run `canopy agreement --ci-waits --days 14` in the workspace. This reads the journal
+  offline, including only waits recorded in shadow on live ticks that closed `ok` and ran the overseer. Each reason
+  counts its own distinct tickets. For a cooldown, read `ci_red_wait:cooldown` alone. A hundred waits on one ticket
+  give one situation, and waits on a red blocker give none toward the cooldown. No row means no recorded comparison.
+  Add `--json` to read each difference locally in `disagreements`, even when it repeats. Look at the tick,
+  the proposed wait and what the overseer did (`why`), and its `rationale`. A refusal of a resume for that same hold
+  agrees when the overseer took no other action. Keep the output private. Record only the window, version, counts
+  and the operator's ruling on each pattern in `MEASUREMENTS.md`, omitting identifiers and quoted text.
 - **S86. The session index on the real record** (M72). With `sessions.search = "text"` and the first build caught up
   (the Sessions page's progress line), read the index's size from `canopy gc --dry-run` beside the runtime's database,
   and time a search of `canopy sessions WORDS` for a few queries, common words and rare, on the real record. Expect the

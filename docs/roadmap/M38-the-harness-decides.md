@@ -290,3 +290,7 @@ item the overseer holds, a gating feedback plan, several red units, or no free w
 first two against the overseer as `ci_red_resume` and `ci_red_wait`, which SCENARIOS S98 reads. The row stays the
 overseer's and nothing acts on a move. The block does not show the overseer a PR's labels, so where one holds a PR it
 resumed, the operator rules on the pattern, which names the hold.
+Built (2026-12-28) for S98. `canopy agreement --ci-waits` replays each recorded wait on a red build by what held it.
+The cooldown and the red blocker can now be measured separately. Its JSON keeps each differing tick with the reason
+to wait and the overseer's rationale. A `skip`, `done` or new item the overseer raises beside a wait counts against it.
+The 18 situations above predate the recorded moves. Each wait stays with the overseer pending its measurement.
