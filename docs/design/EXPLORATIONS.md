@@ -51,11 +51,6 @@ cost has reached its dollar bound, is spent, and starts no round until the opera
 reported no cost still counts as a round, so the bound in rounds is the one that always holds. A round a guard
 holds waits.
 
-After a successful round with no new read or change that counts, canopy compares the next selection before
-spending a round. If the same paths from the same sources would supply the same bytes, with no new advice or
-edit or new duty, it stops as stuck. A file taking its turn or a different candidate to test counts as
-different input. Finishing all the tests or the passage of time alone buys no retry.
-
 A round is a chore's run (§19) in every way its lifecycle cares about: the chores' command, started detached in a
 directory of the exploration's own, with a timeout and no lease, branch, or push, counted within `capacity.max_chores`,
 and closed by reconcile when its process dies. Its agent is its own, `canopy-exploration`, whose one tool is its result
@@ -132,16 +127,9 @@ Each rule answers one way an exploration goes wrong:
 - **Repeats.** canopy keeps what each round reported reading, by content. A round is told what was read, what it
   yielded, and which files have changed since; a read of unchanged content is recorded as a repeat, and counts as
   nothing new.
-- **Self-deception.** While an idea leads, canopy asks a round to try to refute it. Once it holds against the
-  files given, the duty passes to the next candidate yet to hold against those files. Editing the question
-  or stopping rule invalidates previous tests. A report testing the leader remains valid, but cannot discharge
-  another candidate's duty. A refuted idea no longer leads. canopy checks that the attempt is there. Its
-  quality is for the operator to judge.
-
-A test that relies on an earlier result for the leader cannot extend automatic work. A quiet test can pass
-the duty on within the same three-round limit. If it changes the brief, adds a read or answers advice,
-canopy keeps that work and asks for direction. After an early pause, new input gives the exploration
-one follow-up within its budget. It must finish or wait again. A skipped attempt cannot reset the limit.
+- **Self-deception.** While the brief has a leading idea, a round carries an attempt to refute it, and how it came
+  out; an idea refuted no longer leads. canopy checks that the attempt is there, not that it was a good one: that
+  is the operator's reading, and later a critic's (Open).
 
 What a round did is typed, never read out of its prose. A run of rounds that bring nothing new that canopy counts, no
 file not read before, no evidence, candidate, or question added or closed, the leading idea and its confidence as they
@@ -150,27 +138,21 @@ that found nothing new, and how many were which when both. So a broken setup is 
 is **stuck** when it cannot go on without the operator: a round said so, with its question; no source could be read;
 or a rule above stopped it.
 
-A round that needs the operator asks one question, says why it matters, and gives two to four likely answers
-with what each would change. The page and `canopy show exploration:N` show it whole, once, above the history
-while it waits. Older questions keep their place on their rounds. All of this is model text, separate from
-canopy's reason and absent from attention items. When canopy itself stops a repeat before another round can
-ask, or three successful rounds run out of news even as files change, it asks for new information or a
-narrower question in its own words. Neither case calls another agent. A question without the explanation,
-as an older round gives it, still stops work at once.
+### When a round needs an answer
+
+A round that cannot go further without the operator asks one question, explains why it matters and what
+the likely answers would change, and stops. The page and `canopy show` show it in full. Only a reply naming
+that question can answer it. The next round sees the question as data and the operator's reply as advice.
+The answer makes one round due within the existing budget. It can conclude, ask another question or leave
+the work waiting. A page refresh cannot release either wait. The ordinary rules for testing the leader,
+counting quiet rounds and choosing files stay the same.
 
 ### Advice and edits
 
 Advice is a reply to the exploration (§22). It makes the next round due at once within the same budget.
-The page and `canopy show` give each question the journal id of its round. The reply must name this id.
-Canopy checks the current question and links its reply in one transaction. When a round gets that advice,
-it sees the question and possible answers as data in the history. Only what the operator wrote is advice.
-An example answer never fills or sends a reply. No reply grants a source, changes a limit or starts a run
-outside a live tick. The original limit of twenty messages per round applies in order, even to a reply.
-A retried web form sent before the question cannot answer it. A question canopy asked stays beside its reply.
-A prompt missing the history needed for an answer leaves the exploration stuck without spending a round.
-A round answers each message it was given, in a sentence canopy keeps beside the advice. A result that
-leaves one out is refused. If the round reports done while other advice waits, the exploration stays stuck
-until the operator acts. Advice reopens an exploration that is stuck or done; one that is spent waits for its budget,
+The reply says when and which round of the budget it will use. That round answers each piece it has
+not answered, in a sentence canopy keeps beside the advice: what it did with it. A result that leaves advice
+unanswered is refused. Advice reopens an exploration that is stuck or done; one that is spent waits for its budget,
 and one the operator stopped stays stopped.
 
 An edit has the same effect on when work resumes. A running round finishes on the old wording and counts, but
