@@ -10,13 +10,23 @@ took it, and where the exploration stands is derived here in code, from typed co
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import chore_runs, db, exploration_brief, exploration_budget, exploration_result, explorations, records
+from canopy.core import (
+    chore_runs,
+    db,
+    exploration_brief,
+    exploration_budget,
+    exploration_result,
+    explorations,
+    records,
+    sql,
+)
 from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome
 
 if TYPE_CHECKING:
@@ -131,8 +141,23 @@ def _given(sources_json: str) -> dict[str, dict[str, str]]:
     return result
 
 
-def _material(sources_json: str) -> dict[str, dict[str, str]]:
-    return {name: files for name, files in _given(sources_json).items() if files}
+def material_digest(sources_json: str) -> str:
+    """Return the digest of the source names, paths and hashes of just the files given, in stable order."""
+    material = {name: files for name, files in _given(sources_json).items() if files}
+    return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+
+
+def _held(conn: sqlite3.Connection, exploration_id: int, sources_json: str) -> set[str]:
+    query = (
+        sql.select("duties_json")
+        .from_("exploration_rounds")
+        .where(
+            "exploration_id = ? AND held_against = ?",
+            exploration_id,
+            material_digest(sources_json),
+        )
+    )
+    return {json.loads(duties)["refute"] for duties in records.fetch_values(conn, str, query)}
 
 
 def _same_inputs(
@@ -145,7 +170,7 @@ def _same_inputs(
         return False
     if explorations.change_after(conn, last.exploration_id, last.n):
         return False
-    return _material(sources_json) == _material(last.sources_json)
+    return material_digest(sources_json) == material_digest(last.sources_json)
 
 
 def turns_of(conn: sqlite3.Connection, exploration_id: int) -> Turns:
@@ -237,7 +262,7 @@ def begin(
 ) -> tuple[records.Exploration, records.ExplorationRound] | None:
     """Record the next round and its chore run, or leave the exploration stuck before spending another round.
 
-    Its duties are derived here from where the exploration stands: the advice that waits, the idea that leads, and
+    Its duties are derived here from where the exploration stands: the advice that waits, the next idea to test, and
     whether the brief must shrink. In one transaction with the checks, so the operator's stop and this cannot both win.
 
     Returns:
@@ -276,6 +301,11 @@ def begin(
             model=model,
         )
         _, brief = current(conn, exploration_id)
+        duties = exploration_result.duties(
+            brief,
+            (m.id for m in advice),
+            held=_held(conn, exploration_id, sources_json),
+        )
         [made] = records.insert(
             records.ExplorationRound,
             exploration_id=exploration_id,
@@ -284,7 +314,7 @@ def begin(
             tick_id=tick_id,
             message_id=message_id,
             sources_json=sources_json,
-            duties_json=exploration_result.duties(brief, [m.id for m in advice]).to_json(
+            duties_json=duties.to_json(
                 scoping=explorations.pending_scope(conn, exploration_id) is not None,
             ),
             started_at=started_at,
@@ -376,6 +406,7 @@ def settle(
             version=version,
             ended_at=now,
             said=_said(outcome, taken),
+            held_against=_held_against(found, standing, taken),
         ).where("id = ?", round_id).run(conn)
         said = f"canopy refused the round's result: {refused}" if refused is not None else note
         stored: dict[str, object] = {}
@@ -527,6 +558,14 @@ def _adopt(
         created_at=now,
     ).run(conn)
     return version
+
+
+def _held_against(found: records.ExplorationRound, standing: Standing, taken: Report | None) -> str | None:
+    if taken is None or taken.status == "failed" or standing.scoping or standing.refute is None:
+        return None
+    if taken.refutation is None or taken.refutation.outcome != "held":
+        return None
+    return material_digest(found.sources_json)
 
 
 def _said(outcome: RoundOutcome, taken: Report | None) -> str | None:

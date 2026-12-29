@@ -16,9 +16,9 @@ from canopy.core.vocab import ExplorationStatus, RoundOutcome
 from canopy.infra import resources
 from tests.canopy.exploration_helpers import (
     QUESTION,
-    a_round,
     accept_sources,
     legacy_open,
+    legacy_round,
     opened,
     reads,
     report,
@@ -92,13 +92,13 @@ def test_an_open_exploration_keeps_its_age_across_the_upgrade(
     old = replace(ctx, conn=conn)
     docs = sourced(tmp_path, {"a.md": "notes"})
     legacy_open(conn, docs)
-    one = a_round(conn, 1, outcome=RoundOutcome.FAILED)
+    one = legacy_round(conn, outcome=RoundOutcome.FAILED)
     hashes = {"a.md": hashlib.sha256(b"notes").hexdigest()}
     snapshot = json.dumps([{"name": "docs", "hashes": hashes, "given": ["a.md"]}])
     records.update(records.ExplorationRound).set(
         started_at=db.format_time(FIRST),
         sources_json=snapshot,
-    ).where("id = ?", one.id).run(conn)
+    ).where("id = ?", one).run(conn)
     db.migrate(conn, resources.migrations_dir())
     later = FIRST + timedelta(weeks=6)
     assert explorations.freshness(conn, 1) == {}

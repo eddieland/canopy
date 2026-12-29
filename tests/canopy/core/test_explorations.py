@@ -11,7 +11,7 @@ from typing import Any, Final
 import pytest
 
 from canopy.core import conversation, db, exploration_budget, exploration_rounds, explorations, records
-from canopy.core.vocab import ExplorationStatus, RoundOutcome
+from canopy.core.vocab import Confidence, ExplorationStatus, RoundOutcome
 from canopy.infra import resources
 from tests.canopy.exploration_helpers import (
     FLAT,
@@ -22,6 +22,7 @@ from tests.canopy.exploration_helpers import (
     advised,
     answered,
     legacy_open,
+    legacy_round,
     opened,
 )
 from tests.canopy.helpers import in_run, in_tick, journal_at, present
@@ -215,14 +216,25 @@ def test_an_edit_reopens_within_budget_only(conn: sqlite3.Connection, status: Ex
 def test_an_open_exploration_keeps_its_schedule_across_the_upgrade(journals: Journals, tmp_path: Path) -> None:
     conn = journal_at(journals, tmp_path, 64)
     before = legacy_open(conn, NOTES)
-    last = a_round(conn, 1, cost_usd=0.5)
-    a_version(conn, last)
-    rounds = explorations.rounds_of(conn, 1)
+    last = legacy_round(conn, outcome=RoundOutcome.REVISED)
+    records.insert(
+        records.ExplorationBrief,
+        exploration_id=1,
+        version=1,
+        round_id=last,
+        brief_json="{}",
+        sha256="brief-1",
+        confidence=Confidence.LOW,
+        size=2,
+        created_at=db.now(),
+    ).run(conn)
     db.migrate(conn, resources.migrations_dir())
     assert explorations.every(conn) == [before]
     [accepted] = explorations.resources(conn, 1)
     assert (accepted.name, accepted.path, accepted.decided_at) == (NOTES.name, NOTES.path, before.opened_at)
-    assert explorations.rounds_of(conn, 1) == rounds
+    [upgraded] = explorations.rounds_of(conn, 1)
+    assert (upgraded.id, upgraded.outcome, upgraded.version) == (last, RoundOutcome.REVISED, 1)
+    assert upgraded.held_against is None
     assert explorations.newest_version(conn, 1) == 1
     assert exploration_rounds.due(conn, datetime.now(UTC)) == []
     assert explorations.changes(1).all(conn) == []

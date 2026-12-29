@@ -131,9 +131,9 @@ Each rule answers one way an exploration goes wrong:
 - **Repeats.** canopy keeps what each round reported reading, by content. A round is told what was read, what it
   yielded, and which files have changed since; a read of unchanged content is recorded as a repeat, and counts as
   nothing new.
-- **Self-deception.** While the brief has a leading idea, a round carries an attempt to refute it, and how it came
-  out; an idea refuted no longer leads. canopy checks that the attempt is there, not that it was a good one: that
-  is the operator's reading, and later a critic's (Open).
+- **Self-deception.** While an idea leads, canopy asks a round to try to refute it. Once it holds against the
+  files given, the duty passes to the next candidate yet to hold against those files, if any. A refuted idea
+  no longer leads. canopy checks that the attempt is there. Its quality is for the operator to judge.
 
 What a round did is typed, never read out of its prose. A run of rounds that bring nothing new that canopy counts, no
 file not read before, no evidence, candidate, or question added or closed, the leading idea and its confidence as they

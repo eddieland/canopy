@@ -261,16 +261,13 @@ def test_a_failed_round_carries_no_brief() -> None:
 
 
 def test_the_idea_that_led_is_put_to_a_refutation() -> None:
-    """Each round tries to refute its own leading idea, unless it failed, or is stuck and leaves the brief as it was."""
-    missing = (
-        "the idea that led, `a`, has no `refutation`: each round tries to refute the leading idea, and says how that "
-        "came out"
-    )
+    """Each round tries to refute the assigned idea, unless it failed, or is stuck and leaves the brief as it was."""
+    missing = "the assigned idea, `a`, has no `refutation`: say how you tested it and what you found"
     assert refusal(revised(SURER), SECOND_ROUND) == missing
     assert refusal(report("unchanged"), SECOND_ROUND) == missing
     assert refusal(report("done", rule_met=True, conclusion="It is a.", brief=SURER), SECOND_ROUND) == missing
     assert refusal(revised(SURER, refutation=refutation("b")), SECOND_ROUND) == (
-        "`refutation.target` is `b`: the idea to try to refute is the one that led, `a`"
+        "`refutation.target` is `b`: try to refute the assigned idea, `a`"
     )
     assert refusal(revised(SURER, refutation=refutation("a", "weakened")), SECOND_ROUND) is None
     assert refusal(report("unchanged", refutation=refutation("a")), SECOND_ROUND) is None
@@ -292,6 +289,7 @@ def test_a_refuted_idea_no_longer_leads() -> None:
     assert refusal(revised(SURER, refutation=refuted), SECOND_ROUND) == still
     assert refusal(report("stuck", question="Which log?", brief=SURER, refutation=refuted), SECOND_ROUND) == still
     assert refusal(report("unchanged", refutation=refuted), SECOND_ROUND) == still
+    assert refusal(report("unchanged", refutation=refuted), standing(FIRST)) == still
     concluded = report("done", rule_met=True, conclusion="It is a.", brief=SURER, refutation=refuted)
     assert refusal(concluded, SECOND_ROUND) == still
     b_leads = FIRST.model_copy(update={"leading": "b"})
@@ -400,7 +398,7 @@ def test_the_first_rule_broken_is_the_one_named() -> None:
             {"answers": [{"advice": 12, "answer": "Did it."}]},
             "`revised` says in `step` which step the round took, and why",
         ),
-        ({"step": {"kind": "read", "why": "First."}}, "the idea that led, `a`, has no `refutation`"),
+        ({"step": {"kind": "read", "why": "First."}}, "the assigned idea, `a`, has no `refutation`"),
         ({"refutation": refutation("a")}, "the brief drops the candidate `b`"),
         ({"brief": longer}, too_long),
         ({"brief": shorter}, None),
@@ -441,6 +439,9 @@ def test_text_that_is_not_what_a_round_starts_from_reads_as_none(text: str) -> N
 
 def test_a_rounds_duties_are_derived_from_the_last_version() -> None:
     assert duties(EMPTY, []) == Duties(answer=(), refute=None, prune=False)
+    assert duties(FIRST, [], held={"a"}).refute == "b"
+    assert duties(FIRST, [], held={"b"}).refute == "a"
+    assert duties(FIRST, [], held={"a", "b"}).refute is None
     assert duties(FIRST, [3, 5]) == Duties(answer=(3, 5), refute="a", prune=False)
     assert duties(FIRST, [3, 5]).to_json() == '{"answer": [3, 5], "refute": "a", "prune": false}'
     # More advice than one round can answer waits for the next, the oldest first.

@@ -1,7 +1,7 @@
 """An exploration round's result: what its agent reports, what the round started from, and the rules between (§47).
 
 A round's agent reports with its `result` call (`core.run_result`): how the round ended, the step it chose and why, the
-files it read, how it tried to refute the leading idea, its answer to each piece of the operator's advice, and the
+files it read, how it tried to refute the assigned idea, its answer to each piece of the operator's advice, and the
 brief as it revised it (`core.exploration_brief`). The report is the round's only output, and a model's text written
 after reading sources nobody vetted, so it is untrusted (TRUST_MODEL T1): bounded field by field, and changing nothing
 until it passes `refusal`.
@@ -17,7 +17,7 @@ read, and the round's duties (`duties`).
 - its status carries what that status needs, and `failed` no brief, so canopy keeps no brief it did not check;
   `done` says the operator's stopping rule is met, and carries the brief's final version, so the last version is the
   conclusion;
-- the idea that led was put to a refutation, and one refuted no longer leads;
+- the assigned idea was put to a refutation, and one refuted no longer leads;
 - its brief may follow the last version (`exploration_brief.refusal`, with what canopy remembers as ruled out), cites
   only files some round read, and is smaller than the last when the round had to prune.
 
@@ -101,7 +101,7 @@ class Read(BaseModel):
 
 
 class Refutation(BaseModel):
-    """How a round tried to refute the idea that led when it began, and how that came out."""
+    """How a round tried to refute the assigned idea, and how that came out."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, defer_build=True)
 
@@ -194,7 +194,7 @@ class Report(BaseModel):
     )
     refutation: Refutation | None = Field(
         default=None,
-        description="How you tried to refute the idea that led when the round began. Needed with `revised`, "
+        description="How you tried to refute the assigned candidate. Needed with `revised`, "
         "`unchanged`, and `done`, and with `stuck` when it revises the brief, whenever your message names an idea to "
         "refute.",
     )
@@ -242,7 +242,7 @@ class Standing:
     #: The operator's advice the round must answer, each by its message's id, oldest first: at most `MAX_ANSWERS`, as
     #: `duties` gives them, since a report holds no more answers.
     advice: Sequence[int]
-    #: The key of the idea the round must try to refute, the last version's leading one; None while none leads.
+    #: The key of the idea the round must try to refute, if any.
     refute: str | None
     #: Whether the round must leave the brief smaller than it found it.
     prune: bool
@@ -298,7 +298,7 @@ class Duties:
 
     #: The operator's advice to answer, each by its message's id, oldest first.
     answer: Sequence[int]
-    #: The key of the idea to try to refute; None while none leads.
+    #: The key of the idea to try to refute, if any.
     refute: str | None
     #: Whether to leave the brief smaller than it is.
     prune: bool
@@ -315,17 +315,19 @@ class Duties:
         return json.dumps(fields)
 
 
-def duties(previous: Brief, advice: Iterable[int]) -> Duties:
+def duties(previous: Brief, advice: Iterable[int], *, held: AbstractSet[str] = frozenset()) -> Duties:
     """Derive the duties of the round that follows `previous`, with the operator's `advice` waiting, oldest first.
 
     Returns:
-        The oldest `MAX_ANSWERS` pieces of advice to answer, the rest waiting for the round after; the idea
-        `previous` leads with, to refute; and to prune, when `previous` is past `PRUNE_AT` of the most a brief may
-        be.
+        The oldest `MAX_ANSWERS` pieces of advice, the first idea yet to hold against these files (leader
+        first, then brief order), and whether the brief needs pruning. Without a leader no test is owed.
     """
+    target = previous.leading
+    if target is not None and target in held:
+        target = next((idea.key for idea in previous.candidates if idea.key not in held), None)
     return Duties(
         answer=tuple(advice)[:MAX_ANSWERS],
-        refute=previous.leading,
+        refute=target,
         prune=exploration_brief.size(previous) > exploration_brief.PRUNE_AT * exploration_brief.MAX_BRIEF_CHARS,
     )
 
@@ -552,24 +554,21 @@ def _failed_refusal(report: Report) -> str | None:
 
 def _refutation_refusal(report: Report, standing: Standing) -> str | None:
     target = standing.refute
-    if target is None or report.status == "failed":
+    if report.status == "failed":
         return None
     made = report.refutation
     if made is None:
         # A stuck round took no step to refute in, but one that revises the brief owes what any revision does.
-        if report.status == "stuck" and (report.brief is None or report.brief == standing.brief):
+        if target is None or (report.status == "stuck" and (report.brief is None or report.brief == standing.brief)):
             return None
-        return (
-            f"the idea that led, `{target}`, has no `refutation`: each round tries to refute the leading idea, and "
-            "says how that came out"
-        )
-    if made.target != target:
-        return f"`refutation.target` is `{made.target}`: the idea to try to refute is the one that led, `{target}`"
+        return f"the assigned idea, `{target}`, has no `refutation`: say how you tested it and what you found"
+    if target is not None and made.target != target:
+        return f"`refutation.target` is `{made.target}`: try to refute the assigned idea, `{target}`"
     now = report.brief if report.brief is not None else standing.brief
-    if made.outcome == "refuted" and now.leading == target:
+    if made.outcome == "refuted" and now.leading == made.target:
         return (
-            f"`refutation` says `{target}` is refuted, and the brief still leads with it: a refuted idea no longer "
-            "leads, so revise the brief"
+            f"`refutation` says `{made.target}` is refuted, and the brief still leads with it: a refuted idea no "
+            "longer leads, so revise the brief"
         )
     return None
 

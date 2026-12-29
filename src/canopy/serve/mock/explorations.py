@@ -17,7 +17,7 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import exploration_brief, exploration_budget, records
+from canopy.core import exploration_brief, exploration_budget, exploration_result, exploration_rounds, records
 from canopy.core.exploration_brief import Brief
 from canopy.core.vocab import ChoreRunStatus, ExplorationSourceKind, ExplorationStatus, RoundOutcome, SourceState
 
@@ -279,6 +279,7 @@ class _Round:
     said: str | None = None
     #: The advice it answered, by its place in the exploration's advice, and each answer.
     answers: Mapping[int, str] | None = None
+    held: str | None = None
 
 
 @dataclass(frozen=True)
@@ -420,6 +421,7 @@ _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
                 RoundOutcome.UNCHANGED,
                 ("read", "The runbooks may say who writes the audit table."),
                 "The runbooks name no writer of the audit table.",
+                held="audit-join",
             ),
             _Round(
                 -8 * _DAY,
@@ -789,6 +791,8 @@ def _round(
             dates={path: {"first": 1, "modified": seen, "fetched": at(-42 * _DAY)[:10]} for path in paths},
             digest="ab" * 32,
         )
+    duties = exploration_result.Duties(answer=(), refute=entry.held, prune=False)
+    snapshot = json.dumps(sources)
     insert = records.insert(
         records.ExplorationRound,
         exploration_id=e.id,
@@ -796,8 +800,9 @@ def _round(
         run_id=ran.id,
         tick_id=None,
         message_id=None,
-        sources_json=json.dumps(sources),
-        duties_json=json.dumps({"answer": [], "refute": None, "prune": False, "scoping": e.id == NEW}),
+        sources_json=snapshot,
+        duties_json=duties.to_json(scoping=e.id == NEW),
+        held_against=exploration_rounds.material_digest(snapshot) if entry.held else None,
         outcome=entry.outcome,
         step_kind=entry.step[0],
         step_why=entry.step[1],

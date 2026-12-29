@@ -85,6 +85,33 @@ def legacy_open(conn: sqlite3.Connection, source: explorations.Source) -> record
     return before
 
 
+def legacy_round(conn: sqlite3.Connection, *, outcome: RoundOutcome) -> int:
+    """Record the first round before migration 0071, without selecting the columns added later. Return its id."""
+    now = db.now()
+    run = records.insert(
+        records.ChoreRun,
+        chore="exploration:1",
+        started_at=now,
+        ended_at=now,
+        status=ChoreRunStatus.FAILED if outcome is RoundOutcome.FAILED else ChoreRunStatus.OK,
+        log_path="round.log",
+        cost_usd=0.5,
+    ).run(conn)
+    made = records.insert(
+        records.ExplorationRound,
+        exploration_id=1,
+        n=1,
+        run_id=db.rowid(run),
+        sources_json="[]",
+        duties_json="{}",
+        outcome=outcome,
+        version=1 if outcome is RoundOutcome.REVISED else None,
+        started_at=now,
+        ended_at=now,
+    ).run(conn)
+    return db.rowid(made)
+
+
 def accept_sources(conn: sqlite3.Connection, exploration_id: int = 1) -> None:
     """Play the operator saying Yes to each proposal before the rounds in a test."""
     for source in explorations.resources(conn, exploration_id):

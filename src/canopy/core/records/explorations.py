@@ -153,6 +153,8 @@ class ExplorationRound(Row):
     #: What it asked the operator, when it ended `stuck`, or concluded, when it ended `done`, as it reported it: the
     #: round's words, never canopy's. None for any other round.
     said: str | None = None
+    #: Digest of the files given when the idea assigned in duties_json held. None without such a result.
+    held_against: str | None = None
 
 
 @dataclass(frozen=True)

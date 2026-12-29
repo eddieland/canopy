@@ -1,0 +1,1 @@
+-- sha256 of 0071_exploration_held.sql: cb283d5bf21dbf08ff9069398dc5ada12e89d7f778b8527d6f5e0fe3688d3844

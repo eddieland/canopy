@@ -355,7 +355,7 @@ def render(
         "TODAY": made.started_at[:10],
         "ROUND": str(made.n),
         "MAX_ROUNDS": str(exploration.max_rounds),
-        "REFUTE": f"`{standing.refute}`." if standing.refute is not None else "none leads yet.",
+        "REFUTE": f"`{standing.refute}`." if standing.refute is not None else "none assigned this round.",
         "PRUNE": (
             "The brief is near the most it may hold: this round leaves it smaller, and dead ends may leave it to "
             "make room."

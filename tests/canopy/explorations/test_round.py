@@ -278,6 +278,52 @@ def test_an_edit_wakes_the_loop_once_and_cannot_extend_the_last_round(ctx: Conte
     assert due.question == "What else?"
 
 
+def test_held_ideas_yield_to_the_next_candidate_only_on_the_same_material(
+    ctx: Context,
+    exploration: records.Exploration,
+    tmp_path: Path,
+) -> None:
+    run_round(ctx, exploration.id, revised(cache(extra=("disk",)), reads=reads("a.md")))
+    held = run_round(ctx, exploration.id, report("unchanged", refutation=refutation("cache"), reads=reads("b.md")))
+    assert held.held_against == exploration_rounds.material_digest(held.sources_json)
+    # Even a fresh copy of the same bytes leaves the duty with the second candidate.
+    sourced(tmp_path, FILES)
+    ready = start.prepare(ctx, exploration, tick_id=None)
+    assert ready.standing.refute == "disk"
+    wrong = report("unchanged", refutation=refutation("cache"))
+    reason = exploration_result.check(wrong, {exploration_result.STANDING_ENV: str(ready.standing_path)})
+    assert reason
+    assert "disk" in reason
+    refused = exploration_round.settle(ctx, ready.round.id, wrong)
+    assert refused.refused_reason == reason
+    assert refused.held_against is None
+    second = run_round(ctx, exploration.id, report("unchanged", refutation=refutation("disk"), reads=reads("c.md")))
+    assert second.held_against == held.held_against
+    ready = start.prepare(ctx, exploration, tick_id=None)
+    assert ready.standing.refute is None
+    assert "none assigned" in ready.prompt
+    exploration_round.settle(ctx, ready.round.id, report("unchanged"))
+    sourced(tmp_path, {"c.md": "A new timing."})
+    assert start.prepare(ctx, exploration, tick_id=None).standing.refute == "cache"
+
+
+@pytest.mark.parametrize("status", ["failed", "refused", "weakened"])
+def test_only_an_accepted_held_result_moves_the_duty(
+    ctx: Context,
+    exploration: records.Exploration,
+    status: str,
+) -> None:
+    run_round(ctx, exploration.id, first())
+    attempted = refutation("cache")
+    sent = {
+        "failed": report("failed", summary="Could not finish.", refutation=attempted),
+        "refused": report("unchanged", reads=reads("missing"), refutation=attempted),
+        "weakened": report("unchanged", reads=reads("b.md"), refutation=refutation("cache", "weakened")),
+    }
+    assert run_round(ctx, exploration.id, sent[status]).held_against is None
+    assert start.prepare(ctx, exploration, tick_id=None).standing.refute == "cache"
+
+
 def test_no_more_spend_on_the_same_round(scenario: Scenario, tmp_path: Path) -> None:
     """Replay four daily opportunities with fixed sources, a leading idea and no further evidence."""
     ctx = context(scenario.env)
@@ -634,14 +680,14 @@ def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) ->
     weakened = candidate("cache", supports=[on_a], against=[on_c])
     three = brief(candidates=[weakened, disk_idea], leading="cache")
     answer = [{"advice": advice, "answer": "Read the resize note: it weakens the cache idea."}]
-    answered = revised(three, reads=reads("c.md"), refutation=refutation("cache", "weakened"), answers=answer)
+    answered = revised(three, reads=reads("c.md"), refutation=refutation("disk", "weakened"), answers=answer)
     assert a_day_later(answered).version == 3
     assert explorations.pending_advice(ctx.conn, exploration.id) == []
     # A revision that drops an idea without ruling it out is refused, and a round that reads nothing new is flat.
-    dropped = a_day_later(revised(brief(candidates=[weakened], leading="cache"), refutation=held))
+    dropped = a_day_later(revised(brief(candidates=[weakened], leading="cache"), refutation=refutation("disk")))
     assert (dropped.outcome, version()) == (RoundOutcome.REFUSED, 3)
     assert "disk" in present(dropped.refused_reason)
-    repeat = a_day_later(report("unchanged", reads=reads("a.md"), refutation=held))
+    repeat = a_day_later(report("unchanged", reads=reads("a.md"), refutation=refutation("disk")))
     assert repeat.outcome is RoundOutcome.UNCHANGED
     assert not exploration_rounds.brought_new(ctx.conn, repeat)
 
@@ -660,7 +706,7 @@ def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) ->
     )
     assert a_day_later(revised(five, refutation=disk_held)).version == 5
     back = brief(candidates=[disk_now, candidate("cache")], leading="disk", confidence=Confidence.MEDIUM)
-    returned = a_day_later(revised(back, refutation=disk_held))
+    returned = a_day_later(revised(back))
     assert (returned.outcome, version()) == (RoundOutcome.REFUSED, 5)
     assert exploration_rounds.ruled_out(ctx.conn, exploration.id) == {"cache"}
 
@@ -675,7 +721,7 @@ def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) ->
         dead_ends=five.dead_ends,
         open_questions=[question("queue")],
     )
-    assert a_day_later(revised(six, refutation=disk_held)).version == 6
+    assert a_day_later(revised(six)).version == 6
     small = [candidate(f"net-{i}") for i in range(1, 8)]
     seven = brief(
         candidates=[disk_now, *small],
@@ -684,10 +730,19 @@ def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) ->
         dead_ends=five.dead_ends,
         open_questions=[question("queue")],
     )
-    pruned = a_day_later(revised(seven, refutation=disk_held, step={"kind": "prune", "why": "Told to."}), prune=True)
+    pruned = a_day_later(
+        revised(seven, refutation=refutation("net-1"), step={"kind": "prune", "why": "Told to."}),
+        prune=True,
+    )
     assert (pruned.version, pruned.step_kind) == (7, "prune")
     # A round advised to wrap up says the stopping rule is not met yet, and the exploration goes on.
-    unmet = report("done", rule_met=False, conclusion="The shared disk, untested.", brief=seven, refutation=disk_held)
+    unmet = report(
+        "done",
+        rule_met=False,
+        conclusion="The shared disk, untested.",
+        brief=seven,
+        refutation=refutation("net-2"),
+    )
     early = a_day_later(unmet)
     assert (early.outcome, version()) == (RoundOutcome.REFUSED, 7)
     assert standing_now(ctx, exploration.id).status is ExplorationStatus.OPEN
@@ -708,7 +763,7 @@ def test_a_simulated_exploration_of_three_weeks(ctx: Context, tmp_path: Path) ->
             rule_met=True,
             conclusion="The shared disk; a second one halves the wait.",
             brief=final,
-            refutation=disk_held,
+            refutation=refutation("net-1"),
         ),
     )
 

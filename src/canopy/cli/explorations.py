@@ -97,7 +97,7 @@ def cmd_exploration_open(  # noqa: PLR0917  (click passes each option)
 ) -> int:
     """Open an exploration from PROMPT, or read from stdin when PROMPT is `-`.
 
-    Each round reads the sources as data, tries to refute its own leading idea, and revises a brief: what it thinks
+    Each round reads the sources as data, tests an idea against them, and revises a brief: what it thinks
     now, the candidates with the evidence for and against each, the open questions, and the dead ends. It writes
     nothing but that brief. `canopy show exploration:N` shows where it stands, and `canopy stop exploration:N` ends it.
 
