@@ -218,7 +218,11 @@ def test_a_question_waiting_before_the_upgrade_keeps_its_place(journals: Journal
     legacy_open(conn, NOTES)
     legacy_round(conn, outcome=RoundOutcome.STUCK)
     records.update(records.ExplorationRound).set(said="Which cluster?").where("n = ?", 1).run(conn)
-    records.update(records.Exploration).set(status=ExplorationStatus.STUCK).where("id = ?", 1).run(conn)
+    waiting = records.update(records.Exploration).set(
+        status=ExplorationStatus.STUCK,
+        status_reason="round 1 asks you a question",
+    )
+    waiting.where("id = ?", 1).run(conn)
     db.migrate(conn, resources.migrations_dir())
     [upgraded] = explorations.every(conn)
     [last] = explorations.rounds_of(conn, 1)
