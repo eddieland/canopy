@@ -541,7 +541,9 @@ def _question_refusal(report: Report) -> str | None:
     if not report.question:
         return "`stuck` asks the operator in `question` what you need to go on"
     if report.decision is None:
-        return "`stuck` needs `decision` with why the question matters and what each answer would change"
+        # A round already running at upgrade knew only the question. Refusing it would buy more attempts
+        # where the old contract stopped immediately. Keep the question and wait.
+        return None
     options = report.decision.options
     if len({o.answer.casefold() for o in options}) != len(options):
         return "give distinct answers in `decision.options`"

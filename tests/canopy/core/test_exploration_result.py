@@ -587,7 +587,8 @@ def test_only_stuck_asks_and_gives_distinct_answers_with_consequences() -> None:
         assert refusal(report(status, decision=decision()), standing()) == (
             "only `stuck` carries a `question` or a `decision`"
         )
-    for bad in (None, decision(answer=" south "), decision(effect="Check the disk.")):
+    assert refusal(report("stuck", question="Which log?"), standing()) is None
+    for bad in (decision(answer=" south "), decision(effect="Check the disk.")):
         assert refusal(report("stuck", question="Which log?", decision=bad), standing()) is not None
 
 
