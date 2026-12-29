@@ -13,6 +13,17 @@ from tests.canopy.exploration_helpers import a_round, a_version, advised, answer
 from tests.canopy.web_helpers import client, signed_in_client
 
 
+def test_the_question_canopy_asked_stays_with_the_answer_after_completion(backend: Backend) -> None:
+    number = mock_explorations.DONE
+    shown = client(None, backend).get(f"/api/explorations/{number}").json()
+    with backend.open() as ctx:
+        _, asked, _ = explorations.rounds_of(ctx.conn, number)
+    [reply] = shown["advice"]
+    assert reply["canopy_question"]["question_id"] == asked.id
+    assert reply["message_id"] == asked.reply_message_id
+    assert reply["answer"]["round"] == 3
+
+
 def test_the_list_holds_every_exploration_newest_first_and_says_rounds_may_start(backend: Backend) -> None:
     listed = client(None, backend).get("/api/explorations").json()
     assert listed["enabled"] is True

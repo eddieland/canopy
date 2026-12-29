@@ -281,6 +281,8 @@ class _Round:
     #: The advice it answered, by its place in the exploration's advice, and each answer.
     answers: Mapping[int, str] | None = None
     held: str | None = None
+    #: The operator's reply to a question canopy asked after this round, by its place in the advice.
+    reply: int | None = None
 
 
 @dataclass(frozen=True)
@@ -480,6 +482,7 @@ _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
                 RoundOutcome.UNCHANGED,
                 ("read", "The runner logs are unread."),
                 "The runner notes show failures on every runner alike.",
+                reply=0,
             ),
             _Round(
                 -14 * _DAY,
@@ -490,8 +493,10 @@ _EXPLORATIONS: Final[tuple[_Exploration, ...]] = (
                 "database.",
                 _DONE_BRIEFS[1],
                 said="The flakes come of two suites sharing one test database: give each CI worker its own.",
+                answers={0: "All 40 runs with a single worker passed."},
             ),
         ),
+        advice=((-15 * _DAY + 40, "web", "Look at the runs with a single worker in flaky/serial-runs.md."),),
         seen_version=2,
         copied={"ci-notes": (9, 1, None)},
     ),
@@ -669,7 +674,7 @@ def _seed(conn: sqlite3.Connection, state_dir: Path, at: Callable[[int], str], e
     version, read = 0, set[tuple[str, str]]()
     for n, entry in enumerate(e.rounds, start=1):
         made = version + 1 if entry.brief is not None else None
-        round_id = _round(conn, state_dir=state_dir, at=at, e=e, n=n, entry=entry, version=made)
+        round_id = _round(conn, state_dir=state_dir, at=at, e=e, n=n, entry=entry, version=made, messages=messages)
         if e.id == NEW:
             records.insert(
                 records.ExplorationScope,
@@ -780,6 +785,7 @@ def _round(
     n: int,
     entry: _Round,
     version: int | None,
+    messages: Sequence[int],
 ) -> int:
     """Return the id of the round it inserts, round `n` of `e`, with the chore run that did it."""
     newest = n == len(e.rounds)
@@ -807,7 +813,8 @@ def _round(
             dates={path: {"first": 1, "modified": seen, "fetched": at(-42 * _DAY)[:10]} for path in paths},
             digest="ab" * 32,
         )
-    duties = exploration_result.Duties(answer=(), refute=entry.held, prune=False)
+    answers = tuple(messages[place] for place in entry.answers or ())
+    duties = exploration_result.Duties(answer=answers, refute=entry.held, prune=False)
     snapshot = json.dumps(sources)
     insert = records.insert(
         records.ExplorationRound,
@@ -819,6 +826,8 @@ def _round(
         sources_json=snapshot,
         duties_json=duties.to_json(scoping=e.id == NEW),
         held_against=exploration_rounds.material_digest(snapshot) if entry.held else None,
+        early_pause=entry.reply is not None,
+        reply_message_id=messages[entry.reply] if entry.reply is not None else None,
         outcome=entry.outcome,
         step_kind=entry.step[0],
         step_why=entry.step[1],
