@@ -678,10 +678,10 @@ export function explorationRepliedText(id: number, replied: ExplorationReplied, 
     if (replied.spent) {
         return `${head} Its budget is spent, so your advice waits: \`canopy exploration budget ${ref}\` gives it more.`
     }
-    let next = 'Its next round reads and answers it.'
+    let next = 'The next round takes up to 20 messages, oldest first.'
     if (replied.running_round !== null) {
         const running = `Round ${replied.running_round} is running and started without it`
-        next = `${running}; the round after it reads and answers it.`
+        next = `${running}. ${next}`
     }
     const off = enabled ? '' : ' capacity.max_explorations is 0, so no tick starts a round until you raise it.'
     return `${head} ${next}${off}`

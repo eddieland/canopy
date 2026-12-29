@@ -491,8 +491,14 @@ def _stop_review(click_ctx: click.Context, subject: Ref) -> int:
 @click.command("reply")
 @click.argument("ref", metavar="REF")
 @click.argument("text", required=False)
+@click.option(
+    "--question-id",
+    type=click.IntRange(min=1),
+    metavar="ID",
+    help="Answer the exploration question shown with this id.",
+)
 @click.pass_context
-def cmd_reply(click_ctx: click.Context, ref: str, text: str | None) -> int:
+def cmd_reply(click_ctx: click.Context, ref: str, text: str | None, question_id: int | None) -> int:
     """Answer a ticket, a task, or a running agent, note to a chore, or revise a review's draft, with TEXT or stdin.
 
     Without TEXT, or with TEXT `-`, the reply is read from stdin.
@@ -504,8 +510,9 @@ def cmd_reply(click_ctx: click.Context, ref: str, text: str | None) -> int:
     On `chore:NAME` it is a note the chore's next runs read, such as a finding to leave out until a date; the loop does
     not wake for it. On `review:ID` it says what to change in that review's draft: the next tick revises it with an
     agent, which reads the PR and the draft and makes a new version, posting nothing, unless you change the draft first.
-    On `exploration:N` your advice makes the next round due without waiting for the interval. That round answers it
-    and counts against the budget. Advice reopens stuck or done work if the budget allows.
+    On `exploration:N` your advice makes the next round due without waiting for the interval. That round takes the
+    oldest 20 messages and counts against the budget. Advice reopens stuck or done work if the budget allows.
+    To answer a waiting question, include the --question-id given with it by `canopy show exploration:N`.
 
     On a running run, `run:ID` for a worker or a planner and `review:ID` for a review, a lone letter is one of the
     options its question offers: the agent hears it on its next tool call, and has worked around the question
@@ -520,6 +527,8 @@ def cmd_reply(click_ctx: click.Context, ref: str, text: str | None) -> int:
     """
     _operator("reply")
     subject = _ref(ref, "reply")
+    if question_id is not None and subject.kind != conversation.EXPLORATION:
+        raise CliError("--question-id is for an exploration")
     body = sys.stdin.read() if text in {None, "-"} else text
     ctx = open_context(click_ctx)
     if subject.kind == conversation.RUN and not _letter(body):
@@ -531,7 +540,7 @@ def cmd_reply(click_ctx: click.Context, ref: str, text: str | None) -> int:
         return _note_review(ctx, subject, body)
     try:
         chores = chore_view.defined(ctx.config, ctx.workspace)
-        replied = conversation.reply(ctx.conn, subject, body, channel=CLI, chores=chores)
+        replied = conversation.reply(ctx.conn, subject, body, channel=CLI, chores=chores, question_id=question_id)
     except conversation.Refused as r:
         raise CliError(f"reply refused ({r.guard}): {r.reason}") from None
     logs.for_tick(None).info("operator replied", extra={"subject": str(subject), "message_id": replied.message_id})

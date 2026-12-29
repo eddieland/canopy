@@ -357,7 +357,7 @@ def test_a_reply_keeps_its_place_when_advice_piles_up_during_a_round(
     ask = report("stuck", question="Which cluster?", decision=decision())
     exploration_round.settle(ctx, running.round.id, ask)
     assert not start.due(ctx.conn)
-    assert advised(ctx.conn, 1, "The second one.") == same
+    assert advised(ctx.conn, 1, "The second one.", question_id=running.round.id) == same
     [due] = start.due(ctx.conn)
     ready = start.prepare(ctx, due, tick_id=None)
     assert ready.standing.advice == (*notes[:-1], same)
@@ -370,8 +370,8 @@ def test_a_reply_keeps_its_question_after_failed_rounds_and_a_manual_retry(
     ctx: Context,
     exploration: records.Exploration,
 ) -> None:
-    run_round(ctx, exploration.id, report("stuck", question="Which cluster?", decision=decision()))
-    first_reply = advised(ctx.conn, 1, "The second one.")
+    asked = run_round(ctx, exploration.id, report("stuck", question="Which cluster?", decision=decision()))
+    first_reply = advised(ctx.conn, 1, "The second one.", question_id=asked.id)
     for _ in range(start.MAX_ROUNDS_SHOWN):
         if standing_now(ctx, 1).status is ExplorationStatus.STUCK:
             advised(ctx.conn, 1, "Retry with the same answer.")
@@ -429,7 +429,14 @@ def test_no_more_spend_on_the_same_round(scenario: Scenario, tmp_path: Path) -> 
     assert exploration_budget.spent(ctx.conn, 1) == exploration_budget.Spent(rounds=2, priced=2, cost_usd=0.50)
     assert chore_runs.get_chore_run(ctx.conn, 3) is None
     assert sources.copied(ctx.state_dir) == []
-    scenario.operator("reply", "exploration:1", "The cache expired just before the build.")
+    last = present(explorations.latest_round(ctx.conn, 1))
+    scenario.operator(
+        "reply",
+        "exploration:1",
+        "--question-id",
+        str(last.id),
+        "The cache expired just before the build.",
+    )
     [reopened] = start.due(ctx.conn)
     ready = start.prepare(ctx, reopened, tick_id=None)
     assert ready.round.n == 3
@@ -453,7 +460,7 @@ def test_a_reply_starts_one_due_round_and_only_the_operators_words_are_instructi
     assert start.due(ctx.conn, datetime.now(UTC) + timedelta(days=30)) == []
     assert not explorations.advice_of(ctx.conn, 1)
     assert scenario.operator("show", "exploration:1").out.count("Which cluster?") == 1
-    scenario.operator("reply", "exploration:1", "The second one.")
+    scenario.operator("reply", "exploration:1", "--question-id", str(ready.round.id), "The second one.")
     [entry] = explorations.advice_of(ctx.conn, 1)
     assert present(explorations.latest_round(ctx.conn, 1)).reply_message_id == entry.id
     [due] = start.due(ctx.conn)

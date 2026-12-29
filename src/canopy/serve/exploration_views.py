@@ -89,14 +89,16 @@ def exploration_detail(ctx: Context, exploration_id: int, now: datetime) -> Expl
             missing=scope.missing,
         )
     waiting = exploration_rounds.waiting_question(found, latest)
+    # A quiet round alone does not establish that canopy ever asked for help. Only an actual reply does.
+    questions = {
+        row.reply_message_id: _question(row, asked)
+        for row in rounds
+        if row.reply_message_id is not None
+        and (asked := exploration_rounds.question_after(row)) is not None
+        and asked.round is None
+    }
     return ExplorationDetail(
-        waiting=ExplorationQuestion(
-            round=waiting.round,
-            question=_flat(waiting.question),
-            decision=_decision(waiting.decision),
-        )
-        if waiting
-        else None,
+        waiting=_question(latest, waiting) if latest and waiting else None,
         draft=draft,
         exploration=_summary(ctx.conn, found),
         question=lines(found.question),
@@ -113,7 +115,10 @@ def exploration_detail(ctx: Context, exploration_id: int, now: datetime) -> Expl
         ended_unread=exploration_items.unread_since(ctx.conn, found) is not None,
         versions=[_version(v, numbers) for v in reversed(versions)],
         rounds=[_round(r, costs.get(r.run_id)) for r in reversed(rounds)],
-        advice=[_advice(m, answers.get(m.id), numbers) for m in explorations.advice_of(ctx.conn, exploration_id)],
+        advice=[
+            _advice(m, answers.get(m.id), numbers, questions.get(m.id))
+            for m in explorations.advice_of(ctx.conn, exploration_id)
+        ],
     )
 
 
@@ -205,6 +210,15 @@ def _decision(decision: Decision | None) -> ExplorationDecision | None:
     )
 
 
+def _question(row: records.ExplorationRound, asked: exploration_rounds.Question) -> ExplorationQuestion:
+    return ExplorationQuestion(
+        question_id=row.id,
+        round=asked.round,
+        question=_flat(asked.question),
+        decision=_decision(asked.decision),
+    )
+
+
 def _round(row: records.ExplorationRound, cost: float | None) -> ExplorationRound:
     return ExplorationRound(
         n=row.n,
@@ -227,9 +241,11 @@ def _advice(
     row: records.Message,
     answer: records.ExplorationAnswer | None,
     numbers: Mapping[int, int],
+    canopy_question: ExplorationQuestion | None,
 ) -> ExplorationAdvice:
     return ExplorationAdvice(
         message_id=row.id,
+        canopy_question=canopy_question,
         at=db.parse_time(row.at),
         channel=row.channel or "",
         text=lines(row.body),

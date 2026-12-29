@@ -228,7 +228,7 @@ def test_a_question_waiting_before_the_upgrade_keeps_its_place(journals: Journal
     [last] = explorations.rounds_of(conn, 1)
     assert exploration_rounds.waiting_question(upgraded, last) == exploration_rounds.Question(1, "Which cluster?", None)
     assert exploration_rounds.due(conn, datetime.now(UTC)) == []
-    message = advised(conn, 1, "The northern one.")
+    message = advised(conn, 1, "The northern one.", question_id=last.id)
     assert present(explorations.latest_round(conn, 1)).reply_message_id == message
 
 
@@ -595,6 +595,81 @@ def test_a_form_sent_again_after_its_advice_was_answered_opens_nothing(conn: sql
     assert (again.message_id, again.new) == (sent.message_id, False)
     assert stands(conn) == (ExplorationStatus.STUCK, FLAT)
     assert explorations.pending_advice(conn, 1) == []
+
+
+@pytest.mark.parametrize("outcome", [RoundOutcome.STUCK, RoundOutcome.UNCHANGED, RoundOutcome.REVISED])
+def test_only_the_displayed_question_id_can_take_the_reply(conn: sqlite3.Connection, outcome: RoundOutcome) -> None:
+    """Every question has its own id, even when another exploration or round asks the same words."""
+    opened(conn)
+    opened(conn)
+    said = "Which cluster?" if outcome is RoundOutcome.STUCK else None
+    other = a_round(conn, 2, outcome=outcome, said=said)
+    explorations.set_status(conn, 2, ExplorationStatus.STUCK, FLAT, waiting_after=other.n)
+    text = "The second one."
+    stale = [None, other.id]
+    for n in range(3):
+        asked = a_round(conn, 1, outcome=outcome, said=said)
+        explorations.set_status(conn, 1, ExplorationStatus.STUCK, FLAT, waiting_after=asked.n)
+        waiting = present(explorations.get(conn, 1))
+        assert explorations.latest_round(conn, 1) == asked
+        for wrong in [*stale, asked.id + 1]:
+            with pytest.raises(conversation.Refused, match="stale"):
+                conversation.reply(
+                    conn,
+                    REF,
+                    text,
+                    channel="cli",
+                    question_id=wrong,
+                    event=lambda _: pytest.fail("stale answer built an event"),
+                )
+        assert explorations.get(conn, 1) == waiting
+        assert explorations.latest_round(conn, 1) == asked
+        assert len(explorations.advice_of(conn, 1)) == n
+        message = advised(conn, 1, text, question_id=asked.id)
+        assert advised(conn, 1, text, question_id=asked.id) == message
+        assert present(explorations.latest_round(conn, 1)).reply_message_id == message
+        with pytest.raises(conversation.Refused, match="stale"):
+            advised(conn, 1, "A different answer.", question_id=asked.id)
+        stale.append(asked.id)
+    assert [r.reply_message_id for r in explorations.rounds_of(conn, 1)] == [
+        m.id for m in explorations.advice_of(conn, 1)
+    ]
+    assert explorations.latest_round(conn, 2) == other
+
+
+def test_a_form_is_bound_to_one_question_and_one_answer(conn: sqlite3.Connection) -> None:
+    opened(conn)
+    text = "The second one."
+    conversation.reply(conn, REF, text, channel="web", submission="ordinary")
+    first = a_round(conn, 1, outcome=RoundOutcome.STUCK, said="Which cluster?")
+    explorations.set_status(conn, 1, ExplorationStatus.STUCK, FLAT, waiting_after=first.n)
+    with pytest.raises(conversation.Refused, match="stale"):
+        conversation.reply(conn, REF, text, channel="web", submission="ordinary", question_id=first.id)
+    answer = conversation.reply(conn, REF, text, channel="web", submission="form-0001", question_id=first.id)
+    retry = conversation.reply(conn, REF, text, channel="web", submission="form-0001", question_id=first.id)
+    assert (retry.message_id, retry.new) == (answer.message_id, False)
+    for changed, question_id in ((text, None), ("A third.", first.id)):
+        with pytest.raises(conversation.Refused, match="stale"):
+            conversation.reply(conn, REF, changed, channel="web", submission="form-0001", question_id=question_id)
+    second = a_round(conn, 1, outcome=RoundOutcome.STUCK, said="Which time?")
+    explorations.set_status(conn, 1, ExplorationStatus.STUCK, FLAT, waiting_after=second.n)
+    for wrong in (first.id, second.id):
+        with pytest.raises(conversation.Refused, match="stale"):
+            conversation.reply(conn, REF, text, channel="web", submission="form-0001", question_id=wrong)
+    assert explorations.latest_round(conn, 1) == second
+    assert stands(conn) == (ExplorationStatus.STUCK, FLAT)
+    assert len(explorations.advice_of(conn, 1)) == 2
+
+
+def test_editing_the_exploration_invalidates_an_unanswered_form(conn: sqlite3.Connection) -> None:
+    opened(conn)
+    asked = a_round(conn, 1, outcome=RoundOutcome.STUCK, said="Which cluster?")
+    explorations.set_status(conn, 1, ExplorationStatus.STUCK, FLAT, waiting_after=asked.n)
+    explorations.edit(conn, 1, question="Which jobs use the cache?")
+    with pytest.raises(conversation.Refused, match="stale"):
+        advised(conn, 1, "The second one.", question_id=asked.id)
+    assert explorations.advice_of(conn, 1) == []
+    assert explorations.latest_round(conn, 1) == asked
 
 
 def test_advice_marks_no_version_of_the_brief_read(conn: sqlite3.Connection) -> None:

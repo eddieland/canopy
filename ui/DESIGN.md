@@ -805,7 +805,8 @@ reader, so no table repeats them.
   **Waiting for your answer** leads the page while a question waits. Name who asks, the round or canopy itself.
   Show the whole question, why it matters and each possible answer beside its consequence, stacked on a phone.
   The examples are text. Move the one reply form here so the operator can answer in their own words.
-  When a round's question leaves the top of the page, the round keeps it in its history.
+  Each question has its own id, draft and submission. If a refresh brings another question, start a fresh form.
+  A round keeps its question in its history. A question canopy asked stays above the reply in Advice.
 - **Source decisions** (`ExplorationSources`) bring the Sources panel above the brief while decisions wait. The
   count uses `status-blocked`. Each row shows its state, kind, name, full path or address, proposer and reason.
   A page names its host. `Preview file` shows the size and first lines in place. Each proposal has its own
@@ -1751,6 +1752,6 @@ reader, so no table repeats them.
 - **Signed out**, the whole page is the sign-in card, centered on the canvas: no shell, nothing from the journal.
   Signed out by a 401 to an action, the card says under its heading, in `status-failed`, that the action was not sent.
   A reply being written outlives the page that held it: the reply form keeps what is written, with its submission id,
-  in `sessionStorage` per ticket or chore until a reply is recorded (`src/lib/reply-draft.ts`), so after signing in
-  again it is still in the box. Signing out on Settings drops every draft in the tab, so the next person to sign in at
-  it sees none.
+  in `sessionStorage` per ticket, chore, task or exploration until a reply is recorded (`src/lib/reply-draft.ts`).
+  Exploration answers have a separate draft for each question. Signing back in restores the matching draft.
+  Signing out on Settings drops every draft in the tab, so the next person to sign in at it sees none.

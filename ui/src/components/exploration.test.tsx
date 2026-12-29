@@ -37,6 +37,7 @@ const server: Middleware = {
 }
 
 beforeEach(() => {
+    sessionStorage.clear()
     sent = []
     bodies = []
     answers = {}
@@ -50,6 +51,10 @@ afterEach(() => {
 
 function detail(fields: Partial<ExplorationDetail> = {}): ExplorationDetail {
     return { ...mockExploration, ...fields }
+}
+
+function field() {
+    return screen.getByRole<HTMLTextAreaElement>('textbox')
 }
 
 function stopped(): ExplorationDetail {
@@ -148,7 +153,7 @@ describe('ExplorationQuestionPanel', () => {
         if (newest === undefined) {
             throw new Error('no mock rounds')
         }
-        const waiting = { round: newest.n, question, decision }
+        const waiting = { question_id: 28, round: newest.n, question, decision }
         show(
             <>
                 <ExplorationQuestionPanel waiting={waiting} />
@@ -174,7 +179,7 @@ describe('ExplorationQuestionPanel', () => {
     })
 
     it('offers one empty answer field and cannot submit a suggested answer for you', () => {
-        const asked = detail({ waiting: { round: 3, question, decision }, advice: [] })
+        const asked = detail({ waiting: { question_id: 28, round: 3, question, decision }, advice: [] })
         show(
             <>
                 <ExplorationAnswerPanel detail={asked} enabled />
@@ -186,6 +191,63 @@ describe('ExplorationQuestionPanel', () => {
         expect(screen.getAllByRole('textbox')).toHaveLength(1)
         expect(panel.getByRole('button', { name: 'Send answer' }).hasAttribute('disabled')).toBe(true)
         expect(bodies).toEqual([])
+    })
+
+    it('binds a draft and its submission to one question even if a refresh repeats its wording', async () => {
+        const client = new QueryClient()
+        function page(id: number | null) {
+            const waiting = id === null ? null : { question_id: id, round: null, question, decision }
+            const current = detail({ waiting })
+            return (
+                <QueryClientProvider client={client}>
+                    <ExplorationAnswerPanel detail={current} enabled />
+                    <ExplorationAdvicePanel detail={current} enabled />
+                </QueryClientProvider>
+            )
+        }
+        const { rerender } = render(page(null))
+        fireEvent.change(field(), { target: { value: 'Check the other two.' } })
+        rerender(page(42))
+        expect(field().value).toBe('')
+        fireEvent.change(field(), { target: { value: 'The first one.' } })
+        const reason = 'The question has changed.'
+        answers = { replies: Response.json({ detail: { guard: 'stale', reason } }, { status: 409 }) }
+        fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
+        expect((await screen.findByRole('alert')).textContent).toContain(reason)
+        expect(bodies[0]).toMatchObject({ question_id: 42, body: 'The first one.' })
+        expect(field().value).toBe('The first one.')
+        rerender(page(57))
+        expect(screen.queryByRole('alert')).toBeNull()
+        expect(field().value).toBe('')
+        fireEvent.change(field(), { target: { value: 'The second one.' } })
+        rerender(page(null))
+        expect(field().value).toBe('Check the other two.')
+        rerender(page(57))
+        expect(field().value).toBe('The second one.')
+        answers = {
+            replies: Response.json({ message_id: 47, answers: null, new: true, running_round: null, spent: false }),
+        }
+        fireEvent.click(screen.getByRole('button', { name: 'Send answer' }))
+        await screen.findByRole('status')
+        expect(bodies[1]).toMatchObject({ question_id: 57, body: 'The second one.' })
+        const [first, second] = bodies as { submission: string }[]
+        expect(first?.submission).not.toBe(second?.submission)
+    })
+
+    it('keeps the question canopy asked alongside the answer', () => {
+        const [first] = mockExploration.advice
+        if (first === undefined) {
+            throw new Error('no mock advice')
+        }
+        const asked = { question_id: 38, round: null, question, decision }
+        const past = detail({ advice: [{ ...first, canopy_question: asked }] })
+        show(<ExplorationAdvicePanel detail={past} enabled />)
+        const entry = within(screen.getByTestId(`advice-${String(first.message_id)}`))
+        expect(entry.getByText('canopy asked')).toBeTruthy()
+        expect(entry.getByText(question)).toBeTruthy()
+        expect(entry.getByText(decision.why)).toBeTruthy()
+        expect(entry.getByText('Compare the two sets of declines.')).toBeTruthy()
+        expect(entry.getByText(first.text)).toBeTruthy()
     })
 
     it('keeps a past question with the decision in the round that asked it', () => {
@@ -207,13 +269,13 @@ describe('ExplorationQuestionPanel', () => {
 
     it('credits canopy with a question asked before another round could start', () => {
         const ask = 'What new fact or change of scope would help?'
-        show(<ExplorationQuestionPanel waiting={{ round: null, question: ask, decision }} />)
+        show(<ExplorationQuestionPanel waiting={{ question_id: 28, round: null, question: ask, decision }} />)
         expect(screen.getByText('canopy asks')).toBeTruthy()
         expect(screen.getByText(ask)).toBeTruthy()
     })
 
     it('still shows questions written before rounds explained their decision', () => {
-        show(<ExplorationQuestionPanel waiting={{ round: 2, question, decision: null }} />)
+        show(<ExplorationQuestionPanel waiting={{ question_id: 28, round: 2, question, decision: null }} />)
         expect(screen.getByText('Round 2 asks')).toBeTruthy()
         expect(screen.getByText(question)).toBeTruthy()
         expect(screen.queryByRole('heading', { name: 'Why it matters' })).toBeNull()

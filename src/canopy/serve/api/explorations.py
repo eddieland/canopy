@@ -22,7 +22,6 @@ from canopy.infra import logs
 from canopy.serve import exploration_views
 from canopy.serve.api.deps import BackendDep, SessionsDep
 from canopy.serve.api.refs import REFUSED, WEB, ExplorationId, RefusedError, not_found
-from canopy.serve.schema import ReplyRequest
 from canopy.serve.schema.exploration import (
     AcceptDraft,
     ExplorationBrief,
@@ -32,6 +31,7 @@ from canopy.serve.schema.exploration import (
     ExplorationMarked,
     ExplorationRead,
     ExplorationReplied,
+    ExplorationReplyRequest,
     ExplorationStopped,
     PageAction,
     SourceDecision,
@@ -64,7 +64,7 @@ def listed(backend: BackendDep) -> ExplorationList:
 )
 def exploration(exploration_id: ExplorationId, backend: BackendDep) -> ExplorationDetail:
     """One exploration: what `canopy show exploration:N` prints, with its brief, its versions, and its rounds."""
-    with backend.open() as ctx:
+    with backend.open() as ctx, db.read_snapshot(ctx.conn):
         found = exploration_views.exploration_detail(ctx, exploration_id, backend.clock())
     if found is None:
         raise HTTPException(status_code=404, detail=f"canopy has no exploration:{exploration_id}")
@@ -113,16 +113,24 @@ def files(exploration_id: ExplorationId, number: RoundNumber, backend: BackendDe
     summary="Advise an exploration",
     responses=REFUSED,
 )
-def reply(exploration_id: ExplorationId, body: ReplyRequest, backend: BackendDep) -> ExplorationReplied:
+def reply(exploration_id: ExplorationId, body: ExplorationReplyRequest, backend: BackendDep) -> ExplorationReplied:
     """`canopy reply exploration:N`: the operator's advice, which its next round reads and answers.
 
     It opens a stuck or done one again, and marks no brief read. Refused `stopped` for one the operator stopped, and
-    `unknown` for one canopy has no record of. Idempotent on the submission id.
+    `unknown` for one canopy has no record of. Refused `stale` if the question waiting differs from the one
+    displayed, including when ordinary advice arrives after a question. Retries use the same submission id.
     """
     ref = conversation.Ref(conversation.EXPLORATION, str(exploration_id))
     with backend.open() as ctx:
         try:
-            replied = conversation.reply(ctx.conn, ref, body.body, channel=WEB, submission=body.submission)
+            replied = conversation.reply(
+                ctx.conn,
+                ref,
+                body.body,
+                channel=WEB,
+                submission=body.submission,
+                question_id=body.question_id,
+            )
         except conversation.Refused as r:
             raise RefusedError(r) from None
         found = explorations.get(ctx.conn, exploration_id)

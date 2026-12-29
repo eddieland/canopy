@@ -134,10 +134,10 @@ def accept_sources(conn: sqlite3.Connection, exploration_id: int = 1) -> None:
         explorations.decide(conn, exploration_id, source.id, accept=True)
 
 
-def advised(conn: sqlite3.Connection, exploration_id: int, text: str) -> int:
+def advised(conn: sqlite3.Connection, exploration_id: int, text: str, *, question_id: int | None = None) -> int:
     """The operator's advice `text` to exploration `exploration_id`, as `canopy reply` records it: its message's id."""
     ref = conversation.Ref(conversation.EXPLORATION, str(exploration_id))
-    return conversation.reply(conn, ref, text, channel="cli").message_id
+    return conversation.reply(conn, ref, text, channel="cli", question_id=question_id).message_id
 
 
 def a_round(

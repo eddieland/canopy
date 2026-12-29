@@ -88,10 +88,13 @@ def test_retrying_a_form_sent_before_the_question_cannot_release_it(ctx: Context
     assert c.post(path, json=ADVICE, headers=headers).json()["new"]
     ask = report("stuck", question="Which cluster?", decision=decision())
     exploration_rounds.settle(ctx.conn, running.round.id, ask)
-    assert not c.post(path, json=ADVICE, headers=headers).json()["new"]
+    assert refused(c.post(path, json=ADVICE, headers=headers)).startswith("stale:")
+    advice = {**ADVICE, "submission": "form-0002"}
+    assert refused(c.post(path, json=advice, headers=headers)).startswith("stale:")
     assert present(explorations.get(ctx.conn, found.id)).status is ExplorationStatus.STUCK
     assert not start.due(ctx.conn)
-    assert c.post(path, json={**ADVICE, "submission": "form-0002"}, headers=headers).json()["new"]
+    form = {**advice, "question_id": running.round.id}
+    assert c.post(path, json=form, headers=headers).json()["new"]
     assert start.due(ctx.conn)
 
 
@@ -101,9 +104,11 @@ def test_answering_on_the_page_waits_for_budget_and_cannot_answer_twice(ctx: Con
     asked = run_round(ctx, found.id, ask)
     c, headers = signed_in_client(ctx)
     path = f"/api/explorations/{found.id}"
-    assert c.get(path).json()["waiting"]["question"] == "Which log?"
+    waiting = c.get(path).json()["waiting"]
+    assert (waiting["question"], waiting["question_id"]) == ("Which log?", asked.id)
+    form = {**ADVICE, "question_id": waiting["question_id"]}
     for new in (True, False):
-        sent = c.post(f"{path}/replies", json=ADVICE, headers=headers).json()
+        sent = c.post(f"{path}/replies", json=form, headers=headers).json()
         assert (sent["new"], sent["spent"]) == (new, True)
     after = c.get(path).json()
     assert after["waiting"] is None
@@ -125,11 +130,66 @@ def test_answering_on_the_page_waits_for_budget_and_cannot_answer_twice(ctx: Con
         answers=[{"advice": answer.id, "answer": "Checked that step."}],
     )
     settled = exploration_rounds.settle(ctx.conn, ready.round.id, again)
-    # A late delivery of the old form cannot stand in for the operator again.
-    assert not c.post(f"{path}/replies", json=ADVICE, headers=headers).json()["new"]
-    assert c.get(path).json()["waiting"]["question"] == "Which day?"
+    # Neither a late delivery of the original form nor an answer typed in a second tab can release the new question.
+    for submission in (form["submission"], "other-tab"):
+        stale = c.post(f"{path}/replies", json={**form, "submission": submission}, headers=headers)
+        assert refused(stale).startswith("stale:")
+    latest = c.get(path).json()["waiting"]
+    assert (latest["question"], latest["question_id"]) == ("Which day?", settled.id)
+    assert explorations.advice_of(ctx.conn, found.id) == [answer]
     assert present(exploration_rounds.get(ctx.conn, settled.id)).reply_message_id is None
     assert not start.due(ctx.conn)
+
+
+def test_answers_belong_only_to_the_question_shown_even_for_identical_questions(ctx: Context) -> None:
+    c, headers = signed_in_client(ctx)
+    first, second = opened(ctx.conn), opened(ctx.conn)
+    asked = "Which sample?"
+    for found in (first, second):
+        row = a_round(ctx.conn, found.id, outcome=RoundOutcome.STUCK, said=asked)
+        explorations.set_status(ctx.conn, found.id, ExplorationStatus.STUCK, FLAT, waiting_after=row.n)
+    path = f"/api/explorations/{second.id}"
+    other = c.get(f"/api/explorations/{first.id}").json()["waiting"]
+    waiting = c.get(path).json()["waiting"]
+    assert waiting["round"] == other["round"] == 1
+    assert waiting["question"] == other["question"] == asked
+    assert other["question_id"] != waiting["question_id"]
+    [row] = explorations.rounds_of(ctx.conn, second.id)
+    assert waiting["question_id"] == row.id
+    for wrong in (None, other["question_id"], row.id + 1):
+        refused_reply = c.post(f"{path}/replies", json={**ADVICE, "question_id": wrong}, headers=headers)
+        assert refused(refused_reply).startswith("stale:")
+    for malformed in (True, 0, -1, str(row.id), 2**53):
+        bad = c.post(f"{path}/replies", json={**ADVICE, "question_id": malformed}, headers=headers)
+        assert bad.status_code == 422
+    assert c.get(path).json()["waiting"] == waiting
+    assert not explorations.advice_of(ctx.conn, second.id)
+    form = {**ADVICE, "question_id": waiting["question_id"]}
+    sent = c.post(f"{path}/replies", json=form, headers=headers).json()
+    assert present(exploration_rounds.get(ctx.conn, row.id)).reply_message_id == sent["message_id"]
+    assert c.get(f"/api/explorations/{first.id}").json()["waiting"] == other
+
+
+def test_canopys_question_stays_with_its_reply_and_never_with_other_advice(ctx: Context) -> None:
+    c, headers = signed_in_client(ctx)
+    a_round(ctx.conn, opened(ctx.conn).id)  # Put the journal id ahead of the round number.
+    found = opened(ctx.conn)
+    path = f"/api/explorations/{found.id}"
+    a_round(ctx.conn, found.id)
+    assert c.post(f"{path}/replies", json=ADVICE, headers=headers).json()["new"]
+    quiet = a_round(ctx.conn, found.id)
+    explorations.set_status(ctx.conn, found.id, ExplorationStatus.STUCK, FLAT, waiting_after=quiet.n)
+    waiting = c.get(path).json()["waiting"]
+    assert (waiting["round"], waiting["question_id"]) == (None, quiet.id)
+    assert waiting["decision"]["why"].startswith("Round 2")
+    form = {**ADVICE, "submission": "form-0002", "question_id": waiting["question_id"]}
+    sent = c.post(f"{path}/replies", json=form, headers=headers).json()
+    after = c.get(path).json()
+    assert after["waiting"] is None
+    before, reply = after["advice"]
+    assert before["canopy_question"] is None
+    assert reply["message_id"] == sent["message_id"]
+    assert reply["canopy_question"] == waiting
 
 
 def test_marking_an_exploration_read_clears_what_is_new(ctx: Context) -> None:

@@ -132,8 +132,8 @@ export function ExplorationAnswerPanel({ detail, enabled }: { detail: Exploratio
     return (
         <ExplorationQuestionPanel waiting={waiting}>
             <ReplyForm
-                key={exploration.id}
-                target={{ kind: 'exploration', id: exploration.id, enabled, answering: true }}
+                key={waiting.question_id}
+                target={{ kind: 'exploration', id: exploration.id, enabled, questionId: waiting.question_id }}
                 onReplied={(reply, line) => setReceipt({ id: reply.message_id, line })}
             />
         </ExplorationQuestionPanel>
@@ -341,8 +341,18 @@ export function ExplorationAdvicePanel({ detail, enabled }: { detail: Exploratio
 }
 
 function Advice({ advice }: { advice: ExplorationAdvice }) {
+    const asked = advice.canopy_question
     return (
         <li className="flex flex-col gap-2 px-3 py-2 text-sm" data-testid={`advice-${String(advice.message_id)}`}>
+            {asked && (
+                <div className="wrap-anywhere">
+                    <p className="text-xs text-muted-foreground">canopy asked</p>
+                    <p className="font-medium whitespace-pre-wrap">
+                        <LinkedText text={asked.question} />
+                    </p>
+                    {asked.decision !== null && <Decision decision={asked.decision} />}
+                </div>
+            )}
             <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
                 <span>{advice.channel === '' ? 'you' : `you, via ${advice.channel}`}</span>
                 <Age at={advice.at} variant="ago" />

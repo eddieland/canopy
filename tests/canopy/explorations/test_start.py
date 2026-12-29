@@ -132,7 +132,12 @@ def test_a_new_date_and_a_change_outside_the_message_buy_no_round(
         assert start_due(ctx) == []
         assert present(explorations.get(ctx.conn, exploration.id)) == held
         assert chore_runs.get_chore_run(ctx.conn, 2) is None
-        advised(ctx.conn, held.id, "Consider the weekend jobs.")
+        advised(
+            ctx.conn,
+            held.id,
+            "Consider the weekend jobs.",
+            question_id=present(explorations.latest_round(ctx.conn, held.id)).id,
+        )
         assert len(start_due(ctx)) == 1
 
 

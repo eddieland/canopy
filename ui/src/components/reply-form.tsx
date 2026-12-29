@@ -56,7 +56,7 @@ export type ReplyTarget =
     | { kind: 'ticket'; key: string; isPublic: boolean }
     | { kind: 'chore'; name: string; noted: boolean }
     | { kind: 'task'; id: number }
-    | { kind: 'exploration'; id: number; enabled: boolean; answering?: boolean }
+    | { kind: 'exploration'; id: number; enabled: boolean; questionId?: number }
 
 /**
  * Answers a ticket, as `canopy reply` does, notes something to a chore, as `canopy reply chore:NAME` does, or gives a
@@ -134,7 +134,7 @@ export function ReplyForm({
                     return { replied, line: taskRepliedText(target.id, replied) }
                 }
                 case 'exploration': {
-                    const replied = await replyExploration(target.id, text, submission)
+                    const replied = await replyExploration(target.id, text, submission, target.questionId)
                     return { replied, line: explorationRepliedText(target.id, replied, target.enabled) }
                 }
             }
@@ -175,12 +175,13 @@ export function ReplyForm({
     }
 
     const chore = target.kind === 'chore'
+    const answeringExploration = target.kind === 'exploration' && target.questionId !== undefined
     // The form's noun, as its button names it.
     let label = chore ? 'Note' : 'Reply'
     let send = chore ? 'Add note' : 'Reply'
     if (target.kind === 'exploration') {
-        label = target.answering ? 'Your answer' : 'Advice'
-        send = target.answering ? 'Send answer' : 'Send advice'
+        label = answeringExploration ? 'Your answer' : 'Advice'
+        send = answeringExploration ? 'Send answer' : 'Send advice'
     }
     // What the form itself is called, whatever message it answers.
     const named = label
@@ -194,7 +195,7 @@ export function ReplyForm({
     } else if (target.kind === 'task') {
         placeholder = 'Its next run reads it as your next instruction, with the conversation so far.'
     } else if (target.kind === 'exploration') {
-        placeholder = target.answering
+        placeholder = answeringExploration
             ? 'Answer in your own words. The next round counts against the same budget.'
             : 'Its next round reads it as your advice, and answers it. It opens a stuck or done one again.'
     } else if (chore) {
@@ -274,10 +275,7 @@ export function ReplyForm({
                     />
                 )}
                 <Button
-                    className={cn(
-                        !near && running === undefined && 'ml-auto',
-                        target.kind === 'exploration' && target.answering && 'min-h-11',
-                    )}
+                    className={cn(!near && running === undefined && 'ml-auto', answeringExploration && 'min-h-11')}
                     type="submit"
                     disabled={mutation.isPending || !body.trim()}
                     aria-keyshortcuts={sendKeys.shortcut}
@@ -347,7 +345,10 @@ function subjectOf(target: ReplyTarget): string {
             return `task:${target.id}`
         }
         case 'exploration': {
-            return `exploration:${target.id}`
+            // Older drafts under the bare exploration id might be advice or an answer. Never guess which.
+            return target.questionId === undefined
+                ? `exploration:${target.id}:advice`
+                : `exploration:${target.id}:question:${target.questionId}`
         }
     }
 }

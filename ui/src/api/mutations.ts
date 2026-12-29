@@ -336,13 +336,19 @@ export async function stopEpic(id: number, now: boolean): Promise<EpicStopped> {
 
 /**
  * `canopy reply exploration:N`: the operator's advice to the exploration, which its next round reads and answers. It
- * opens a stuck or done one again, and marks no brief read. `submission` makes a resend a no-op.
+ * opens a stuck or done one again, and marks no brief read. Send `questionId` only for a question the operator saw.
+ * A resend uses the same `submission` and cannot answer a later question.
  */
-export async function replyExploration(id: number, body: string, submission: string): Promise<ExplorationReplied> {
+export async function replyExploration(
+    id: number,
+    body: string,
+    submission: string,
+    questionId?: number,
+): Promise<ExplorationReplied> {
     return unwrap(
         await api.POST('/api/explorations/{exploration_id}/replies', {
             params: { path: { exploration_id: id } },
-            body: { body, submission },
+            body: { body, submission, question_id: questionId },
         }),
     )
 }

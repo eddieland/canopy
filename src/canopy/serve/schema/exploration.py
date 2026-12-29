@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from canopy.core.vocab import ExplorationSourceKind, SourceState
-from canopy.serve.schema import Model
+from canopy.serve.schema import Model, ReplyRequest
 
 type ExplorationStanding = Annotated[
     Literal["open", "stuck", "done", "spent", "stopped"],
@@ -204,8 +204,10 @@ class ExplorationDecision(Model):
 
 
 class ExplorationQuestion(Model):
-    """The one question waiting on the operator."""
+    """A question for the operator, asked by a round or by canopy itself."""
 
+    question_id: int
+    """The journal id of the round after which it was asked, unique even when two questions read alike."""
     round: int | None
     """The round asking, or None for canopy's own question when it stopped a repeat."""
     question: str
@@ -268,6 +270,8 @@ class ExplorationAdvice(Model):
     """The channel it came through, such as `cli` or `web`; empty when none was recorded."""
     text: str
     """The operator's words."""
+    canopy_question: ExplorationQuestion | None = None
+    """The question canopy itself asked that this advice answers. A round's own question stays with the round."""
     answer: ExplorationAnswer | None = None
     """The answer a round gave it; None while none has."""
 
@@ -294,7 +298,7 @@ class ExplorationDetail(Model):
     """One exploration, as `canopy show exploration:N` prints it, with its brief and its history."""
 
     waiting: ExplorationQuestion | None = None
-    """The question to answer now, if any. Earlier questions remain on their rounds."""
+    """The question to answer now, if any. Earlier questions remain on their rounds or with the replies."""
     draft: ExplorationDraft | None = None
     """The draft awaiting the operator. Accepting it decides no source."""
     exploration: ExplorationSummary
@@ -326,13 +330,20 @@ class ExplorationDetail(Model):
     """The operator's advice, the oldest first, each with its answer."""
 
 
+class ExplorationReplyRequest(ReplyRequest):
+    """Advice, or an answer to the exact question the operator saw."""
+
+    question_id: int | None = Field(default=None, strict=True, ge=1, le=2**53 - 1)
+    """Required when a question waits. Omit for ordinary advice."""
+
+
 class ExplorationReplied(Model):
     """What advice recorded, as `canopy reply exploration:N` says: the message, and the round that reads it."""
 
     message_id: int
     """The message the advice is."""
     answers: int | None = None
-    """The question it answers; an exploration asks none, so None."""
+    """The message this answers. None, since exploration questions are recorded on rounds."""
     new: bool
     """Whether it was recorded now, rather than by an earlier submission with the same id."""
     running_round: int | None = None

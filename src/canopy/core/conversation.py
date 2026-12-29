@@ -405,6 +405,7 @@ def reply(
     *,
     channel: str,
     submission: str | None = None,
+    question_id: int | None = None,
     chores: Collection[str] = (),
     event: Callable[[int], db.Event | None] | None = None,
     state_dir: Path | None = None,
@@ -431,7 +432,8 @@ def reply(
     answers. It opens again one that is stuck or done; one whose budget is used up is left spent, and keeps the
     advice until the operator raises the budget. It marks no brief read: only reading one does. The same words sent
     after another round started are new advice, and sent before one they are the advice already waiting, which opens
-    again an exploration found stuck since.
+    again an exploration found stuck since. When a question waits, only an answer naming its `question_id`, the
+    journal id of the round after which it was asked, can open it again. Ordinary advice names no question.
 
     Returns:
         The message's id, the question it answers, if any, and whether it was new. A repeated submission returns the
@@ -443,20 +445,13 @@ def reply(
             canopy has no record of, or a chore not in `chores`, `stopped` for a task, an epic, or an exploration the
             operator stopped, `inside_run` for any of those three inside a tick or a run, `bad_body` for an empty
             body or one over 4000 characters, `bad_submission` for a submission id that is not 8 to 64 letters,
-            digits, `-`, or `_`. For a run, `unknown` for one canopy has no record of,
+            digits, `-`, or `_`, or `stale` for a reply that does not match the question the exploration asks.
+            For a run, `unknown` for one canopy has no record of,
             `ended` for one no longer running, whose ticket takes the reply instead, `too_many` for one sent
             `run_inbox.MAX_MESSAGES` already, and `inside_run` inside a tick or a run.
         ValueError: a reply to a run with no `state_dir`.
     """
-    check_verb(ref, "reply")
-    if ref.kind == REVIEW:
-        # A reply on a review is a note on its draft, a journal fact of the draft's (`review_drafts_manage.note`).
-        raise Refused("unsupported", f"a note on {ref}'s draft is recorded with the draft, not as a message")
-    if ref.kind in (RUN, TASK, EPIC, EXPLORATION):
-        # A task's, an epic's, and an exploration's guards are in core, as their submissions' are: a reply authorizes
-        # the next run (TRUST_MODEL T1). A run's too: its message is the first operator text a running agent reads
-        # (§44).
-        check_operator()
+    _check_reply_target(ref, question_id)
     if submission is not None and not SUBMISSION_RE.fullmatch(submission):
         raise Refused("bad_submission", f"a submission id is {SUBMISSION_RE.pattern}")
     text = _body(body)
@@ -465,9 +460,19 @@ def reply(
     if ref.kind == RUN:
         return _message_run(conn, ref, text, channel=channel, submission=submission, event=event, state_dir=state_dir)
     with db.transaction(conn):
-        check_subject(conn, ref, "reply")
-        # A form sent first to the ticket's running run, and again to the ticket once the run ended (§44).
-        sent = _sent_by_form(conn, ref, channel, submission, to_run=True) if ref.kind == TICKET else None
+        if ref.kind == EXPLORATION:
+            sent = _check_exploration_reply(
+                conn,
+                ref,
+                text,
+                channel=channel,
+                submission=submission,
+                question_id=question_id,
+            )
+        else:
+            check_subject(conn, ref, "reply")
+            # A form sent first to the ticket's running run, and again to the ticket once the run ended (§44).
+            sent = _sent_by_form(conn, ref, channel, submission, to_run=True) if ref.kind == TICKET else None
         if sent is not None:
             return sent
         replied = write_reply(conn, ref, text, channel=channel, submission=submission)
@@ -476,12 +481,26 @@ def reply(
             db.record_event(conn, built)
         running = _send_to_task_run(conn, int(ref.id), replied) if ref.kind == TASK else None
         if ref.kind == EXPLORATION:
-            _advise_exploration(conn, int(ref.id), replied, form=submission is not None)
+            _advise_exploration(conn, int(ref.id), replied, question_id=question_id)
     if running is None:
         return replied
     # Written once it is recorded: the files never hold a message the journal does not (`run_inbox.deliver`).
     told = run_inbox.deliver(conn, "task_runs", running.id, cards.task_answers_dir(Path(running.log_path)))
     return dataclasses.replace(replied, told=told)
+
+
+def _check_reply_target(ref: Ref, question_id: int | None) -> None:
+    check_verb(ref, "reply")
+    if question_id is not None and ref.kind != EXPLORATION:
+        raise Refused("unsupported", "only an exploration takes a question id")
+    if ref.kind == REVIEW:
+        # A reply on a review is a note on its draft, a journal fact of the draft's (`review_drafts_manage.note`).
+        raise Refused("unsupported", f"a note on {ref}'s draft is recorded with the draft, not as a message")
+    if ref.kind in (RUN, TASK, EPIC, EXPLORATION):
+        # A task's, an epic's, and an exploration's guards are in core, as their submissions' are: a reply authorizes
+        # the next run (TRUST_MODEL T1). A run's too: its message is the first operator text a running agent reads
+        # (§44).
+        check_operator()
 
 
 def tell_run(conn: sqlite3.Connection, run_id: int, message_id: int, *, state_dir: Path) -> Replied:
@@ -668,7 +687,65 @@ def _send_to_task_run(conn: sqlite3.Connection, task_id: int, replied: Replied) 
     return running
 
 
-def _advise_exploration(conn: sqlite3.Connection, exploration_id: int, replied: Replied, *, form: bool) -> None:
+def _check_exploration_reply(
+    conn: sqlite3.Connection,
+    ref: Ref,
+    text: str,
+    *,
+    channel: str,
+    submission: str | None,
+    question_id: int | None,
+) -> Replied | None:
+    """Check the displayed question under the reply's write lock, before recording any message or event.
+
+    Returns:
+        An exact retry of a recorded answer, or None to record advice or an answer.
+
+    Raises:
+        Refused: an unknown or stopped exploration, or a stale question or submission.
+    """
+    found = _check_exploration(conn, ref, "reply")
+    last = _newest_round(conn, found.id)
+    stored = f"{channel}:{submission}" if submission is not None else _reply_key(ref, last.n if last else 0, text)
+    previous = (
+        records.select(records.Message)
+        .where("subject_kind = ? AND subject_id = ? AND submission = ?", ref.kind, ref.id, stored)
+        .one(conn)
+    )
+    if found.waiting_after is not None:
+        # The CLI may deliberately repeat pending words with this question's id. A reused form predates it.
+        same_question = (
+            found.status is ExplorationStatus.STUCK
+            and last is not None
+            and last.n == found.waiting_after
+            and last.id == question_id
+            and last.reply_message_id is None
+        )
+        if same_question and (previous is None or submission is None):
+            return None
+    elif previous is not None:
+        rounds = records.select(records.ExplorationRound).where("exploration_id = ?", found.id)
+        asked = rounds.where("reply_message_id = ?", previous.id).one(conn)
+        if asked is not None and asked.id == question_id and previous.body == text:
+            return Replied(message_id=previous.id, answers=previous.answers, new=False)
+        if asked is None and question_id is None:
+            return None
+    elif question_id is None:
+        return None
+    raise Refused(
+        "stale",
+        f"This reply does not match an open question. Reload the page or read `canopy show {ref}` again "
+        "and use the --question-id shown with the question.",
+    )
+
+
+def _advise_exploration(
+    conn: sqlite3.Connection,
+    exploration_id: int,
+    replied: Replied,
+    *,
+    question_id: int | None,
+) -> None:
     """Do what the operator's advice `replied` does to exploration `exploration_id` beside its message (DESIGN §47).
 
     Call inside the reply's transaction. One that is stuck or done is open again, so a round is due that reads the
@@ -681,6 +758,9 @@ def _advise_exploration(conn: sqlite3.Connection, exploration_id: int, replied: 
     Advice sent again is the message it was, and while no round has answered that one it does the same: one the
     harness found stuck since is open again, since what it waits on is this word. Once a round answered it, a
     submission sent again long after opens nothing.
+
+    Raises:
+        Refused: `stale` if the question could not be linked to this message.
     """
     now = db.now()
     answered = records.select(records.ExplorationAnswer).where("message_id = ?", replied.message_id)
@@ -691,16 +771,17 @@ def _advise_exploration(conn: sqlite3.Connection, exploration_id: int, replied: 
         return
     used_up = exploration_budget.over_budget(found, exploration_budget.spent(conn, exploration_id))
     status = ExplorationStatus.OPEN if used_up is None else ExplorationStatus.SPENT
-    if found.status is ExplorationStatus.STUCK and found.waiting_after is not None:
-        # A pending CLI message can be repeated deliberately. A retried form predates the new question.
-        if form and not replied.new:
-            return
+    if question_id is not None:
         # The operator's own message alone is advice. Link it to the question before clearing the wait.
-        records.update(records.ExplorationRound).set(reply_message_id=replied.message_id).where(
-            "exploration_id = ? AND n = ? AND reply_message_id IS NULL",
+        link = records.update(records.ExplorationRound).set(reply_message_id=replied.message_id)
+        linked = link.where(
+            "id = ? AND exploration_id = ? AND n = ? AND reply_message_id IS NULL",
+            question_id,
             exploration_id,
             found.waiting_after,
         ).run(conn)
+        if not linked.rowcount:
+            raise Refused("stale", "the question changed before your answer was recorded")
     reopened = records.update(records.Exploration).set(
         status=status,
         status_reason=used_up,
@@ -793,8 +874,11 @@ def write_reply(
     if submission is None:
         # What the words are said to is in the id, so the same words said to what came next are a new message: the
         # message they answer, and for an exploration, the newest round it has started.
-        said_to = _newest_round(conn, int(ref.id)) if ref.kind == EXPLORATION else answered or ""
-        stored = hashlib.sha256(f"{ref.kind}\0{ref.id}\0{said_to}\0{text}".encode()).hexdigest()[:32]
+        if ref.kind == EXPLORATION:
+            last = _newest_round(conn, int(ref.id))
+            stored = _reply_key(ref, last.n if last else 0, text)
+        else:
+            stored = _reply_key(ref, answered or "", text)
     else:
         stored = f"{channel}:{submission}"
     if not answers:
@@ -827,6 +911,10 @@ def write_reply(
         recorded = db.get_message(conn, message_id)
         answered = recorded.answers if recorded is not None else None
     return Replied(message_id=message_id, answers=answered, new=new)
+
+
+def _reply_key(ref: Ref, said_to: int | str, text: str) -> str:
+    return hashlib.sha256(f"{ref.kind}\0{ref.id}\0{said_to}\0{text}".encode()).hexdigest()[:32]
 
 
 def check_subject(conn: sqlite3.Connection, ref: Ref, verb: Literal["reply", "attach"]) -> None:
@@ -871,8 +959,11 @@ class _Stopped(records.View):
     stopped_at: str | None
 
 
-def _check_exploration(conn: sqlite3.Connection, ref: Ref, verb: str) -> None:
+def _check_exploration(conn: sqlite3.Connection, ref: Ref, verb: str) -> records.Exploration:
     """Check that exploration `ref` can take the operator's advice: canopy has it, and it is not stopped.
+
+    Returns:
+        The exploration.
 
     Raises:
         Refused: (`unknown`) canopy has no record of it; (`stopped`) the operator stopped it.
@@ -883,17 +974,17 @@ def _check_exploration(conn: sqlite3.Connection, ref: Ref, verb: str) -> None:
     if exploration.status is ExplorationStatus.STOPPED:
         # Advice is read by its next round, which no tick starts once it is stopped.
         raise Refused("stopped", f"{ref} is stopped, and no round reads advice now; open a new exploration instead")
+    return exploration
 
 
-def _newest_round(conn: sqlite3.Connection, exploration_id: int) -> int:
-    """Return the number of the newest round exploration `exploration_id` has started; 0 while it has started none.
+def _newest_round(conn: sqlite3.Connection, exploration_id: int) -> records.ExplorationRound | None:
+    """Return the newest round exploration `exploration_id` has started, or None while it has started none.
 
     Advice is said to an exploration as that round left it, or found it: a round started since has read what was
     sent before it, so the same words sent after it are advice anew, and sent before it the advice already waiting.
     """
     query = records.select(records.ExplorationRound).where("exploration_id = ?", exploration_id)
-    newest = query.order_by("n DESC").limit(1).one(conn)
-    return newest.n if newest is not None else 0
+    return query.order_by("n DESC").limit(1).one(conn)
 
 
 def _waiting_question(conn: sqlite3.Connection, ref: Ref) -> int | None:

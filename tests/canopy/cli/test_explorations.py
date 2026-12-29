@@ -666,12 +666,39 @@ def test_show_keeps_the_entire_question_and_its_options_once(scenario: Scenario,
     explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, "round 1 asks you a question", waiting_after=1)
     showing = scenario.operator("show", REF).out
     assert showing.index("Round 1 asks:") < showing.index("Sources (1)")
-    assert "canopy reply exploration:1 TEXT" in showing
-    scenario.operator("reply", REF, "South")
+    assert f"canopy reply exploration:1 --question-id {asked.id} TEXT" in showing
+    scenario.operator("reply", REF, "--question-id", str(asked.id), "South")
     history = scenario.operator("show", REF).out
     assert "Round 1 asks:" not in history
     for field in (question, why, answer, effect, "Check the disk."):
         assert showing.count(field) == history.count(field) == 1
+
+
+def test_reply_to_canopy_names_the_question_shown_and_keeps_it_with_the_answer(scenario: Scenario, notes: Path) -> None:
+    open_one(scenario, notes)
+    open_one(scenario, notes)
+    other = a_round(scenario.conn, 2)
+    asked = a_round(scenario.conn, 1)
+    explorations.set_status(scenario.conn, 1, ExplorationStatus.STUCK, FLAT, waiting_after=asked.n)
+    showing = scenario.operator("show", REF).out
+    assert f"canopy reply {REF} --question-id {asked.id} TEXT" in showing
+    for args in ((), ("--question-id", str(other.id))):
+        refused = scenario.operator("reply", REF, *args, ADVICE, code=1)
+        assert "reply refused (stale)" in refused.err
+        assert f"read `canopy show {REF}` again" in refused.err
+    assert explorations.advice_of(scenario.conn, 1) == []
+    scenario.operator("reply", REF, "--question-id", str(asked.id), ADVICE)
+    history = scenario.operator("show", REF).out
+    question = "What new fact or change of scope would help?"
+    for field in (question, "Why it matters", "I have more information.", "Leave this unanswered"):
+        assert showing.count(field) == history.count(field) == 1
+    assert history.index("Advice (1)") < history.index(question) < history.index(ADVICE)
+    assert "--question-id" not in history
+
+
+def test_a_question_id_does_not_send_a_message_to_a_different_kind_of_subject(scenario: Scenario) -> None:
+    refused = scenario.operator("reply", "run:1", "--question-id", "1", ADVICE, code=1)
+    assert "--question-id is for an exploration" in refused.err
 
 
 def test_operator_can_propose_pages_at_opening_and_later(scenario: Scenario) -> None:
