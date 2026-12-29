@@ -13,7 +13,15 @@ import pytest
 from canopy.chores import history
 from canopy.chores import reconcile as chore_reconcile
 from canopy.cli.main import main
-from canopy.core import chore_runs, db, exploration_result, exploration_rounds, explorations, records
+from canopy.core import (
+    chore_runs,
+    db,
+    exploration_budget,
+    exploration_result,
+    exploration_rounds,
+    explorations,
+    records,
+)
 from canopy.core.context import Context
 from canopy.core.exploration_brief import Brief
 from canopy.core.exploration_result import Report
@@ -270,11 +278,37 @@ def test_an_edit_wakes_the_loop_once_and_cannot_extend_the_last_round(ctx: Conte
     assert due.question == "What else?"
 
 
-def test_three_rounds_that_bring_nothing_new_leave_it_stuck(ctx: Context, exploration: records.Exploration) -> None:
+def test_no_more_spend_on_the_same_round(scenario: Scenario, tmp_path: Path) -> None:
+    """Replay four daily opportunities with fixed sources, a leading idea and no further evidence."""
+    ctx = context(scenario.env)
+    opened(ctx.conn, QUESTION, sourced(tmp_path, FILES))
+    again = report("unchanged", refutation=refutation("cache"), reads=reads("a.md"))
+    for day, sent in enumerate((first(), again, again, again)):
+        now = datetime.now(UTC) + timedelta(days=day)
+        for due in start.due(ctx.conn, now):
+            try:
+                ready = start.prepare(ctx, due, tick_id=None, now=now)
+            except start.NotStarted:
+                continue
+            with round_reports(sent, step_cost="0.125"):
+                assert main(["_explore", str(ready.round.id)], runner=InlineRunner()) == 0
+    assert standing_now(ctx, 1).status is ExplorationStatus.STUCK
+    # Before the guard, the same replay spent four rounds at $0.25 each, $1.00 in all.
+    assert exploration_budget.spent(ctx.conn, 1) == exploration_budget.Spent(rounds=2, priced=2, cost_usd=0.50)
+    assert chore_runs.get_chore_run(ctx.conn, 3) is None
+    assert sources.copied(ctx.state_dir) == []
+
+
+def test_three_quiet_rounds_even_on_changing_files_leave_it_stuck(
+    ctx: Context,
+    exploration: records.Exploration,
+    tmp_path: Path,
+) -> None:
     run_round(ctx, exploration.id, first())
     again = report("unchanged", refutation=refutation("cache"), reads=reads("a.md"))
-    for _ in range(2):
+    for n in range(2):
         run_round(ctx, exploration.id, again)
+        sourced(tmp_path, {"b.md": f"disk entry {n}"})
         assert standing_now(ctx, exploration.id).status is ExplorationStatus.OPEN
     run_round(ctx, exploration.id, again)
     now = standing_now(ctx, exploration.id)
@@ -296,11 +330,13 @@ def test_three_failed_rounds_leave_it_stuck_with_the_last_reason(
 
 def test_a_failure_after_quiet_rounds_is_named_when_they_leave_it_stuck(
     ctx: Context,
+    tmp_path: Path,
     exploration: records.Exploration,
 ) -> None:
     run_round(ctx, exploration.id, first())
-    for _ in range(2):
+    for n in range(2):
         run_round(ctx, exploration.id, report("unchanged", refutation=refutation("cache"), reads=reads("a.md")))
+        sourced(tmp_path, {"b.md": f"disk entry {n}"})
     run_round(ctx, exploration.id, None, note="the round reported no result")
     now = standing_now(ctx, exploration.id)
     assert (now.status, now.status_reason) == (

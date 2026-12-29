@@ -23,7 +23,8 @@ from operator import itemgetter
 from pathlib import Path
 from typing import Any, Final, Literal
 
-from canopy.core import config, db
+from canopy.core import config, db, exploration_rounds, explorations
+from canopy.core.vocab import RoundOutcome
 from canopy.infra import procs
 from canopy.loop import attention, harness
 from tests.soak.world import World
@@ -135,6 +136,24 @@ def every_tick_runs(world: World) -> Iterator[str]:
         return
     if "paused" not in last.summary:
         yield f"step {world.steps} ran no tick: {last.summary or 'it said nothing'}"
+
+
+@invariant("DESIGN §47: no repeat of a quiet exploration round without new input")
+def no_repeat_after_quiet(world: World) -> Iterator[str]:
+    for exploration in explorations.every(world.conn):
+        for before, after in itertools.pairwise(explorations.rounds_of(world.conn, exploration.id)):
+            if before.outcome not in (RoundOutcome.UNCHANGED, RoundOutcome.REVISED):
+                continue
+            if json.loads(after.duties_json).get("answer") or explorations.change_after(
+                world.conn,
+                exploration.id,
+                before.n,
+            ):
+                continue
+            if exploration_rounds.brought_new(world.conn, before):
+                continue
+            if exploration_rounds.given_of(before) == exploration_rounds.given_of(after):
+                yield f"exploration {exploration.id} repeated quiet round {before.n}"
 
 
 # Runs

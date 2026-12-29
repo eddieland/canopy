@@ -16,12 +16,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
-from canopy.core import db, exploration_brief, exploration_budget, exploration_result, explorations, records
+from canopy.core import chore_runs, db, exploration_brief, exploration_budget, exploration_result, explorations, records
 from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome
 
 if TYPE_CHECKING:
     import sqlite3
     from collections.abc import Mapping, Sequence
+    from pathlib import Path
 
     from canopy.core.exploration_brief import Brief
     from canopy.core.exploration_result import Report, Standing
@@ -117,11 +118,34 @@ def given_of(found: records.ExplorationRound) -> dict[str, dict[str, str]]:
 
     Never more than its snapshot holds: the files past what one round's message holds were copied, and not given.
     """
-    named = {str(s["name"]): frozenset(s.get("given") or ()) for s in json.loads(found.sources_json)}
-    return {
-        source: {path: sha for path, sha in files.items() if path in named[source]}
-        for source, files in hashes_of(found).items()
-    }
+    return _given(found.sources_json)
+
+
+def _given(sources_json: str) -> dict[str, dict[str, str]]:
+    """Return only the text delivered, independent of file order, dates and what waited outside the message."""
+    result: dict[str, dict[str, str]] = {}
+    for source in json.loads(sources_json):
+        given = set(source.get("given") or ())
+        hashes = source.get("hashes") or {}
+        result[source["name"]] = {path: sha for path, sha in hashes.items() if path in given}
+    return result
+
+
+def _material(sources_json: str) -> dict[str, dict[str, str]]:
+    return {name: files for name, files in _given(sources_json).items() if files}
+
+
+def _same_inputs(
+    conn: sqlite3.Connection,
+    last: records.ExplorationRound,
+    sources_json: str,
+) -> bool:
+    # A failed or refused attempt is no verdict on the material. Its retries still count towards FLAT_ROUNDS.
+    if last.outcome not in (RoundOutcome.UNCHANGED, RoundOutcome.REVISED) or brought_new(conn, last):
+        return False
+    if explorations.change_after(conn, last.exploration_id, last.n):
+        return False
+    return _material(sources_json) == _material(last.sources_json)
 
 
 def turns_of(conn: sqlite3.Connection, exploration_id: int) -> Turns:
@@ -204,19 +228,20 @@ def begin(
     conn: sqlite3.Connection,
     exploration_id: int,
     *,
-    run_id: int,
+    logs_dir: Path,
+    model: str | None,
     tick_id: int | None,
     proposals: Sequence[records.ExplorationSource],
     sources_json: str,
     started_at: str,
-) -> tuple[records.Exploration, records.ExplorationRound]:
-    """Record the next round of exploration `exploration_id`, run by chore run `run_id`, with the duties it owes.
+) -> tuple[records.Exploration, records.ExplorationRound] | None:
+    """Record the next round and its chore run, or leave the exploration stuck before spending another round.
 
     Its duties are derived here from where the exploration stands: the advice that waits, the idea that leads, and
     whether the brief must shrink. In one transaction with the checks, so the operator's stop and this cannot both win.
 
     Returns:
-        The exploration as the round saw it, and the round, running.
+        The exploration and its running round, or None if there is nothing new to give it.
 
     Raises:
         NotStarted: the exploration is not open, or a round of it is running.
@@ -236,6 +261,20 @@ def begin(
             raise NotStarted(f"a round of {explorations.PREFIX}{exploration_id} is running")
         last = explorations.latest_round(conn, exploration_id)
         advice = explorations.pending_advice(conn, exploration_id)
+        message_id = max((m.id for m in advice), default=last.message_id if last is not None else None)
+        if last and not advice and _same_inputs(conn, last, sources_json):
+            reason = (
+                f"round {last.n} found nothing new. The same files would be read again. Advise or edit to continue."
+            )
+            explorations.set_status(conn, exploration_id, ExplorationStatus.STUCK, reason)
+            return None
+        run_id = chore_runs.insert_chore_run(
+            conn,
+            tick_id=tick_id,
+            chore=f"{explorations.PREFIX}{exploration_id}",
+            logs_dir=logs_dir,
+            model=model,
+        )
         _, brief = current(conn, exploration_id)
         [made] = records.insert(
             records.ExplorationRound,
@@ -243,7 +282,7 @@ def begin(
             n=(last.n if last is not None else 0) + 1,
             run_id=run_id,
             tick_id=tick_id,
-            message_id=max((m.id for m in advice), default=last.message_id if last is not None else None),
+            message_id=message_id,
             sources_json=sources_json,
             duties_json=exploration_result.duties(brief, [m.id for m in advice]).to_json(
                 scoping=explorations.pending_scope(conn, exploration_id) is not None,

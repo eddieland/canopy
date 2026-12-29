@@ -76,7 +76,8 @@ the brief has a version you haven't read. Where one stands is one of five words:
 
 - **open**: a round starts when one is due.
 - **stuck**: its rounds stopped finding anything new or kept failing, its leading idea went back and forth, its
-  sources couldn't be read, or a round asked you something. No round starts until you advise or edit it.
+  sources couldn't be read, or a round asked you something. If a round found nothing new and the next would get
+  the same files, canopy stops before spending that round. Reply, edit the question or add a source to help it along.
 - **done**: a round found its stopping rule met. Advice or an edit opens it again.
 - **budget spent**: its rounds used what you allowed. A larger budget, from the shell, opens it again.
 - **stopped**: you stopped it. Nothing starts it again; its brief stays to read.

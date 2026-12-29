@@ -113,6 +113,38 @@ def test_a_due_round_is_started_once_and_not_again_before_its_time(
     assert len(start_due(ctx)) == 1
 
 
+def test_a_new_date_and_a_change_outside_the_message_buy_no_round(
+    scenario: Scenario,
+    tmp_path: Path,
+    spawned: list[list[str]],
+) -> None:
+    ctx = allowed(scenario)
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, {"a.md": "data", "big": "x" * 400}))
+    with mock.patch.object(sources, "MAX_TEXT_BYTES", 120):
+        run_round(ctx, exploration.id, unchanged(), now=datetime.now(UTC) - timedelta(days=2))
+        sourced(tmp_path, {"a.md": "data", "big": "y" * 400})
+        assert start_due(ctx) == []
+        assert spawned == []
+        held = present(explorations.get(ctx.conn, exploration.id))
+        assert held.status is ExplorationStatus.STUCK
+        assert "same files" in present(held.status_reason)
+        assert not sources.copied(ctx.state_dir)
+        assert start_due(ctx) == []
+        assert present(explorations.get(ctx.conn, exploration.id)) == held
+        assert chore_runs.get_chore_run(ctx.conn, 2) is None
+        advised(ctx.conn, held.id, "Consider the weekend jobs.")
+        assert len(start_due(ctx)) == 1
+
+
+def test_a_reworded_brief_is_still_quiet(ctx: Context, tmp_path: Path) -> None:
+    exploration = explored(ctx, tmp_path)
+    run_round(ctx, exploration.id, revised(brief("First wording."), reads=reads("a.md")))
+    run_round(ctx, exploration.id, revised(brief("Same answer.")))
+    with pytest.raises(start.NotStarted, match="no new input"):
+        start.prepare(ctx, exploration, tick_id=None)
+    assert len(explorations.rounds_of(ctx.conn, exploration.id)) == 2
+
+
 def test_the_capacity_for_rounds_and_for_chore_runs_holds(
     scenario: Scenario,
     tmp_path: Path,

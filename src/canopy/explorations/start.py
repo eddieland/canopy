@@ -186,7 +186,7 @@ def prepare(
 
     Raises:
         NotStarted: the chores' command is one no round runs, a git checkout encloses its desk, its sources could not be
-            copied, or none of them holds a file a round can be given, each of which leaves it `stuck`; it is no longer
+            copied, none fits, or the last quiet round got these same inputs, leaving it `stuck`; it is no longer
             open, or a round of it runs; or the prompt could not be rendered or written, which closes the round
             `failed`.
     """
@@ -223,32 +223,29 @@ def prepare(
         raise NotStarted(_stuck(ctx, exploration, proposals, f"no file canopy could read of its sources {TOO_LARGE}"))
     model = agent_models.of_template(ctx.config.runtime.models, template)
     try:
-        with db.transaction(ctx.conn):
-            run_id = chore_runs.insert_chore_run(
-                ctx.conn,
-                tick_id=tick_id,
-                chore=f"{explorations.PREFIX}{exploration.id}",
-                logs_dir=sources.runs_dir(ctx.state_dir, exploration.id),
-                model=model.name if model is not None else None,
-            )
-            # Take the words at the start of the round, including any edit made while its sources were copied.
-            exploration, made = exploration_rounds.begin(
-                ctx.conn,
-                exploration.id,
-                run_id=run_id,
-                tick_id=tick_id,
-                proposals=proposals,
-                sources_json=snapshot.to_json(
-                    dates=dates,
-                    given=chosen.given,
-                    too_large=chosen.too_large,
-                    changed=changed,
-                ),
-                started_at=started_at,
-            )
+        claimed = exploration_rounds.begin(
+            ctx.conn,
+            exploration.id,
+            logs_dir=sources.runs_dir(ctx.state_dir, exploration.id),
+            model=model.name if model is not None else None,
+            tick_id=tick_id,
+            proposals=proposals,
+            sources_json=snapshot.to_json(
+                dates=dates,
+                given=chosen.given,
+                too_large=chosen.too_large,
+                changed=changed,
+            ),
+            started_at=started_at,
+        )
     except exploration_rounds.NotStarted as e:
         sources.clear(desk)
         raise NotStarted(str(e)) from None
+    if claimed is None:
+        sources.clear(desk)
+        raise NotStarted("no new input after a round that found nothing new")
+    exploration, made = claimed
+    run_id = made.run_id
     run = chore_runs.get_chore_run(ctx.conn, run_id)
     log_path = Path(run.log_path) if run is not None else Path()
     try:

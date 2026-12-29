@@ -51,6 +51,10 @@ cost has reached its dollar bound, is spent, and starts no round until the opera
 reported no cost still counts as a round, so the bound in rounds is the one that always holds. A round a guard
 holds waits.
 
+After a successful round with no new read or change that counts, canopy compares the next selection before
+spending a round. If the same paths from the same sources would supply the same bytes, with no new advice or
+edit, it stops as stuck. A file taking its turn counts as different input. Time alone buys no retry.
+
 A round is a chore's run (§19) in every way its lifecycle cares about: the chores' command, started detached in a
 directory of the exploration's own, with a timeout and no lease, branch, or push, counted within `capacity.max_chores`,
 and closed by reconcile when its process dies. Its agent is its own, `canopy-exploration`, whose one tool is its result
