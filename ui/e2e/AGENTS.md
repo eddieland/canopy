@@ -4,7 +4,7 @@ Rules for the Playwright tests and their screenshots. `ui/AGENTS.md` and the rep
 
 ## The tests
 
-- They run against the production build served by FastAPI, never the Vite dev server: `npm run test:e2e -- <specs>` from
+- They run against the production build served by FastAPI, never the Vite dev server: `pnpm test:e2e <specs>` from
   `ui/`. The root server needs the listener secret (`e2e/secret.ts`; `signIn` in `e2e/helpers.ts`) and never changes its
   journal; tests that write run against the prefixed one.
 - With no network for Playwright's browser, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to a local Chromium. It tests behavior,

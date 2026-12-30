@@ -10,13 +10,14 @@
 //   that names it runs the other's motion, and nothing else says so.
 // - No line in ui/ is longer than 120 characters, the repository's limit for every file type (AGENTS.md). A
 //   formatter does not break a long string; split it (cn() and cva() take several). A line holding a URL, and a
-//   Markdown table's row, which cannot be broken, are the exceptions AGENTS.md names.
+//   Markdown table's row, which cannot be broken, are the exceptions AGENTS.md names. So is the hash of the pnpm that
+//   package.json pins.
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 
 const ui = resolve(import.meta.dirname, '..')
 const src = join(ui, 'src')
-const GENERATED = new Set(['src/routeTree.gen.ts', 'src/api/schema.gen.ts', 'package-lock.json'])
+const GENERATED = new Set(['src/routeTree.gen.ts', 'src/api/schema.gen.ts'])
 // Koi Pond's lily pads and its koi (src/styles/tokens.css).
 const DRAWINGS = ['src/styles/koi-pond/pads.svg', 'src/styles/koi-pond/koi.svg']
 const EXEMPT = new Set(['src/styles/tokens.css', ...DRAWINGS, ...GENERATED])
@@ -109,7 +110,10 @@ for (const path of files(ui, /\.(?:css|ts|tsx|mjs|json|html|md|svg)$/u)) {
     readFileSync(path, 'utf8')
         .split('\n')
         .forEach((line, i) => {
-            const unbreakable = /https?:\/\//u.test(line) || (name.endsWith('.md') && line.startsWith('|'))
+            const unbreakable =
+                /https?:\/\//u.test(line) ||
+                (name.endsWith('.md') && line.startsWith('|')) ||
+                (name === 'package.json' && line.includes('"packageManager"'))
             if (line.length > MAX_LINE && !unbreakable) {
                 found.push(`${name}:${i + 1}: ${line.length} characters; the limit is ${MAX_LINE}`)
             }

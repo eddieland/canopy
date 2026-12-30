@@ -1,0 +1,11 @@
+# pnpm settings live here, not in package.json.
+
+# Every dependency with an install script must be named, allowed or not. @scarf/scarf, which swagger-ui-dist brings,
+# only reports the install to its makers.
+allowBuilds:
+  '@scarf/scarf': false
+
+# openapi-typescript asks for TypeScript 5 and works with the 6 that the UI uses.
+peerDependencyRules:
+  allowedVersions:
+    'openapi-typescript>typescript': '6'

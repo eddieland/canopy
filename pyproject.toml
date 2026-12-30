@@ -110,7 +110,7 @@ packages = ["src/canopy"]
 ".agents/operator-skill" = "canopy/_data/operator-skill"
 "examples/chores" = "canopy/_data/chores"
 
-# The built web UI goes in as canopy/_data/ui, built with npm first when it is on PATH (D079).
+# The built web UI goes in as canopy/_data/ui, built with pnpm first when node is on PATH (D079).
 [tool.hatch.build.targets.wheel.hooks.custom]
 path = "hatch_build.py"
 
@@ -302,7 +302,7 @@ banned-from = ["unittest.mock"]
 # The GitHub programs are separate programs whose job is the token and the calls the harness never holds or makes
 # (DESIGN §29): they run gh for its token and talk to GitHub's API.
 "packages/canopy-github/**" = ["TID251"]
-# The wheel's build hook runs npm (D079); it is part of packaging, not of canopy.
+# The wheel's build hook runs pnpm (D079); it is part of packaging, not of canopy.
 "hatch_build.py" = ["S603", "TID251"]
 # The review bench is a separate program whose job is running git and gh against a copy of a repository.
 "packages/canopy-review-bench/**" = ["TID251"]

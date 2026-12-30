@@ -68,7 +68,7 @@ lint-zizmor:
 	uv run zizmor --offline --quiet .
 
 lint-tsc: tests/plugins/node_modules
-	npm --prefix tests/plugins exec -- tsc -p tests/plugins
+	cd tests/plugins && pnpm exec tsc -p .
 
 # One worker per CPU. For one test or a debugger, run `uv run pytest` without -n: it stays serial.
 # A test still running after a minute (the slowest takes ~10s) is hung: faulthandler dumps every thread's stack and
@@ -84,8 +84,8 @@ test: test-plugin ## Run all tests, in parallel (COVERAGE=1: write coverage.xml;
 
 # The plugin canopy ships in its agents' snapshot is plain JavaScript (DESIGN §33), tested with Node's own runner and
 # type-checked by `lint` with the dev-only packages in tests/plugins. The rest of the JavaScript, ui/, is ui-check's.
-tests/plugins/node_modules: tests/plugins/package.json tests/plugins/package-lock.json
-	npm --prefix tests/plugins ci --no-audit --no-fund
+tests/plugins/node_modules: tests/plugins/package.json tests/plugins/pnpm-lock.yaml
+	cd tests/plugins && pnpm install --frozen-lockfile
 	@touch $@
 
 test-plugin: ## Run the tests of the agent runtime plugin canopy ships (needs Node 22.12+)
@@ -144,14 +144,14 @@ burn-in-py: ## Run each Python test file changed since BASE REPEAT times, the wh
 # changed; it reads no change not yet committed.
 burn-in-ui: ui/node_modules ## Run the UI's unit tests that a change since BASE reaches REPEAT times each
 	$(need-base)
-	npm --prefix ui test -- $(if $(ALL),,--changed $(BASE) --passWithNoTests) --repeats $$(( $(REPEAT) - 1 ))
+	cd ui && pnpm test $(if $(ALL),,--changed $(BASE) --passWithNoTests) --repeats $$(( $(REPEAT) - 1 ))
 
 # --only-changed takes the spec files changed and those whose imports, such as e2e/helpers.ts, changed; not a change
 # to the app alone. Skipped without a build when nothing under e2e/ changed.
 ui-e2e-burn-in: ui/node_modules ## Build ui/ and run the Playwright spec files changed since BASE REPEAT times each
 	$(need-base)
 	@$(if $(ALL),,if git diff --quiet $(BASE) -- ui/e2e; then echo "No Playwright test changed."; exit 0; fi;) \
-	npm --prefix ui run test:e2e -- $(if $(ALL),,--only-changed=$(BASE) --pass-with-no-tests) --repeat-each=$(REPEAT)
+	cd ui && pnpm test:e2e $(if $(ALL),,--only-changed=$(BASE) --pass-with-no-tests) --repeat-each=$(REPEAT)
 
 # The real loop against a fake world (tests/soak). A seed that breaks a promise is printed: `make soak SEED=7` plays it
 # alone and shrinks it to the steps that matter.
@@ -161,10 +161,10 @@ STEPS ?= 150
 soak: ## Play SEEDS seeds of STEPS simulated ticks from FIRST, or SEED alone, and check canopy's promises after each
 	uv run python -m tests.soak --steps $(STEPS) $(if $(SEED),--seed $(SEED),--first $(FIRST) --seeds $(SEEDS))
 
-##@ Web UI (ui/; needs Node 22.12+, D079)
+##@ Web UI (ui/; needs Node 22.12+ and pnpm, D079)
 
-ui/node_modules: ui/package.json ui/package-lock.json
-	npm --prefix ui ci --no-audit --no-fund
+ui/node_modules: ui/package.json ui/pnpm-lock.yaml
+	cd ui && pnpm install --frozen-lockfile
 	@touch $@
 
 # The generated TypeScript is not committed: each file is written when what it comes from is newer. The route tree
@@ -173,29 +173,29 @@ ui-gen: ui/src/routeTree.gen.ts ui/src/api/schema.gen.ts ## Write ui/'s generate
 
 # ui/node_modules is order-only: tools write their caches inside it, which moves its time on every build. The
 # lockfile stands for the generators' versions.
-ui/src/routeTree.gen.ts: ui/package-lock.json ui/tsr.config.json $(shell find ui/src/routes -type f) | ui/node_modules
-	npm --prefix ui run -s gen:routes
+ui/src/routeTree.gen.ts: ui/pnpm-lock.yaml ui/tsr.config.json $(shell find ui/src/routes -type f) | ui/node_modules
+	cd ui && pnpm -s gen:routes
 	@touch $@
 
-ui/src/api/schema.gen.ts: ui/package-lock.json ui/scripts/gen-api.mjs uv.lock $(shell find src/canopy -name '*.py') \
+ui/src/api/schema.gen.ts: ui/pnpm-lock.yaml ui/scripts/gen-api.mjs uv.lock $(shell find src/canopy -name '*.py') \
 		| ui/node_modules
-	npm --prefix ui run -s gen:api
+	cd ui && pnpm -s gen:api
 
 ui-fmt: ui/node_modules ## Format ui/: remove unused imports (oxlint), then format and sort imports (oxfmt)
-	npm --prefix ui run fmt
+	cd ui && pnpm fmt
 
 # COVERAGE=1 also measures the unit tests' coverage and writes ui/coverage/lcov.info, which CI sends to Codecov.
 ui-check: ui/node_modules ## Check ui/ without changing it: format, lint, types, unit tests, build
-	$(if $(COVERAGE),COVERAGE=1 )npm --prefix ui run check
+	cd ui && $(if $(COVERAGE),COVERAGE=1 )pnpm check
 
 ui-build: ui/node_modules ## Build ui/dist, which canopy serves from a checkout and bundles into its wheel
-	npm --prefix ui run build
+	cd ui && pnpm build
 
 # Not part of check: it needs a browser. CI runs it as its own job. PLAYWRIGHT_CHROMIUM_EXECUTABLE points it at a
-# preinstalled Chromium instead of the one `npx playwright install chromium` downloads; unless it is that same build,
-# the screenshots fail on how it draws. SHARD=i/n runs the i-th of n slices, as CI's jobs do.
+# preinstalled Chromium instead of the one `pnpm exec playwright install chromium` downloads; unless it is that same
+# build, the screenshots fail on how it draws. SHARD=i/n runs the i-th of n slices, as CI's jobs do.
 ui-e2e: ui/node_modules ## Build ui/ and run Playwright against it served by FastAPI (SHARD=i/n: one slice of it)
-	npm --prefix ui run test:e2e$(if $(SHARD), -- --shard=$(SHARD))
+	cd ui && pnpm test:e2e$(if $(SHARD), --shard=$(SHARD))
 
 # Not part of check: it needs Docker. The Screenshots workflow stays CI's way to regenerate the baselines; this renders
 # the same images locally, in Playwright's Ubuntu image at the version ui/package.json pins, in under a minute once the

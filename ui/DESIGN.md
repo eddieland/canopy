@@ -66,7 +66,7 @@ use the Tailwind utility a token generates (`bg-surface`, `text-muted-foreground
 Rules:
 
 - **No raw colors outside `tokens.css`.** No hex, `rgb()`, `oklch()`, Tailwind palette classes (`bg-zinc-800`,
-  `text-white`), or arbitrary color values. `npm run lint` fails on them, except in Koi Pond's two drawings (Palettes).
+  `text-white`), or arbitrary color values. `pnpm lint` fails on them, except in Koi Pond's two drawings (Palettes).
 - **No `dark:` in components.** Both themes are first-class and come from the same tokens. If a component looks wrong
   in one theme, the token is wrong: fix the value in `tokens.css`, for that theme. The lint fails on `dark:`.
 - **Text reads at 4.5:1** (WCAG AA for small text), in both themes and every palette: every token used as text on
@@ -195,7 +195,7 @@ Rules:
   which cast none but on a palette that inks them.
 - Radius: `rounded-md` for panels, buttons, and fields, `rounded-sm` for chips and nav items, `rounded-xs` for a mark
   smaller than a line of text, a checkbox or a slot's square, from the palette's `--radius`. The scale is in
-  `tokens.css`; no arbitrary radius, which `npm run lint` refuses.
+  `tokens.css`; no arbitrary radius, which `pnpm lint` refuses.
 - **The shell**: a 3rem header, a 13rem side nav, content capped at `max-w-shell` with `p-6` and `gap-6` between
   blocks. The header stays put and only what is under it scrolls (`page-scroll`), so a scrollbar, or the gutter kept
   for one, sits beside the rail and the page, never beside the header. The side rail runs the full height of the page,
