@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  // `npm run fmt` runs oxlint with this config alone, before oxfmt, to remove unused imports as ruff's fix does for
+  // `pnpm fmt` runs oxlint with this config alone, before oxfmt, to remove unused imports as ruff's fix does for
   // Python. It is a warning here so that `fmt` never fails: an unused variable it leaves is .oxlintrc.json's to refuse.
   "plugins": [],
   "categories": {},

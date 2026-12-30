@@ -66,7 +66,7 @@ If code and the design disagree, the design doc wins until a decision entry says
 
 ## Toolchain
 
-`uv` for everything, Python 3.12+, and Node 22.12+ with npm for `ui/` and the agent plugin's type check. `make help`
+`uv` for everything, Python 3.12+, and Node 22.12+ with pnpm for `ui/` and the agent plugin's type check. `make help`
 lists every target.
 
 ```sh
@@ -74,8 +74,8 @@ uv sync                                                  # install
 make fmt                                                 # every formatter and codemod; rewrites files
 make lint                                                # every linter and the type checker; one alone: make lint-ruff
 uv run pytest -q tests/canopy/runs/test_dispatch.py      # one test module; add -n auto for a directory
-npm --prefix ui run lint                                 # also, for a change under ui/, and `run typecheck`
-npm --prefix ui test -- src/lib/guide.test.ts            # one UI unit test file
+cd ui && pnpm lint                                       # also, for a change under ui/, and `pnpm typecheck`
+cd ui && pnpm test src/lib/guide.test.ts                 # one UI unit test file
 ```
 
 - Always run `make fmt` and `make lint` before pushing: they are cheap and cover the whole repository. Then the tests

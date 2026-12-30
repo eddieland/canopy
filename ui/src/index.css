@@ -21,7 +21,7 @@
 @source inline('{@max-2xl,@max-3xl,@max-4xl}:[&>:nth-child({1,2,3,4,5,6,7,8})]:hidden');
 @source inline('[&>:nth-child(-n+{2,3,4,5,6,7,8})]:{min-w-0,overflow-clip,clip-reach,text-ellipsis}');
 
-/* Defined so shadcn output compiles; `npm run lint` refuses it in our code. Themes change tokens, not components. */
+/* Defined so shadcn output compiles; `pnpm lint` refuses it in our code. Themes change tokens, not components. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {

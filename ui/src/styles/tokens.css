@@ -3,7 +3,7 @@
  *
  * Both themes set the same names. A component reads a name through its Tailwind utility (bg-surface,
  * text-status-running), never a raw color and never a dark: variant: if a theme needs a different value, it is this
- * file that changes. `npm run lint` fails on a raw color or dark: anywhere else under src/.
+ * file that changes. `pnpm lint` fails on a raw color or dark: anywhere else under src/.
  *
  * Every color used as text reads at 4.5:1 (WCAG AA) on background, surface, and surface-raised in its theme, and a
  * status color on its own tint up to 20% (bg-status-failed/12) too; tokens.test.ts measures each pair. Section colors

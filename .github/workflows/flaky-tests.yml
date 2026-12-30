@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 # Every uv command refuses a uv.lock that is out of date with pyproject.toml, not only the explicit `uv sync
-# --locked`: the `uv run` calls after it, in make and npm scripts, would otherwise re-lock and sync quietly.
+# --locked`: the `uv run` calls after it, in make and pnpm scripts, would otherwise re-lock and sync quietly.
 env:
   UV_LOCKED: "1"
   REPEAT: ${{ inputs.repeat }}
@@ -67,12 +67,18 @@ jobs:
           # All of history, so origin/main is there to measure the branch's change from.
           fetch-depth: 0
 
+      # Installs the pnpm that ui/package.json's packageManager names.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ui/package.json
+
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
 
       - name: UI unit tests, REPEAT times
         run: make burn-in-ui REPEAT="$REPEAT"
@@ -94,17 +100,23 @@ jobs:
           python-version: "3.12"
           enable-cache: true
 
+      # Installs the pnpm that ui/package.json's packageManager names.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ui/package.json
+
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
 
       - name: Install dependencies
         run: |
           uv sync --locked
-          npm --prefix ui ci --no-audit --no-fund
+          pnpm --dir ui install --frozen-lockfile
 
       # `./`, not the `$/` zizmor asks for: actionlint does not parse `$/` yet.
       - name: Install Playwright's Chromium

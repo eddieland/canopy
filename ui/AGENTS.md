@@ -13,8 +13,8 @@ memory, and do not upgrade in passing.
 - React 19.3 with the React Compiler, through Oxc's port of it, still experimental. `<ViewTransition>` and
   `useEffectEvent` are stable in 19.3: never install `react@canary`.
 - Tailwind v4, configured in CSS (`src/index.css`, `src/styles/tokens.css`). There is no `tailwind.config.js`.
-- shadcn/ui on Radix, Vega style (`components.json`). Add components with `npx shadcn add <name>` and read
-  `npx shadcn docs <name>`. If the registry is unreachable, port the source from shadcn's repository by hand as
+- shadcn/ui on Radix, Vega style (`components.json`). Add components with `pnpm dlx shadcn add <name>` and read
+  `pnpm dlx shadcn docs <name>`. If the registry is unreachable, port the source from shadcn's repository by hand as
   `src/components/ui/button.tsx` was: style classes inlined, `dark:` overrides replaced with tokens. Those wrappers are
   the only code that imports Radix, from the one `radix-ui` package; the lint refuses it, and any `@radix-ui/*`,
   elsewhere. A control Radix has a primitive for uses its wrapper, never hand-written ARIA state (`DESIGN.md`).
@@ -42,13 +42,13 @@ From `ui/` (or `make ui-check`, `make ui-e2e`, `make ui-fmt` from the root):
 
 | Command | Does |
 |---|---|
-| `npm run dev` | Vite on 127.0.0.1:5173, proxying `/api` to `npm run dev:api` (FastAPI over a mock journal on :8765) |
-| `npm run check` | format check, lint, typecheck, unit tests, build: what CI runs |
-| `npm run fmt:check`, `lint`, `typecheck` | its pieces, one at a time; `lint` and `typecheck` run `gen` first, and `typecheck` checks only what changed since its last run |
-| `npm test -- <files>` | the Vitest files named |
-| `npm run fmt` | remove unused imports (oxlint), then format and sort imports with oxfmt |
-| `npm run gen` | write the uncommitted route tree and API types (from `canopy.serve`'s schema) where stale |
-| `npm run test:e2e -- <specs>` | build, then Playwright against it, served by FastAPI; every spec when none is named |
+| `pnpm dev` | Vite on 127.0.0.1:5173, proxying `/api` to `pnpm dev:api` (FastAPI over a mock journal on :8765) |
+| `pnpm check` | format check, lint, typecheck, unit tests, build: what CI runs |
+| `pnpm fmt:check`, `lint`, `typecheck` | its pieces, one at a time; `lint` and `typecheck` run `gen` first, and `typecheck` checks only what changed since its last run |
+| `pnpm test <files>` | the Vitest files named |
+| `pnpm fmt` | remove unused imports (oxlint), then format and sort imports with oxfmt |
+| `pnpm gen` | write the uncommitted route tree and API types (from `canopy.serve`'s schema) where stale |
+| `pnpm test:e2e <specs>` | build, then Playwright against it, served by FastAPI; every spec when none is named |
 
 ## Rules
 
@@ -56,7 +56,7 @@ From `ui/` (or `make ui-check`, `make ui-e2e`, `make ui-fmt` from the root):
   it finds. A line that must break a rule carries `oxlint-disable-next-line` with the rule's name and a comment saying
   why.
 - **Imports go down.** Each directory of `src/` is a layer, and imports only from those below it: `LAYERS` in
-  `scripts/check-imports.mjs` says what each may import, and `npm run lint` refuses the rest, a held library outside its
+  `scripts/check-imports.mjs` says what each may import, and `pnpm lint` refuses the rest, a held library outside its
   files (Stack) too. A component a page and the shell both use lives in `components/`. A test may import what sits above
   the code it tests.
 - **Tokens only.** No raw colors and no `dark:` in components; a theme difference is a token change. The lint enforces
@@ -71,7 +71,7 @@ From `ui/` (or `make ui-check`, `make ui-e2e`, `make ui-fmt` from the root):
   `src/hooks/use-diagram.ts` does), and a function it declares sits above every function and closure that calls it.
 - **Types come from the server.** API types are generated from the pydantic models in `src/canopy/serve/schema/`:
   the shared ones in its `__init__.py`, and each feature's in a module of its own. To change a shape, change the
-  pydantic model; `npm run gen` writes the types from it, and they are not committed. Import types from
+  pydantic model; `pnpm gen` writes the types from it, and they are not committed. Import types from
   `src/api/types.ts`.
 - **One place per query.** Keys and fetchers live in `src/api/queries.ts`; components call `useQuery(xQuery)`.
 - **Live data comes from the stream, not polling.** Server pushes arrive through `useEventStream`: a list arrives whole
@@ -105,7 +105,7 @@ From `ui/` (or `make ui-check`, `make ui-e2e`, `make ui-fmt` from the root):
   draws it from its schema (`src/lib/plan-schema.ts`), which keeps HTML and images as their characters and draws no
   link, so it stays text all the same. A node added to that schema keeps it so. A Mermaid fence is drawn beside its
   code as an image (D131), which runs no script and fetches nothing.
-- **`npm run fmt` arranges** imports (removing unused ones), Tailwind classes, and the rest; do not do it by hand. It
+- **`pnpm fmt` arranges** imports (removing unused ones), Tailwind classes, and the rest; do not do it by hand. It
   does not split a long string: split class lists across `cn()` or `cva()` arguments, since the lint fails on a line
   over 120. `cn()` lets a later class override one of its kind; a theme size or shadow off Tailwind's scale is named in
   `src/lib/utils.ts`, or it reads as a color.
@@ -121,7 +121,7 @@ From `ui/` (or `make ui-check`, `make ui-e2e`, `make ui-fmt` from the root):
   and earned, an aside from someone who has seen a few incidents, never a pun for its own sake: it rides on a fact,
   never stands in for one, and stays rare enough to land (a few to a page, not one a line). Use dashes sparingly.
   `src/guide/overview.md` sets the bar; this voice is the guide's alone, not the CLI's, the design's, or a page's.
-- **API docs.** The server serves Swagger UI at `/api/docs`, through the dev server too, once `npm run build` has run.
+- **API docs.** The server serves Swagger UI at `/api/docs`, through the dev server too, once `pnpm build` has run.
 
 ## Python side
 
@@ -146,8 +146,8 @@ change to the rest; a write goes through `canopy.core.conversation`, never SQL o
 ## Done for a UI pull request
 
 - The checks pass, run as the repository's `AGENTS.md` says (Toolchain): every formatter and linter (`make fmt`,
-  `make lint`, `npm run lint`, `npm run typecheck`, which regenerate the API's types from the pydantic models),
-  `npm test` for the unit tests of what changed, and `npm run test:e2e` for the Playwright specs that cover it. CI runs
+  `make lint`, `pnpm lint`, `pnpm typecheck`, which regenerate the API's types from the pydantic models),
+  `npm test` for the unit tests of what changed, and `pnpm test:e2e` for the Playwright specs that cover it. CI runs
   the rest.
 - New behavior has a unit test or a Playwright test; a new route has its screenshots.
 - `DESIGN.md` here is updated for any new token, pattern, or rule, and the guide for anything a page of it describes.

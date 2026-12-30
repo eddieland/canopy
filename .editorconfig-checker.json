@@ -4,6 +4,8 @@
     "^tests/fakes/(agent|treehouse|srt)$",
     "\\.md$",
     "\\.gen\\.ts$",
+    "pnpm-lock\\.yaml$",
+    "^(ui|tests/plugins)/package\\.json$",
     "^docs/ui-explorations/",
     "/__snapshots__/",
     "/recorded/.*\\.jsonl$",

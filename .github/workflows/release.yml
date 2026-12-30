@@ -265,7 +265,13 @@ jobs:
           python-version: "3.12"
           enable-cache: false
 
-      # canopy's wheel bundles the web UI, which its build hook builds with npm (D079).
+      # canopy's wheel bundles the web UI, which its build hook builds with both (D079). This installs the pnpm that
+      # ui/package.json's packageManager names.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ui/package.json
+
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

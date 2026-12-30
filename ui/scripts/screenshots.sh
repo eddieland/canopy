@@ -57,6 +57,7 @@ docker run --rm --init --ipc=host \
     -e CI=1 -e UV_LOCKED=1 -e MODE="$MODE" -e WORKERS="$WORKERS" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
     -e OXIPNG_VERSION="$OXIPNG_VERSION" -e OXIPNG_SHA256="$OXIPNG_SHA256" \
     -e UV_CACHE_DIR=/cache/uv -e UV_PYTHON_INSTALL_DIR=/cache/python -e npm_config_cache=/cache/npm \
+    -e pnpm_config_store_dir=/cache/pnpm \
     -v canopy-shots-cache:/cache \
     -v "$OUT":/out \
     "$IMAGE" bash -euo pipefail -c '
@@ -67,17 +68,20 @@ docker run --rm --init --ipc=host \
         mkdir -p /work && tar -C /work -xf /out/src.tar && cd /work
         git init -q  # a repository with no tags: uv-dynamic-versioning falls back to 0.0.0
         uv sync --locked --python 3.12 --quiet
-        npm --prefix ui ci --no-audit --no-fund --loglevel=error
         cd ui
+        # The pnpm that packageManager names, without its hash, which npm does not take.
+        pnpm=$(sed -nE "s/.*\"packageManager\": \"(pnpm@[0-9.]+).*/\\1/p" package.json)
+        npm install --global --loglevel=error "$pnpm"
+        pnpm install --frozen-lockfile --silent
         mapfile -t specs < <(grep -lE "toHaveScreenshot|screenshot(Main|Whole)\(" e2e/*.spec.ts)
         printf "Taking screenshots in %s\n" "${specs[@]}"
         rc=0
         if [ "$MODE" = check ]; then
-            npm run test:e2e -- --workers="$WORKERS" "${specs[@]}" || rc=$?
+            pnpm test:e2e --workers="$WORKERS" "${specs[@]}" || rc=$?
         else
             # A commit to diff against, so only the images this run wrote are optimized and copied out.
             git add -A -- e2e && git -c user.name=x -c user.email=x commit -qm base
-            npm run test:e2e -- --workers="$WORKERS" --update-snapshots="$MODE" "${specs[@]}" || rc=$?
+            pnpm test:e2e --workers="$WORKERS" --update-snapshots="$MODE" "${specs[@]}" || rc=$?
             cd /work
             mapfile -t pngs < <(git ls-files --modified --others --exclude-standard -- "ui/e2e/*-snapshots/*.png")
             if [ "${#pngs[@]}" -gt 0 ]; then

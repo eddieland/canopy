@@ -9,16 +9,16 @@
     "build": "vite build",
     "fmt": "oxlint -c .oxlintrc.unused-imports.json --fix --quiet && oxfmt --write .",
     "fmt:check": "oxfmt --check .",
-    "pretypecheck": "npm run -s gen",
+    "pretypecheck": "pnpm -s gen",
     "typecheck": "tsc -b",
-    "prelint": "npm run -s gen",
+    "prelint": "pnpm -s gen",
     "lint": "oxlint --type-aware --deny-warnings && node scripts/check-source.mjs && node scripts/check-imports.mjs",
     "test": "vitest run",
-    "test:e2e": "npm run build && playwright test",
+    "test:e2e": "pnpm build && playwright test",
     "gen": "make -s -C .. ui-gen",
     "gen:routes": "tsr generate",
     "gen:api": "node scripts/gen-api.mjs",
-    "check": "npm run fmt:check && npm run lint && npm run typecheck && npm test && npm run build"
+    "check": "pnpm fmt:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },
   "dependencies": {
     "@fontsource-variable/ibm-plex-sans": "5.3.1",
@@ -76,12 +76,8 @@
     "vite": "8.4.4",
     "vitest": "5.1.2"
   },
-  "overrides": {
-    "openapi-typescript": {
-      "typescript": "$typescript"
-    }
-  },
   "engines": {
     "node": ">=22.12"
-  }
+  },
+  "packageManager": "pnpm@12.31.0+sha512.90cdfee8c65ef9820815252693b0ca14d16bb15283fb5729d82b37dc33c46f69a0dc2539c0cca8a7f737a5a1e20a351d630611ce0809504f824daa7e36f4b9d0"
 }
