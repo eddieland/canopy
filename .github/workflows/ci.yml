@@ -210,7 +210,7 @@ jobs:
       # Each slice's upload carries the python flag and a name of its own, and Codecov merges them (.github/codecov.yml
       # says why).
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: coverage.xml
           flags: python
@@ -265,7 +265,7 @@ jobs:
       # on codecov.io. An upload that fails warns and leaves the check green: Codecov being down never blocks a PR.
       # Each job's upload carries its own flag (.github/codecov.yml says why).
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: ui/coverage/lcov.info
           flags: ui
