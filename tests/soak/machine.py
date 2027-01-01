@@ -126,6 +126,8 @@ class Shrinker:
     #: Told each time a smaller plan is found.
     on_smaller: Callable[[Sequence[Step]], None] = field(default=lambda _plan: None)
     played: int = 0
+    #: Keep the same open promises enabled on every replay.
+    findings: Collection[int] = ()
 
     def shrink(self, broken: Played) -> Played:
         """The smallest plan found that breaks an invariant `broken` broke, as it played."""
@@ -146,7 +148,7 @@ class Shrinker:
         if self.played >= self.budget:
             return None
         self.played += 1
-        found = play(plan, self.settings, settle=settle)
+        found = play(plan, self.settings, settle=settle, findings=self.findings)
         if names & {v.invariant for v in found.violations}:
             self.on_smaller(plan)
             return found

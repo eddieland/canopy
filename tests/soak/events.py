@@ -14,6 +14,9 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Final
 
+from canopy.core import explorations
+from canopy.core.vocab import ExplorationStatus, SourceState
+from canopy.runtime.implementation import Version
 from tests.soak import deaths
 from tests.soak.detached import STAGES
 
@@ -281,7 +284,7 @@ def interrupted(world: World) -> None:
     world.now.dies_at = "interrupt"
 
 
-@event(1.5, one_of(-90, -5, 45, 600, 2880, 20160))
+@event(1.5, one_of(-90, -5, 16, 31, 45, 600, 1441, 2881, 20160))
 def jumps(world: World, minutes: int) -> None:
     """The clock jumps `minutes`, back if negative, as a suspended machine's or a corrected clock does."""
     world.clock.passes(timedelta(minutes=minutes))
@@ -338,6 +341,60 @@ def calms(world: World) -> None:
     No run that starts from now on is to go wrong, as an event may have asked of the next ones.
     """
     world.coming = type(world.coming)()
+    world.research.fate = "repeat"
+    world.research.page = "available"
+    world.research.snapshot(world, quiet=True)
     world.operator("resume")
     world.put_slots_right()
     world.last_filed = world.file_ticket(over=True)
+
+
+@event(5, one_of("file", "page"))
+def explores(world: World, kind: str = "file") -> None:
+    """Open a question with a local file or a page."""
+    world.research.open(world, kind)
+
+
+@event(10, one_of("yes", "yes", "yes", "no"))
+def decides_source(world: World, action: str = "yes") -> None:
+    """Decide the oldest outstanding proposal."""
+    world.research.act(world, action)
+
+
+@event(7, one_of("file", "page", "remove", "change"))
+def source(world: World, action: str) -> None:
+    """Propose another source or remove or change the underlying file."""
+    world.research.act(world, action)
+
+
+@event(8, one_of("edit", "advise", "stop", "budget"))
+def steers(world: World, action: str) -> None:
+    """Change the question, reply, stop, or increase the budget."""
+    world.research.act(world, action)
+
+
+@event(7, one_of("dies", "slow", "asks", "repeat"))
+def round_does(world: World, how: str) -> None:
+    """Set the fate of the next round independently of the ticket workers."""
+    world.research.fate = how
+
+
+@event(6, one_of("slow", "changes", "gone"))
+def page(world: World, how: str) -> None:
+    """The page changes, times out or disappears. Ask to check again."""
+    world.research.page = how
+    if how == "changes":
+        world.research.revision += 1
+    for e in explorations.every(world.conn):
+        if e.status is not ExplorationStatus.STOPPED:
+            for s in explorations.resources(world.conn, e.id):
+                if s.path in world.research.urls and s.state is SourceState.ACCEPTED:
+                    world.research.refresh(world, e.id, s.id)
+                    return
+
+
+@event(2)
+def timed_task(world: World) -> None:
+    """Opt a task into a timed return under the supported runtime (§50)."""
+    if world.settings.runtime is Version.TWO:
+        world.operator("task", "submit", "--allow-check-in", "Compare builds")

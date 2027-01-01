@@ -19,8 +19,20 @@ from unittest import mock
 import pytest
 from _pytest.mark import ParameterSet
 
-from canopy.core import config, conversation, db, dead_runs, recorded_runs, records, workspace
+from canopy.core import (
+    config,
+    conversation,
+    db,
+    dead_runs,
+    exploration_rounds,
+    explorations,
+    recorded_runs,
+    records,
+    workspace,
+)
 from canopy.core.context import Context
+from canopy.core.vocab import CheckInStatus, ExplorationStatus, RoundOutcome
+from canopy.explorations import sources, start
 from canopy.infra import logs, procs
 from canopy.loop import phases, tick
 from canopy.runs import checkpoint, dispatch, ended_slots, policy, reconcile, tasks, tidy, worker
@@ -581,3 +593,134 @@ def test_the_machine_sees_a_stop_that_left_a_check_in_authorized(settings: Setti
         # Sabotage the stop by skipping its revocation in tasks.stop.
         records.update(records.Task).set(stopped_at=db.now()).where("id = ?", task.id).run(world.conn)
         assert [v.invariant for v in invariants.check(world)] == ["a_check_in_belongs_to_its_task"]
+
+
+OPEN: Final = Event("explores")
+YES: Final = Event("decides_source")
+START: Final = Step((OPEN, YES), minutes=31)
+
+
+def test_round_waits_for_every_decision(settings: Settings) -> None:
+    """Remove both checks, at preparation and again in the transaction that starts the round."""
+    def unchecked(ctx:Context,e:records.Exploration,_sources:object)->tuple[Path,str]:
+        return sources.desk_of(ctx.state_dir,e.id),start.command(ctx.config)
+
+    with played([Step((OPEN, YES, Event("source", ("file",))))], settings) as world:
+        assert not invariants.check(world)
+        assert not explorations.rounds_of(world.conn, 1)
+        with (
+            mock.patch.object(explorations, "waiting", autospec=True, return_value=None),
+            mock.patch.object(
+                start,
+                "_checked",
+                autospec=True,
+                side_effect=unchecked,
+            ),
+        ):
+            world.play(Step())
+        assert "sources_decided_before_start" in {v.invariant for v in invariants.check(world)}
+
+
+def test_a_refused_file_never_reaches_a_round(settings: Settings) -> None:
+    steps = [Step((OPEN, YES, Event("source", ("file",)), Event("decides_source", ("no",))))]
+    with played(steps, settings) as world:
+        assert not invariants.check(world)
+        [made] = explorations.rounds_of(world.conn, 1)
+        refused = explorations.resources(world.conn, 1)[1]
+        # Pretend the copier included the refused file too.
+        snapshot = [*json.loads(made.sources_json), {"name": refused.name}]
+        records.update(records.ExplorationRound).set(sources_json=json.dumps(snapshot)).where("id = ?", made.id).run(
+            world.conn,
+        )
+        assert "only_accepted_sources" in {v.invariant for v in invariants.check(world)}
+
+
+def test_a_failed_refresh_keeps_the_copy(settings: Settings) -> None:
+    steps = [
+        Step((Event("explores", ("page",)), YES)),
+        Step((Event("page", ("changes",)),)),
+        Step((Event("page", ("slow",)),)),
+        Step((Event("page", ("gone",)),)),
+    ]
+    with played(steps, settings) as world:
+        assert not invariants.check(world)
+        [source] = explorations.resources(world.conn, 1)
+        assert source.page_text
+        assert "revision 1" in source.page_text
+        assert records.select(records.ExplorationFetch).count(world.conn) == 4
+        records.update(records.ExplorationSource).set(page_text="lost").where("id = ?", source.id).run(world.conn)
+        assert "page_checks_hold" in {v.invariant for v in invariants.check(world)}
+
+
+def test_overlapping_rounds_are_seen_before_either_finishes(settings: Settings) -> None:
+    with played([], settings) as world:
+        seen: list[str] = []
+        with mock.patch.object(start, "_held", autospec=True, return_value=None):
+            world.play(
+                Step((OPEN, YES, OPEN, YES)), between=lambda: seen.extend(v.invariant for v in invariants.check(world)),
+            )
+        assert "round_capacity" in seen
+
+
+def test_a_round_cannot_take_a_ticket_slot(settings: Settings) -> None:
+    with played([START], settings) as world:
+        assert not invariants.check(world)
+        with mock.patch.object(
+            invariants, "slots", autospec=True, return_value=[{"lease_holder": "canopy:exploration:1", "path": "slot"}],
+        ):
+            assert list(invariants.ticket_capacity_is_reserved(world))
+
+
+def test_a_round_paid_twice_is_seen(settings: Settings) -> None:
+    with played([START], settings) as world:
+        assert not invariants.check(world)
+        records.update(records.ChoreRun).set(cost_usd=0.50).where("id = ?", 1).run(world.conn)
+        assert "rounds_paid_once" in {v.invariant for v in invariants.check(world)}
+
+
+@pytest.mark.parametrize("limit", [{"max_rounds": 1}, {"max_cost_usd": 0.25}])
+def test_round_limits_apply_before_the_next_start(settings: Settings, limit: dict[str, int | float]) -> None:
+    with played([START, Step()], settings) as world:
+        assert not invariants.check(world)
+        assert len(explorations.rounds_of(world.conn, 1)) == 2
+        records.update(records.Exploration).set(**limit).where("id = ?", 1).run(world.conn)
+        assert "round_budgets_hold" in {v.invariant for v in invariants.check(world)}
+
+
+def test_a_stop_remains_final(settings: Settings) -> None:
+    with played([START, Step((Event("steers", ("stop",)),))], settings) as world:
+        assert not invariants.check(world)
+        records.update(records.Exploration).set(status=ExplorationStatus.OPEN).where("id = ?", 1).run(world.conn)
+        assert "operator_controls_rounds" in {v.invariant for v in invariants.check(world)}
+
+
+def test_quiet_work_does_not_disappear(settings: Settings) -> None:
+    with played([], settings) as world, mock.patch.object(start, "start_due", autospec=True, return_value=[]):
+        for step in [START, *machine.SETTLING]:
+            world.play(step)
+        assert "exploration_makes_progress" in {v.invariant for v in invariants.check(world, "settled")}
+
+
+def test_early_round_is_seen(settings: Settings) -> None:
+    with played([Step((OPEN, YES))], settings) as world:
+        with mock.patch.object(exploration_rounds, "_due_at", autospec=True, return_value=None):
+            world.play(Step())
+        assert "round_cadence" in {v.invariant for v in invariants.check(world)}
+
+
+def test_a_task_returns_as_an_edited_round_is_due(settings: Settings) -> None:
+    if settings.runtime is Version.ONE:
+        pytest.skip("§50 requires runtime 2")
+    steps = [
+        Step((OPEN, YES, Event("round_does", ("slow",)), Event("timed_task")), minutes=5),
+        Step((Event("steers", ("edit",)), Event("finishes")), minutes=11),
+        Step(),
+    ]
+    with played(steps, settings) as world:
+        assert not invariants.check(world)
+        [check] = records.select(records.TaskCheckIn).all(world.conn)
+        assert check.status is CheckInStatus.FINISHED
+        [child] = records.select(records.TaskRun).where("id = ?", check.child_id).all(world.conn)
+        first, second = explorations.rounds_of(world.conn, 1)
+        assert first.outcome is second.outcome is RoundOutcome.UNCHANGED
+        assert second.tick_id == child.tick_id == 3

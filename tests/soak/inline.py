@@ -89,6 +89,8 @@ class InlineRunner:
     #: What plays each agent's run, called with its argv and what was piped to it: it gives the fake's settings for
     #: the run, as variables of its environment, or how the run ends at once.
     on_agent: Callable[[Sequence[str], str | None], Mapping[str, str] | procs.Result] | None = None
+    #: The isolated reader of one accepted page.
+    on_page: Callable[[Sequence[str], str], procs.Result] | None = None
     #: Called after each tool call an agent makes, for what canopy does beside a run while the run goes on.
     on_call: Callable[[], None] | None = None
     #: How many processes it ran in this process, and how many for real, by program.
@@ -124,6 +126,15 @@ class InlineRunner:
         """
         self._check_alive()
         extra, argv = _without_env(args)
+        if argv[1:] == ["-I", "-m", "canopy_http.page"]:
+            assert self.on_page
+            assert stdin
+            return self.on_page(argv, stdin)
+        # Like tests/fakes/opencode, hand the default runtime's run straight to the fake agent.
+        if argv[1:2] == ["serve"]:
+            return procs.Result(tuple(args), 1, "", "no runtime service in the soak")
+        if argv[1:2] == ["run"] and "--agent" in argv:
+            argv[0] = "agent"
         program = Path(argv[0]).name
         self.counts[program] = self.counts.get(program, 0) + 1
         if program not in INLINE and not _is_canopy(argv):

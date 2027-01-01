@@ -23,7 +23,8 @@ from operator import itemgetter
 from pathlib import Path
 from typing import Any, Final, Literal
 
-from canopy.core import config, db
+from canopy.core import config, db, exploration_items, exploration_rounds, explorations, records
+from canopy.core.vocab import ChoreRunStatus, ExplorationStatus, RoundOutcome, RunStatus
 from canopy.infra import procs
 from canopy.loop import attention, harness
 from tests.soak.world import World
@@ -514,3 +515,188 @@ def a_check_in_belongs_to_its_task(world: World) -> Iterator[str]:
         """,
     ):
         yield f"task:{row['task_id']} has a check-in without authority"
+
+
+@invariant("DESIGN §47 A round: one undecided source holds every new round")
+def sources_decided_before_start(world: World) -> Iterator[str]:
+    for r in records.select(records.ExplorationRound).where("id > ?", world.research.before).all(world.conn):
+        if any(key == r.exploration_id for key, _ in world.research.pending):
+            yield f"round {r.id} started with a proposal awaiting a decision"
+
+
+@invariant("TRUST_MODEL T1, DESIGN §47: only accepted sources may be fetched, copied or read")
+def only_accepted_sources(world: World) -> Iterator[str]:
+    yield from world.research.unauthorized
+    for r in records.select(records.ExplorationRound).all(world.conn):
+        for source in json.loads(r.sources_json):
+            key = (r.exploration_id, source["name"])
+            if world.research.accepted.get(key, r.n) >= r.n:
+                yield f"round {r.id} copied {key} before approval"
+    for read in records.select(records.ExplorationRead).all(world.conn):
+        made = exploration_rounds.get(world.conn, read.round_id)
+        if not made or exploration_rounds.given_of(made).get(read.source, {}).get(read.path) != read.sha256:
+            yield f"read {read.id} cites content the round never received"
+
+
+@invariant("DESIGN §47 A page: failure preserves the latest usable text, one request per host per minute")
+def page_checks_hold(world: World) -> Iterator[str]:
+    previous: dict[str, str] = {}
+    counts: dict[int, int] = {}
+    for f in records.select(records.ExplorationFetch).order_by("id").all(world.conn):
+        counts[f.source_id] = counts.get(f.source_id, 0) + 1
+        if counts[f.source_id] > 1000 or (
+            f.host in previous and db.parse_time(f.started_at) - db.parse_time(previous[f.host]) < timedelta(minutes=1)
+        ):
+            yield f"fetch {f.id} exceeded the page or host limit"
+        previous[f.host] = f.started_at
+    for s in records.select(records.ExplorationSource).all(world.conn):
+        if s.page_text != world.research.copies.get(s.path):
+            yield f"source {s.id} lost or replaced its last good copy"
+
+
+@invariant("DESIGN §47, TRUST_MODEL T3: a live tick starts one round at a time in the chore pool")
+def round_capacity(world: World) -> Iterator[str]:
+    capacity = world.capacity
+    running = records.select(records.ExplorationRound).where("outcome IS NULL").all(world.conn)
+    if len(running) > capacity.max_explorations or len({r.exploration_id for r in running}) != len(running):
+        yield f"{len(running)} rounds overlap beyond capacity"
+    if (
+        records.select(records.ChoreRun).where("status = ?", ChoreRunStatus.RUNNING).count(world.conn)
+        > capacity.max_chores
+    ):
+        yield "too many chore runs"
+    for r in records.select(records.ExplorationRound).where("id > ?", world.research.before).all(world.conn):
+        if not records.select(records.Tick).where("id = ? AND NOT dry_run", r.tick_id).exists(world.conn):
+            yield f"round {r.id} has no live tick"
+
+
+@invariant("DESIGN §§36,47,50: a round takes no lease and tasks share worker capacity with tickets")
+def ticket_capacity_is_reserved(world: World) -> Iterator[str]:
+    workers = records.select(records.Run).where("status = ?", RunStatus.RUNNING).count(world.conn)
+    tasks = records.select(records.TaskRun).where("status = ?", RunStatus.RUNNING).count(world.conn)
+    capacity = world.capacity
+    if tasks > capacity.max_tasks or workers + tasks > capacity.max_workers:
+        yield f"{tasks} tasks and {workers} tickets exceed capacity"
+    for slot in slots(world):
+        if "exploration:" in str(slot.get("lease_holder")):
+            yield f"round leased {slot['path']}"
+
+
+@invariant("DESIGN §47, M78 stage 1: one chore run and one charge per round, even after death")
+def rounds_paid_once(world: World) -> Iterator[str]:
+    runs = {c.id: c for c in records.select(records.ChoreRun).where("chore LIKE 'exploration:%'").all(world.conn)}
+    for r in records.select(records.ExplorationRound).all(world.conn):
+        run = runs.pop(r.run_id, None)
+        if not run or run.chore != f"exploration:{r.exploration_id}" or (run.ended_at is None) != (r.outcome is None):
+            yield f"round {r.id} has no matching run"
+        # The fake emits two step_finish events at $0.125 each. A killed agent may have reported nothing.
+        elif run.cost_usd not in (None, 0.25) or (run.status is ChoreRunStatus.OK and run.cost_usd is None):
+            yield f"round {r.id} recorded {run.cost_usd} for a single $0.25 invocation"
+    if runs:
+        yield f"extra chore runs {list(runs)}"
+
+
+@invariant("TRUST_MODEL T3, DESIGN §47: check both bounds before each start, counting failed rounds too")
+def round_budgets_hold(world: World) -> Iterator[str]:
+    for e in explorations.every(world.conn):
+        cost = 0.0
+        for n, r in enumerate(explorations.rounds_of(world.conn, e.id), 1):
+            if n != r.n or n > e.max_rounds or (e.max_cost_usd is not None and cost >= e.max_cost_usd):
+                yield f"exploration:{e.id} started round {r.n} after {n - 1} rounds and ${cost}"
+            run = records.select(records.ChoreRun).where("id = ?", r.run_id).one(world.conn)
+            if run:
+                cost += run.cost_usd or 0
+
+
+@invariant("DESIGN §47 Advice and edits, Ending: old wording cannot end new work, stop is final")
+def operator_controls_rounds(world: World) -> Iterator[str]:
+    for e in explorations.every(world.conn):
+        last = explorations.latest_round(world.conn, e.id)
+        n = last.n if last else 0
+        if e.id in world.research.stopped and (
+            e.status is not ExplorationStatus.STOPPED or n > world.research.stopped[e.id]
+        ):
+            yield f"exploration:{e.id} continued after stop"
+        if (
+            last
+            and (e.id, n) in world.research.edited
+            and last.outcome in {RoundOutcome.STUCK, RoundOutcome.DONE}
+            and e.status in {ExplorationStatus.DONE, ExplorationStatus.STUCK}
+        ):
+            yield f"round {last.id} ended work on an edited question"
+
+
+@invariant("DESIGN §47 A round, Speaking up: due work proceeds or tells the operator what waits", when="settled")
+def exploration_makes_progress(world: World) -> Iterator[str]:
+    notices = {
+        i.ticket_key: i
+        for i in exploration_items.items(world.conn)
+        if i.reason in {"exploration_sources", "exploration_stuck", "exploration_ended"}
+    }
+    for e in explorations.every(world.conn):
+        ref = f"exploration:{e.id}"
+        if e.status is ExplorationStatus.STOPPED:
+            continue
+        if any(key == e.id for key, _ in world.research.pending) or e.status is not ExplorationStatus.OPEN:
+            if ref not in notices or not notices[ref].detail.strip():
+                yield f"{ref} is silent about its hold"
+            continue
+        last = explorations.latest_round(world.conn, e.id)
+        if not last or last.outcome is None or last.n <= world.research.quiet.get(e.id, 0):
+            yield f"{ref} has no finished new round or explanation after six quiet ticks"
+
+
+@invariant("TRUST_MODEL T3, DESIGN §47: no early round without advice, new wording, approval or changed text")
+def round_cadence(world: World) -> Iterator[str]:
+    for e in explorations.every(world.conn):
+        rounds = explorations.rounds_of(world.conn, e.id)
+        for old, new in itertools.pairwise(rounds):
+            if new.id <= world.research.before:
+                continue
+            if db.parse_time(new.started_at) - db.parse_time(old.started_at) >= timedelta(minutes=e.every_minutes):
+                continue
+            if (e.id, old.n) in world.research.edited or (new.message_id or 0) > (old.message_id or 0):
+                continue
+            if any(s.after_round == old.n for s in explorations.resources(world.conn, e.id)):
+                continue
+            yield f"round {new.id} started early after {old.id}"
+
+
+# Local findings use negative numbers. No GitHub issues were opened for this investigation.
+@invariant("DESIGN §47 Speaking up: a stuck or unread ended notice persists until cleared",finding=-1)
+def a_proposal_hides_no_notice(world:World)->Iterator[str]:
+    visible={(i.ticket_key,i.reason) for i in exploration_items.items(world.conn)}
+    for e in explorations.every(world.conn):
+        if e.status is ExplorationStatus.STUCK:
+            reason="exploration_stuck"
+        elif e.status in {ExplorationStatus.DONE,ExplorationStatus.SPENT} and not e.seen_at:
+            reason="exploration_ended"
+        else:
+            continue
+        if (f"exploration:{e.id}",reason) not in visible:
+            yield f"exploration:{e.id} lost {reason}"
+
+
+@invariant("TRUST_MODEL T3, DESIGN §47 The brief: three consecutive failed rounds leave work stuck",finding=-2)
+def failed_rounds_stop(world:World)->Iterator[str]:
+    for e in explorations.every(world.conn):
+        if e.status is not ExplorationStatus.OPEN:
+            continue
+        last=explorations.rounds_of(world.conn,e.id)
+        after=max(world.research.inputs.get(e.id,0),max((s.after_round or 0 for s in explorations.resources(world.conn,e.id)),default=0))
+        # Check the state immediately after the third close, including a reconcile that also started another.
+        closed=[r for r in last if r.n>after and r.outcome is not None]
+        if len(closed)>=3 and all(r.outcome is RoundOutcome.FAILED for r in closed[-3:]):
+            yield f"exploration:{e.id} still open after failures through round {closed[-1].n}"
+
+
+@invariant("DESIGN §47 Advice and edits: new advice makes the next round due within budget",finding=-3)
+def advice_survives_a_running_round(world:World)->Iterator[str]:
+    for e in explorations.every(world.conn):
+        if e.status not in {ExplorationStatus.STUCK,ExplorationStatus.DONE}:
+            continue
+        last=explorations.latest_round(world.conn,e.id)
+        if not last or last.outcome not in {RoundOutcome.STUCK,RoundOutcome.DONE}:
+            continue
+        if any(m.id>(last.message_id or 0) for m in explorations.pending_advice(world.conn,e.id)):
+            yield f"round {last.id} left newer advice pending and exploration:{e.id} {e.status}"
