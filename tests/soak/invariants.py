@@ -704,7 +704,7 @@ def failed_rounds_stop(world: World) -> Iterator[str]:
             yield f"exploration:{e.id} still open after failures through round {closed[-1].n}"
 
 
-@invariant("DESIGN §47 Advice and edits: new advice makes the next round due within budget", finding=-3)
+@invariant("DESIGN §47 Advice and edits: new advice makes the next round due within budget")
 def advice_survives_a_running_round(world: World) -> Iterator[str]:
     for e in explorations.every(world.conn):
         if e.status not in {ExplorationStatus.STUCK, ExplorationStatus.DONE}:

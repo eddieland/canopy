@@ -270,6 +270,46 @@ def test_an_edit_wakes_the_loop_once_and_cannot_extend_the_last_round(ctx: Conte
     assert due.question == "What else?"
 
 
+@pytest.mark.parametrize("ending", ["done", "stuck", "flat"])
+def test_advice_during_a_round_is_for_the_next_round(
+    ctx: Context,
+    exploration: records.Exploration,
+    ending: str,
+) -> None:
+    if ending == "flat":
+        for _ in range(2):
+            run_round(ctx, exploration.id, None)
+    running = start.prepare(ctx, exploration, tick_id=None)
+    advice = advised(ctx.conn, exploration.id, "Check the disk.")
+    assert not start.due(ctx.conn)
+    sent = {
+        "done": report("done", rule_met=True, conclusion="It is the cache.", brief=cache(), reads=reads("a.md")),
+        "stuck": report("stuck", question="Which cluster?"),
+        "flat": None,
+    }[ending]
+    finished = exploration_round.settle(ctx, running.round.id, sent)
+    assert finished.outcome == ("failed" if ending == "flat" else ending)
+    [due] = start.due(ctx.conn)
+    following = start.prepare(ctx, due, tick_id=None)
+    assert following.round.n == finished.n + 1
+    assert list(following.standing.advice) == [advice]
+
+
+@pytest.mark.parametrize("stop", [True, False])
+def test_late_advice_respects_a_stop_or_last_round(ctx: Context, tmp_path: Path, *, stop: bool) -> None:
+    exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES), max_rounds=2 if stop else 1)
+    running = start.prepare(ctx, exploration, tick_id=None)
+    advised(ctx.conn, exploration.id, "Check the disk.")
+    if stop:
+        explorations.stop(ctx.conn, exploration.id)
+    exploration_round.settle(ctx, running.round.id, report("stuck", question="Which cluster?"))
+    assert standing_now(ctx, exploration.id).status is (ExplorationStatus.STOPPED if stop else ExplorationStatus.SPENT)
+    assert not start.due(ctx.conn)
+    if not stop:
+        assert explorations.set_budget(ctx.conn, exploration.id, max_rounds=2).reopened
+        assert len(start.due(ctx.conn)) == 1
+
+
 def test_three_rounds_that_bring_nothing_new_leave_it_stuck(ctx: Context, exploration: records.Exploration) -> None:
     run_round(ctx, exploration.id, first())
     again = report("unchanged", refutation=refutation("cache"), reads=reads("a.md"))

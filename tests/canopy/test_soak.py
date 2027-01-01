@@ -565,6 +565,13 @@ ASKS: Final = Event("round_does", ("asks",))
 ADVICE: Final = Event("steers", ("advise",))
 ADD: Final = Event("source", ("file",))
 
+
+def test_advice_during_a_round_makes_another_due(settings: Settings) -> None:
+    steps = [Step((OPEN, YES, Event("round_does", ("slow_ask",))), 1), Step((ADVICE, Event("finishes")), 1)]
+    held = machine.play(steps, settings, settle=False)
+    assert held.ok, str(held)
+
+
 #: Negative numbers refer to local findings in tests/soak/FINDINGS.md. On a fix, enable the check for all
 #: plans and move the example out of the strict expected failures.
 FINDINGS: Final[list[ParameterSet]] = [
@@ -574,11 +581,6 @@ FINDINGS: Final[list[ParameterSet]] = [
         -2,
         [Step((OPEN, Event("jumps", (-90,)), YES, DIES), 31), Step((DIES,), 31), Step((DIES,), 1), Step(minutes=1)],
         id="clock setback",
-    ),
-    pytest.param(
-        -3,
-        [Step((OPEN, YES, Event("round_does", ("slow_ask",))), 1), Step((ADVICE, Event("finishes")), 1)],
-        id="advice during a round",
     ),
 ]
 
@@ -806,7 +808,7 @@ def test_advice_after_a_question_can_find_no_source(settings: Settings) -> None:
         assert question.status is ExplorationStatus.STUCK
         assert "no source could be read" in (question.status_reason or "")
         assert explorations.pending_advice(world.conn, question.id)
-        assert not invariants.check(world, findings={-3})
+        assert not invariants.check(world)
 
 
 def test_advice_left_waiting_is_seen(settings: Settings) -> None:
@@ -815,7 +817,7 @@ def test_advice_left_waiting_is_seen(settings: Settings) -> None:
         world.play(Step((ADVICE, Event("finishes"))))
         # Force the old result's hold even once canopy learns to honour the concurrent advice.
         records.update(records.Exploration).set(status=ExplorationStatus.STUCK).where("id = ?", 1).run(world.conn)
-        assert [v.invariant for v in invariants.check(world, findings={-3})] == ["advice_survives_a_running_round"]
+        assert [v.invariant for v in invariants.check(world)] == ["advice_survives_a_running_round"]
 
 
 def test_an_old_question_cannot_end_the_new_work(settings: Settings) -> None:
