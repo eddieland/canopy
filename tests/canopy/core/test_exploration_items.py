@@ -2,7 +2,6 @@
 
 import sqlite3
 from typing import Final
-from unittest import mock
 
 from canopy.core import db, exploration_items, exploration_versions, explorations, records
 from canopy.core.exploration_items import CHANGED, ENDED, STUCK, Standing
@@ -203,18 +202,6 @@ def test_an_exploration_that_concluded_raises_an_item_until_the_operator_reads_i
         ),
     ]
     explorations.mark_read(conn, 1)
-    assert reasons(conn) == []
-
-
-def test_a_read_only_clears_an_earlier_ending_even_when_the_clock_goes_back(conn: sqlite3.Connection) -> None:
-    opened(conn)
-    adopted(conn, 1, CACHE)
-    assert explorations.mark_read(conn, 1) == 1
-    with mock.patch.object(db, "now", autospec=True, return_value="2020-01-02T00:00:00Z"):
-        explorations.set_status(conn, 1, ExplorationStatus.SPENT, "its 1 round is used")
-    assert reasons(conn) == [(REF, ENDED)]
-    with mock.patch.object(db, "now", autospec=True, return_value="2020-01-01T00:00:00Z"):
-        assert explorations.mark_read(conn, 1) == 1
     assert reasons(conn) == []
 
 

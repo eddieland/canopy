@@ -19,9 +19,18 @@ TRUST_MODEL T3 and M78 expect three failed rounds in a row to leave the explorat
 4. Tick once with no events. Reconcile records failure three but the exploration stays open.
 5. Give step three 31 minutes instead and this same last tick starts round four, which costs another $0.25.
 
-**Fixed.** Count the last three completed rounds in round order. The advice each saw and the round numbers
-on edits and source changes separate attempts on different input. The replay checks both delays before the
-last tick. Neither starts a fourth round.
+Likely cause in `src/canopy/core/exploration_rounds.py`, `_flat`. The query discards rounds with a start time
+earlier than `status_at`. All three started after opening in journal order but before opening by the clock.
+The independent round and dollar limits still apply.
+
+**Still open.** A clock setback is rare and costs one extra round in this replay. Counting by journal order
+without a column recording when work reopened allowed more paid rounds in ordinary use. Keep the strict
+expected failure until a replacement also passes these two checks from review (TRUST_MODEL T3).
+
+- Queue four replies before round one. Fail each round and answer one waiting reply at a time. On main the
+  third failure stops work. Treating a change in the pending messages as fresh advice delayed the stop to round six.
+- Change an approved page daily before each round. On main three consecutive failures still stop work.
+  Resetting the count on each page change let failures use the entire budget.
 
 ## High — advice can wait indefinitely behind an old result (−3)
 
@@ -48,10 +57,16 @@ DESIGN §47, Speaking up, keeps a stuck item until the operator acts on it and a
 5. Substitute a successful conclusion in step one and the unread `exploration_ended` item disappears the same way.
 
 **Fixed.** The decision count and the standing notice now appear together. Both endings have replays.
-A new ending also invalidates an earlier read even if the clock went back. The digest keeps the version read.
 Seed 1 at 50 steps showed that the progress check itself kept just one notice per exploration. It now looks
 up the reason as well, so it checks the source count even when the standing notice comes last.
 Seeds 0–49 passed at 15 steps each plus the quiet ticks. The longer replay of seed 1 passed too.
+
+## Open — an old browser window can clear a newer ending
+
+Open the brief in a browser, then let the budget run out without a new brief version. Mark the old page read.
+On main the browser sends the brief version and the server checks only that version before marking the
+exploration read. The unread ending disappears even though the operator never saw it. A read needs to identify
+the ending as well as the version it covers.
 
 ## How to interpret the checks
 

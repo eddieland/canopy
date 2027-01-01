@@ -726,9 +726,6 @@ def set_status(
         Whether it was recorded: False for an exploration the operator stopped, or one canopy has no record of.
     """
     update = records.update(records.Exploration).set(status=status, status_reason=reason, status_at=db.now())
-    # A previous read cannot cover a new ending, even if the clock went back. Keep the version for the digest.
-    if status in (ExplorationStatus.DONE, ExplorationStatus.SPENT):
-        update = update.set(seen_at=None)
     written = update.where("id = ? AND status != ?", exploration_id, ExplorationStatus.STOPPED).run(conn)
     return written.rowcount > 0
 
@@ -747,16 +744,10 @@ def mark_read(conn: sqlite3.Connection, exploration_id: int) -> int:
     """
     conversation.check_operator()
     with db.transaction(conn):
-        found = _known(conn, exploration_id)
+        _known(conn, exploration_id)
         version = newest_version(conn, exploration_id)
         # Written with no version to read too: one that ended without a brief is told of until the operator has looked.
-        # Older journals compare the read time with the ending. A read here necessarily follows it.
-        seen = (
-            max(found.status_at, db.now())
-            if found.status in (ExplorationStatus.DONE, ExplorationStatus.SPENT)
-            else db.now()
-        )
-        update = records.update(records.Exploration).set(seen_version=version, seen_at=seen)
+        update = records.update(records.Exploration).set(seen_version=version, seen_at=db.now())
         update.where("id = ?", exploration_id).run(conn)
     return version
 

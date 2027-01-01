@@ -688,7 +688,7 @@ def a_proposal_hides_no_notice(world: World) -> Iterator[str]:
             yield f"exploration:{e.id} lost {reason}"
 
 
-@invariant("TRUST_MODEL T3, DESIGN §47 The brief: three consecutive failed rounds leave work stuck")
+@invariant("TRUST_MODEL T3, DESIGN §47 The brief: three consecutive failed rounds leave work stuck", finding=-2)
 def failed_rounds_stop(world: World) -> Iterator[str]:
     for e in explorations.every(world.conn):
         if e.status is not ExplorationStatus.OPEN:
