@@ -633,22 +633,18 @@ def operator_controls_rounds(world: World) -> Iterator[str]:
 
 @invariant("DESIGN §47 A round, Speaking up: due work proceeds or tells the operator what waits", when="settled")
 def exploration_makes_progress(world: World) -> Iterator[str]:
-    notices = {
-        i.ticket_key: i
-        for i in exploration_items.items(world.conn)
-        if i.reason in {"exploration_sources", "exploration_stuck", "exploration_ended"}
-    }
+    notices = {(i.ticket_key, i.reason): i.detail for i in exploration_items.items(world.conn)}
     for e in explorations.every(world.conn):
         ref = f"exploration:{e.id}"
         if e.status is ExplorationStatus.STOPPED:
             continue
         count = sum(key == e.id for key, _ in world.research.pending)
         if count or e.status is not ExplorationStatus.OPEN:
-            if (
-                ref not in notices
-                or not notices[ref].detail.strip()
-                or (count and f"{count} source decision" not in notices[ref].detail)
-            ):
+            reason = "exploration_stuck" if e.status is ExplorationStatus.STUCK else "exploration_ended"
+            if count:
+                reason = "exploration_sources"
+            detail = notices.get((ref, reason), "")
+            if not detail.strip() or (count and f"{count} source decision" not in detail):
                 yield f"{ref} is silent about its hold"
             continue
         if not world.capacity.max_explorations or not world.capacity.max_chores:
@@ -675,7 +671,7 @@ def round_cadence(world: World) -> Iterator[str]:
 
 
 # Local findings use negative numbers. No GitHub issues were opened for this investigation.
-@invariant("DESIGN §47 Speaking up: a stuck or unread ended notice persists until cleared", finding=-1)
+@invariant("DESIGN §47 Speaking up: a stuck or unread ended notice persists until cleared")
 def a_proposal_hides_no_notice(world: World) -> Iterator[str]:
     visible = {(i.ticket_key, i.reason) for i in exploration_items.items(world.conn)}
     for e in explorations.every(world.conn):
@@ -689,7 +685,7 @@ def a_proposal_hides_no_notice(world: World) -> Iterator[str]:
             yield f"exploration:{e.id} lost {reason}"
 
 
-@invariant("TRUST_MODEL T3, DESIGN §47 The brief: three consecutive failed rounds leave work stuck", finding=-2)
+@invariant("TRUST_MODEL T3, DESIGN §47 The brief: three consecutive failed rounds leave work stuck")
 def failed_rounds_stop(world: World) -> Iterator[str]:
     for e in explorations.every(world.conn):
         if e.status is not ExplorationStatus.OPEN:

@@ -294,6 +294,22 @@ def test_three_failed_rounds_leave_it_stuck_with_the_last_reason(
     assert now.status_reason == "3 rounds in a row failed or were refused: the round timed out after 30 minutes"
 
 
+@pytest.mark.parametrize("reply", [True, False])
+def test_new_input_allows_three_more_attempts(ctx: Context, exploration: records.Exploration, *, reply: bool) -> None:
+    before = db.parse_time(exploration.opened_at) - timedelta(hours=1)
+    for _ in range(3):
+        run_round(ctx, exploration.id, None, now=before)
+    assert standing_now(ctx, exploration.id).status is ExplorationStatus.STUCK
+    if reply:
+        advised(ctx.conn, exploration.id, "Try the other files.")
+    else:
+        explorations.edit(ctx.conn, exploration.id, question="Why is the disk slow?")
+    for _ in range(3):
+        assert standing_now(ctx, exploration.id).status is ExplorationStatus.OPEN
+        run_round(ctx, exploration.id, None, now=before)
+    assert standing_now(ctx, exploration.id).status is ExplorationStatus.STUCK
+
+
 def test_a_failure_after_quiet_rounds_is_named_when_they_leave_it_stuck(
     ctx: Context,
     exploration: records.Exploration,

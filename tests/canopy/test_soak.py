@@ -565,16 +565,32 @@ ASKS: Final = Event("round_does", ("asks",))
 ADVICE: Final = Event("steers", ("advise",))
 ADD: Final = Event("source", ("file",))
 
+
+@pytest.mark.parametrize("ending", ["asks", "done"])
+def test_a_proposal_keeps_the_standing_notice(settings: Settings, ending: str) -> None:
+    steps = [Step((OPEN, YES, Event("round_does", (ending,))), 1), Step((ADD,), 1)]
+    with played(steps, settings) as world:
+        assert not invariants.check(world, "settled")
+        notice = "exploration_stuck" if ending == "asks" else "exploration_ended"
+        assert {item.reason for item in exploration_items.items(world.conn)} == {"exploration_sources", notice}
+
+
+@pytest.mark.parametrize("minutes", [1, 31])
+def test_three_crashes_stop_even_after_a_clock_setback(settings: Settings, minutes: int) -> None:
+    steps = [
+        Step((OPEN, Event("jumps", (-90,)), YES, DIES), 31),
+        Step((DIES,), 31),
+        Step((DIES,), minutes),
+        Step(minutes=1),
+    ]
+    with played(steps, settings) as world:
+        assert not invariants.check(world)
+        assert len(explorations.rounds_of(world.conn, 1)) == 3
+
+
 #: Negative numbers refer to local findings in tests/soak/FINDINGS.md. On a fix, enable the check for all
 #: plans and move the example out of the strict expected failures.
 FINDINGS: Final[list[ParameterSet]] = [
-    pytest.param(-1, [Step((OPEN, YES, ASKS), 1), Step((ADD,), 1)], id="stuck notice"),
-    pytest.param(-1, [Step((OPEN, YES, Event("round_does", ("done",))), 1), Step((ADD,), 1)], id="end notice"),
-    pytest.param(
-        -2,
-        [Step((OPEN, Event("jumps", (-90,)), YES, DIES), 31), Step((DIES,), 31), Step((DIES,), 1), Step(minutes=1)],
-        id="clock setback",
-    ),
     pytest.param(
         -3,
         [Step((OPEN, YES, Event("round_does", ("slow_ask",))), 1), Step((ADVICE, Event("finishes")), 1)],
@@ -755,9 +771,9 @@ def test_a_task_returns_as_an_edited_round_is_due(settings: Settings) -> None:
 
 def test_a_missing_notice_is_seen(settings: Settings) -> None:
     with played([Step((OPEN, YES, ASKS))], settings) as world:
-        assert not invariants.check(world, findings={-1})
+        assert not invariants.check(world)
         with mock.patch.object(exploration_items, "items", autospec=True, return_value=[]):
-            assert [v.invariant for v in invariants.check(world, findings={-1})] == ["a_proposal_hides_no_notice"]
+            assert [v.invariant for v in invariants.check(world)] == ["a_proposal_hides_no_notice"]
 
 
 def test_three_dead_rounds_held_open_are_seen(settings: Settings) -> None:
@@ -766,7 +782,7 @@ def test_three_dead_rounds_held_open_are_seen(settings: Settings) -> None:
         mock.patch.object(exploration_rounds, "_flat", autospec=True, return_value=None),
         played(steps, settings) as world,
     ):
-        assert [v.invariant for v in invariants.check(world, findings={-2})] == ["failed_rounds_stop"]
+        assert [v.invariant for v in invariants.check(world)] == ["failed_rounds_stop"]
 
 
 def test_advice_left_waiting_is_seen(settings: Settings) -> None:
