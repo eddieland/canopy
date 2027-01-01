@@ -145,8 +145,9 @@ The reply says when and which round of the budget it will use. That round answer
 not answered, in a sentence canopy keeps beside the advice: what it did with it. A result that leaves advice
 unanswered is refused. Advice reopens an exploration that is stuck or done; one that is spent waits for its budget,
 and one the operator stopped stays stopped.
-If advice arrives during a round, its result and cost still count, but even a question, a conclusion or a third
-round with nothing new leaves the next round due within budget unless the operator stops it.
+Advice sent during a round makes the next round due even after a question, a conclusion or three rounds with
+nothing new, subject to source decisions, approval of a scoping draft, the budget and the operator's final stop.
+The running round keeps its result and cost and counts towards the three.
 
 An edit has the same effect on when work resumes. A running round finishes on the old wording and counts, but
 cannot end work on the new wording. The next round gets both to reconsider the same brief under the same rules.

@@ -295,6 +295,69 @@ def test_advice_during_a_round_is_for_the_next_round(
     assert list(following.standing.advice) == [advice]
 
 
+@pytest.mark.parametrize("during", [True, False])
+def test_only_advice_sent_during_a_round_can_carry_over_a_stuck_batch(
+    ctx: Context,
+    exploration: records.Exploration,
+    *,
+    during: bool,
+) -> None:
+    running = start.prepare(ctx, exploration, tick_id=None) if during else None
+    replies = [advised(ctx.conn, exploration.id, f"Check file {n}.") for n in range(21)]
+    if running:
+        exploration_round.settle(ctx, running.round.id, report("stuck", question="Which files?"))
+    [due] = start.due(ctx.conn)
+    batch = start.prepare(ctx, due, tick_id=None)
+    assert list(batch.standing.advice) == replies[:20]
+    assert batch.round.message_id == replies[19]
+    answers = [{"advice": i, "answer": "Checked."} for i in batch.standing.advice]
+    closed = exploration_round.settle(ctx, batch.round.id, report("stuck", question="Which next?", answers=answers))
+    assert closed.outcome is RoundOutcome.STUCK
+    assert [m.id for m in explorations.pending_advice(ctx.conn, exploration.id)] == replies[20:]
+    if not during:
+        assert standing_now(ctx, exploration.id).status is ExplorationStatus.STUCK
+        assert not start.due(ctx.conn)
+        return
+    [due] = start.due(ctx.conn)
+    last = start.prepare(ctx, due, tick_id=None)
+    assert list(last.standing.advice) == replies[20:]
+    assert last.round.message_id == replies[20]
+    answer = [{"advice": replies[20], "answer": "Checked."}]
+    exploration_round.settle(ctx, last.round.id, report("stuck", question="Anything else?", answers=answer))
+    assert not explorations.pending_advice(ctx.conn, exploration.id)
+    assert not start.due(ctx.conn)
+
+
+@pytest.mark.parametrize("count", [4, 21])
+def test_answering_one_queued_reply_per_failure_still_stops_at_three(
+    ctx: Context,
+    exploration: records.Exploration,
+    count: int,
+) -> None:
+    replies = [advised(ctx.conn, exploration.id, f"Check file {n}.") for n in range(count)]
+    for i in replies[:3]:
+        answers = [{"advice": i, "answer": "Checked."}]
+        failed = run_round(ctx, exploration.id, report("failed", summary="No result.", answers=answers))
+        assert failed.outcome is RoundOutcome.FAILED
+        assert not start.due(ctx.conn)
+    assert standing_now(ctx, exploration.id).status is ExplorationStatus.STUCK
+
+
+def test_a_failed_batch_cannot_keep_restarting_for_the_same_late_reply(
+    ctx: Context,
+    exploration: records.Exploration,
+) -> None:
+    running = start.prepare(ctx, exploration, tick_id=None)
+    for n in range(21):
+        advised(ctx.conn, exploration.id, f"Check file {n}.")
+    exploration_round.settle(ctx, running.round.id, None)
+    assert start.due(ctx.conn)
+    run_round(ctx, exploration.id, None)
+    assert not start.due(ctx.conn)
+    run_round(ctx, exploration.id, None)
+    assert standing_now(ctx, exploration.id).status is ExplorationStatus.STUCK
+
+
 @pytest.mark.parametrize("stop", [True, False])
 def test_late_advice_respects_a_stop_or_last_round(ctx: Context, tmp_path: Path, *, stop: bool) -> None:
     exploration = opened(ctx.conn, QUESTION, sourced(tmp_path, FILES), max_rounds=2 if stop else 1)

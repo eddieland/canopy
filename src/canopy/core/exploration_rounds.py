@@ -237,16 +237,22 @@ def begin(
         last = explorations.latest_round(conn, exploration_id)
         advice = explorations.pending_advice(conn, exploration_id)
         _, brief = current(conn, exploration_id)
+        duties = exploration_result.duties(brief, (m.id for m in advice))
+        given = max(duties.answer, default=last.message_id if last else None)
+        queued = advice[-1].id if len(advice) > len(duties.answer) else None
+        late = json.loads(last.duties_json).get("late_through") if queued and last else None
         [made] = records.insert(
             records.ExplorationRound,
             exploration_id=exploration_id,
             n=(last.n if last is not None else 0) + 1,
             run_id=run_id,
             tick_id=tick_id,
-            message_id=max((m.id for m in advice), default=last.message_id if last is not None else None),
+            message_id=given,
             sources_json=sources_json,
-            duties_json=exploration_result.duties(brief, [m.id for m in advice]).to_json(
+            duties_json=duties.to_json(
                 scoping=explorations.pending_scope(conn, exploration_id) is not None,
+                queued_through=queued,
+                late_through=late,
             ),
             started_at=started_at,
         ).returned(conn)
@@ -412,16 +418,27 @@ def _due_at(conn: sqlite3.Connection, exploration: records.Exploration) -> datet
     Due at once if no round has started or the operator has advised or edited since the last start.
     """
     last = explorations.latest_round(conn, exploration.id)
-    if last is None or _new_input(conn, last):
+    if last is None or _new_input(conn, last, explorations.pending_advice(conn, exploration.id)):
         return None
     return db.parse_time(last.started_at) + timedelta(minutes=exploration.every_minutes)
 
 
-def _new_input(conn: sqlite3.Connection, found: records.ExplorationRound) -> bool:
+def _new_input(
+    conn: sqlite3.Connection,
+    found: records.ExplorationRound,
+    pending: Sequence[records.Message],
+) -> bool:
     """Return whether the next round has work this one started too early to see."""
-    return explorations.new_input(conn, found.exploration_id, found.n) or any(
-        m.id > (found.message_id or 0) for m in explorations.pending_advice(conn, found.exploration_id)
-    )
+    duties = json.loads(found.duties_json)
+    given = found.message_id or 0
+    queued = duties.get("queued_through", given)
+    if pending and pending[-1].id > queued:
+        return True
+    # Only advice sent during a round can carry work across batches. A failed attempt that still
+    # owes the same batch must not keep buying another round for the same waiting message.
+    if pending and given < pending[0].id <= duties.get("late_through", 0):
+        return True
+    return explorations.new_input(conn, found.exploration_id, found.n)
 
 
 def _keep(
@@ -513,10 +530,18 @@ def _stand(conn: sqlite3.Connection, found: records.ExplorationRound, outcome: R
     """
     exploration_id = found.exploration_id
     exploration = explorations.get(conn, exploration_id)
+    pending = explorations.pending_advice(conn, exploration_id)
+    if len(pending) > exploration_result.MAX_ANSWERS:
+        # Only a reply received before close can bring a later batch forward, even if the budget holds it.
+        duties = json.loads(found.duties_json)
+        if pending[-1].id > duties.get("queued_through", found.message_id or 0):
+            duties["late_through"] = pending[-1].id
+            update = records.update(records.ExplorationRound).set(duties_json=json.dumps(duties))
+            update.where("id = ?", found.id).run(conn)
     # The operator's stop stays, and so does a standing the operator's budget gave it while the round ran.
     if exploration is None or exploration.status is not ExplorationStatus.OPEN:
         return
-    fresh = _new_input(conn, found)
+    fresh = _new_input(conn, found, pending)
     scope = explorations.pending_scope(conn, exploration_id)
     if scope and not scope.round_id and not fresh:
         over = exploration_budget.over_budget(exploration, exploration_budget.spent(conn, exploration_id))
