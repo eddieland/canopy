@@ -75,7 +75,6 @@ def items(conn: sqlite3.Connection, *, now: datetime | None = None) -> list[Item
         if wait := explorations.waiting(conn, exploration.id):
             ref = _ref(exploration)
             found.append(Item(ref, DECISIONS, f"{ref} is {wait} in the web UI", exploration.opened_at))
-            continue
         if item := _item(conn, exploration):
             found.append(item)
         if exploration.status in {ExplorationStatus.OPEN, ExplorationStatus.STUCK}:

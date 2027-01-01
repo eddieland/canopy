@@ -553,18 +553,19 @@ def _stand(conn: sqlite3.Connection, found: records.ExplorationRound, outcome: R
 def _flat(conn: sqlite3.Connection, exploration: records.Exploration) -> str | None:
     """Say why `exploration` is stuck when its last `FLAT_ROUNDS` rounds brought nothing new, or None.
 
-    Only the rounds started since it last became open count, so the operator's reply buys it that many again.
+    Count consecutive rounds on the same input. A reply, edit or new source starts a fresh count.
 
     Returns:
         The reason, in canopy's words, or None.
     """
-    query = records.select(records.ExplorationRound).where(
-        "exploration_id = ? AND outcome IS NOT NULL AND started_at >= ?",
-        exploration.id,
-        exploration.status_at,
-    )
+    query = records.select(records.ExplorationRound).where("exploration_id = ? AND outcome IS NOT NULL", exploration.id)
     last = query.order_by("n DESC").limit(FLAT_ROUNDS).all(conn)
     if len(last) < FLAT_ROUNDS or any(brought_new(conn, r) for r in last):
+        return None
+    # A round records the last advice it saw. Edits and source changes name the round they followed.
+    if last[0].message_id != last[-1].message_id or any(
+        explorations.new_input(conn, exploration.id, r.n) for r in last[1:]
+    ):
         return None
     failed = [r for r in last if r.outcome in _NOTHING]
     if not failed:

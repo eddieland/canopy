@@ -692,6 +692,8 @@ def _advise_exploration(conn: sqlite3.Connection, exploration_id: int, replied: 
     used_up = exploration_budget.over_budget(found, exploration_budget.spent(conn, exploration_id))
     status = ExplorationStatus.OPEN if used_up is None else ExplorationStatus.SPENT
     reopened = records.update(records.Exploration).set(status=status, status_reason=used_up, status_at=now)
+    if status is ExplorationStatus.SPENT:
+        reopened = reopened.set(seen_at=None)
     reopened.where("id = ?", exploration_id).run(conn)
 
 

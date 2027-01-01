@@ -1,10 +1,9 @@
 # Exploration soak
 
 The plans below run against the real tick, dispatch, result validation and journal. The page reader and agents
-are fakes. No source is fetched over the network. The plans are in `FINDINGS` in `tests/canopy/test_soak.py`,
-with local negative numbers because this investigation opens no issues. Run them with
-`uv run pytest -q tests/canopy/test_soak.py -k open_finding -rx`. A fix produces a strict XPASS. Enable that
-invariant for all seeds and move its replay to an ordinary test when fixing it.
+are fakes. No source is fetched over the network. The numbers below are local to this investigation.
+Open findings are strict expected failures in `tests/canopy/test_soak.py`. Fixed ones run as ordinary tests
+there and their invariants run on every seed. Run both with `uv run pytest -q tests/canopy/test_soak.py -rx`.
 
 Each line in a plan gives the events **before** a tick and the minutes **after** it. The shrinker deletes steps
 and events and tries one minute for each interval. It finds a small reproducer, with no guarantee of a global
@@ -20,9 +19,9 @@ TRUST_MODEL T3 and M78 expect three failed rounds in a row to leave the explorat
 4. Tick once with no events. Reconcile records failure three but the exploration stays open.
 5. Give step three 31 minutes instead and this same last tick starts round four, which costs another $0.25.
 
-Likely cause in `src/canopy/core/exploration_rounds.py`, `_flat`. The query discards rounds with a start time
-earlier than `status_at`. All three started after opening in journal order but before opening by the clock.
-The independent round and dollar limits still apply.
+**Fixed.** Count the last three completed rounds in round order. The advice each saw and the round numbers
+on edits and source changes separate attempts on different input. The replay checks both delays before the
+last tick. Neither starts a fourth round.
 
 ## High — advice can wait indefinitely behind an old result (−3)
 
@@ -48,8 +47,11 @@ DESIGN §47, Speaking up, keeps a stuck item until the operator acts on it and a
 4. Only `exploration_sources` remains. The exploration is still stuck.
 5. Substitute a successful conclusion in step one and the unread `exploration_ended` item disappears the same way.
 
-Likely cause in `src/canopy/core/exploration_items.py`, `items`. A waiting proposal adds the decision count and
-then skips the standing item. This hides the notice while the source waits. The underlying rows remain intact.
+**Fixed.** The decision count and the standing notice now appear together. Both endings have replays.
+A new ending also invalidates an earlier read even if the clock went back. The digest keeps the version read.
+Seed 1 at 50 steps showed that the progress check itself kept just one notice per exploration. It now looks
+up the reason as well, so it checks the source count even when the standing notice comes last.
+Seeds 0–49 passed at 15 steps each plus the quiet ticks. The longer replay of seed 1 passed too.
 
 ## How to interpret the checks
 
