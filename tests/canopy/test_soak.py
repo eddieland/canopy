@@ -9,7 +9,7 @@ import os
 import sqlite3
 import sys
 import tempfile
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -19,8 +19,21 @@ from unittest import mock
 import pytest
 from _pytest.mark import ParameterSet
 
-from canopy.core import config, conversation, db, dead_runs, recorded_runs, records, workspace
+from canopy.core import (
+    config,
+    conversation,
+    db,
+    dead_runs,
+    exploration_items,
+    exploration_rounds,
+    explorations,
+    recorded_runs,
+    records,
+    workspace,
+)
 from canopy.core.context import Context
+from canopy.core.vocab import CheckInStatus, ExplorationStatus, RoundOutcome
+from canopy.explorations import sources, start
 from canopy.infra import logs, procs
 from canopy.loop import phases, tick
 from canopy.runs import checkpoint, dispatch, ended_slots, policy, reconcile, tasks, tidy, worker
@@ -542,15 +555,41 @@ def test_the_machine_sees_a_guard_taken_out(
     assert caught_by in {v.invariant for v in broken.violations}, str(broken)
 
 
-#: The shortest plan that shows each open finding, by its issue. Fixed, its test passes, which fails it here: the
-#: invariant then joins the rest (`invariants.py`), and the plan the tests above.
-FINDINGS: Final[list[ParameterSet]] = []
+OPEN: Final = Event("explores")
+YES: Final = Event("decides_source")
+START: Final = Step((OPEN, YES), minutes=31)
+
+
+DIES: Final = Event("round_does", ("dies",))
+ASKS: Final = Event("round_does", ("asks",))
+ADVICE: Final = Event("steers", ("advise",))
+ADD: Final = Event("source", ("file",))
+
+#: Negative numbers refer to local findings in tests/soak/FINDINGS.md. On a fix, enable the check for all
+#: plans and move the example out of the strict expected failures.
+FINDINGS: Final[list[ParameterSet]] = [
+    pytest.param(-1, [Step((OPEN, YES, ASKS), 1), Step((ADD,), 1)], id="stuck notice"),
+    pytest.param(-1, [Step((OPEN, YES, Event("round_does", ("done",))), 1), Step((ADD,), 1)], id="end notice"),
+    pytest.param(
+        -2,
+        [Step((OPEN, Event("jumps", (-90,)), YES, DIES), 31), Step((DIES,), 31), Step((DIES,), 1), Step(minutes=1)],
+        id="clock setback",
+    ),
+    pytest.param(
+        -3,
+        [Step((OPEN, YES, Event("round_does", ("slow_ask",))), 1), Step((ADVICE, Event("finishes")), 1)],
+        id="advice during a round",
+    ),
+]
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason="an open finding")
 @pytest.mark.parametrize(("finding", "steps"), FINDINGS)
 def test_an_open_finding(finding: int, steps: list[Step], settings: Settings) -> None:
     held = machine.play(steps, settings, settle=False, findings={finding})
+    expected = {i.name for i in invariants.INVARIANTS if i.finding == finding}
+    if any(v.invariant not in expected for v in held.violations):
+        pytest.fail(str(held))
     assert held.ok, str(held)
 
 
@@ -581,3 +620,233 @@ def test_the_machine_sees_a_stop_that_left_a_check_in_authorized(settings: Setti
         # Sabotage the stop by skipping its revocation in tasks.stop.
         records.update(records.Task).set(stopped_at=db.now()).where("id = ?", task.id).run(world.conn)
         assert [v.invariant for v in invariants.check(world)] == ["a_check_in_belongs_to_its_task"]
+
+
+def test_round_waits_for_every_decision(settings: Settings) -> None:
+    """Remove both checks, at preparation and again in the transaction that starts the round."""
+
+    def unchecked(ctx: Context, e: records.Exploration, _sources: object) -> tuple[Path, str]:
+        return sources.desk_of(ctx.state_dir, e.id), start.command(ctx.config)
+
+    with played([Step((OPEN, YES, Event("source", ("file",))))], settings) as world:
+        assert not invariants.check(world)
+        assert not explorations.rounds_of(world.conn, 1)
+        with (
+            mock.patch.object(explorations, "waiting", autospec=True, return_value=None),
+            mock.patch.object(
+                start,
+                "_checked",
+                autospec=True,
+                side_effect=unchecked,
+            ),
+        ):
+            world.play(Step())
+        assert "sources_decided_before_start" in {v.invariant for v in invariants.check(world)}
+
+
+def test_a_refused_file_never_reaches_a_round(settings: Settings) -> None:
+    steps = [Step((OPEN, YES, Event("source", ("file",)), Event("decides_source", ("no",))))]
+    with played(steps, settings) as world:
+        assert not invariants.check(world)
+        [made] = explorations.rounds_of(world.conn, 1)
+        refused = explorations.resources(world.conn, 1)[1]
+        # Pretend the copier included the refused file too.
+        snapshot = [*json.loads(made.sources_json), {"name": refused.name}]
+        records.update(records.ExplorationRound).set(sources_json=json.dumps(snapshot)).where("id = ?", made.id).run(
+            world.conn,
+        )
+        assert "only_accepted_sources" in {v.invariant for v in invariants.check(world)}
+
+
+def test_a_failed_refresh_keeps_the_copy(settings: Settings) -> None:
+    steps = [
+        Step((Event("explores", ("page",)), YES)),
+        Step((Event("page", ("changes",)),)),
+        Step((Event("page", ("slow",)),)),
+        Step((Event("page", ("gone",)),)),
+    ]
+    with played(steps, settings) as world:
+        assert not invariants.check(world)
+        [source] = explorations.resources(world.conn, 1)
+        assert source.page_text
+        assert "revision 1" in source.page_text
+        assert records.select(records.ExplorationFetch).count(world.conn) == 4
+        records.update(records.ExplorationSource).set(page_text="lost").where("id = ?", source.id).run(world.conn)
+        assert "page_checks_hold" in {v.invariant for v in invariants.check(world)}
+
+
+def test_overlapping_rounds_are_seen_before_either_finishes(settings: Settings) -> None:
+    with played([], settings) as world:
+        seen: list[str] = []
+        with mock.patch.object(start, "_held", autospec=True, return_value=None):
+            world.play(
+                Step((OPEN, YES, OPEN, YES)),
+                between=lambda: seen.extend(v.invariant for v in invariants.check(world)),
+            )
+        assert "round_capacity" in seen
+
+
+def test_a_round_cannot_take_a_ticket_slot(settings: Settings) -> None:
+    with played([START], settings) as world:
+        assert not invariants.check(world)
+        with mock.patch.object(
+            invariants,
+            "slots",
+            autospec=True,
+            return_value=[{"lease_holder": "canopy:exploration:1", "path": "slot"}],
+        ):
+            assert list(invariants.ticket_capacity_is_reserved(world))
+
+
+def test_a_round_paid_twice_is_seen(settings: Settings) -> None:
+    with played([START], settings) as world:
+        assert not invariants.check(world)
+        records.update(records.ChoreRun).set(cost_usd=0.50).where("id = ?", 1).run(world.conn)
+        assert "rounds_paid_once" in {v.invariant for v in invariants.check(world)}
+
+
+@pytest.mark.parametrize("limit", [{"max_rounds": 1}, {"max_cost_usd": 0.25}])
+def test_round_limits_apply_before_the_next_start(settings: Settings, limit: Mapping[str, int | float]) -> None:
+    with played([START, Step()], settings) as world:
+        assert not invariants.check(world)
+        assert len(explorations.rounds_of(world.conn, 1)) == 2
+        records.update(records.Exploration).set(**limit).where("id = ?", 1).run(world.conn)
+        assert "round_budgets_hold" in {v.invariant for v in invariants.check(world)}
+
+
+def test_a_stop_remains_final(settings: Settings) -> None:
+    with played([START, Step((Event("steers", ("stop",)),))], settings) as world:
+        assert not invariants.check(world)
+        records.update(records.Exploration).set(status=ExplorationStatus.OPEN).where("id = ?", 1).run(world.conn)
+        assert "operator_controls_rounds" in {v.invariant for v in invariants.check(world)}
+
+
+def test_competing_explorations_settle_after_the_sixth_quiet_tick(settings: Settings) -> None:
+    """One chore slot. Four rounds for the first and three for the second precede the third's first turn."""
+    steps = [Step((Event("pauses"), OPEN, YES, OPEN, YES, OPEN, YES))]
+    result = machine.play(steps, settings)
+    assert result.ok, str(result)
+
+
+def test_quiet_work_does_not_disappear(settings: Settings) -> None:
+    with mock.patch.object(start, "start_due", autospec=True, return_value=[]):
+        result = machine.play([START], settings)
+    assert "exploration_makes_progress" in {v.invariant for v in result.violations}
+    assert result.ticks <= 1 + len(machine.SETTLING) + 6
+
+
+def test_source_and_stuck_notices_can_coexist_in_either_order(settings: Settings) -> None:
+    with played([Step((OPEN, YES, ASKS))], settings) as world:
+        [stuck] = exploration_items.items(world.conn)
+        world.play(Step((ADD,)))
+        [pending] = [i for i in exploration_items.items(world.conn) if i.reason == exploration_items.DECISIONS]
+        for notices in ([pending, stuck], [stuck, pending]):
+            with mock.patch.object(exploration_items, "items", autospec=True, return_value=notices):
+                assert not invariants.check(world, "settled", findings={-1})
+        with mock.patch.object(exploration_items, "items", autospec=True, return_value=[stuck]):
+            assert list(invariants.exploration_makes_progress(world))
+
+
+def test_early_round_is_seen(settings: Settings) -> None:
+    with played([Step((OPEN, YES))], settings) as world:
+        with mock.patch.object(exploration_rounds, "_due_at", autospec=True, return_value=None):
+            world.play(Step())
+        assert "round_cadence" in {v.invariant for v in invariants.check(world)}
+
+
+def test_a_task_returns_as_an_edited_round_is_due(settings: Settings) -> None:
+    if settings.runtime is Version.ONE:
+        pytest.skip("§50 requires runtime 2")
+    steps = [
+        Step((OPEN, YES, Event("round_does", ("slow",)), Event("timed_task")), minutes=5),
+        Step((Event("steers", ("edit",)), Event("finishes")), minutes=11),
+        Step(minutes=16),
+        Step(),
+    ]
+    with played(steps, settings) as world:
+        assert not invariants.check(world)
+        check, returned = records.select(records.TaskCheckIn).order_by("number").all(world.conn)
+        assert check.status is returned.status is CheckInStatus.FINISHED
+        assert returned.number == 2
+        assert returned.parent_id == check.child_id
+        assert returned.child_id is not None
+        [child] = records.select(records.TaskRun).where("id = ?", check.child_id).all(world.conn)
+        first, second = explorations.rounds_of(world.conn, 1)
+        assert first.outcome is second.outcome is RoundOutcome.UNCHANGED
+        assert second.tick_id == child.tick_id == 3
+        # Sabotage the second return by restoring time spent on the first.
+        assert check.active_seconds is not None
+        records.update(records.TaskCheckIn).set(active_seconds=check.active_seconds + 1).where(
+            "id = ?",
+            returned.id,
+        ).run(world.conn)
+        assert [v.invariant for v in invariants.check(world)] == ["a_check_in_belongs_to_its_task"]
+
+
+def test_a_missing_notice_is_seen(settings: Settings) -> None:
+    with played([Step((OPEN, YES, ASKS))], settings) as world:
+        assert not invariants.check(world, findings={-1})
+        with mock.patch.object(exploration_items, "items", autospec=True, return_value=[]):
+            assert [v.invariant for v in invariants.check(world, findings={-1})] == ["a_proposal_hides_no_notice"]
+
+
+def test_three_dead_rounds_held_open_are_seen(settings: Settings) -> None:
+    steps = [Step((OPEN, YES, DIES), 31), Step((DIES,), 31), Step((DIES,), 1), Step()]
+    with (
+        mock.patch.object(exploration_rounds, "_flat", autospec=True, return_value=None),
+        played(steps, settings) as world,
+    ):
+        assert [v.invariant for v in invariants.check(world, findings={-2})] == ["failed_rounds_stop"]
+
+
+def test_advice_after_a_question_can_find_no_source(settings: Settings) -> None:
+    steps = [Step((OPEN, YES, ASKS)), Step((Event("source", ("remove",)), ADVICE))]
+    with played(steps, settings) as world:
+        [question] = explorations.every(world.conn)
+        assert question.status is ExplorationStatus.STUCK
+        assert "no source could be read" in (question.status_reason or "")
+        assert explorations.pending_advice(world.conn, question.id)
+        assert not invariants.check(world, findings={-3})
+
+
+def test_advice_left_waiting_is_seen(settings: Settings) -> None:
+    with played([Step((OPEN, YES, Event("round_does", ("slow_ask",))))], settings) as world:
+        assert explorations.running_round(world.conn, 1)
+        world.play(Step((ADVICE, Event("finishes"))))
+        # Force the old result's hold even once canopy learns to honour the concurrent advice.
+        records.update(records.Exploration).set(status=ExplorationStatus.STUCK).where("id = ?", 1).run(world.conn)
+        assert [v.invariant for v in invariants.check(world, findings={-3})] == ["advice_survives_a_running_round"]
+
+
+def test_an_old_question_cannot_end_the_new_work(settings: Settings) -> None:
+    steps = [
+        Step((OPEN, YES, Event("round_does", ("slow_ask",)))),
+        Step((Event("steers", ("edit",)), Event("finishes"))),
+    ]
+    with played(steps, settings) as world:
+        assert not invariants.check(world)
+        [old] = explorations.rounds_of(world.conn, 1)
+        assert old.outcome is RoundOutcome.STUCK
+        world.play(Step())
+        assert len(explorations.rounds_of(world.conn, 1)) == 2
+
+
+def test_an_edit_after_a_question_can_still_find_no_file(settings: Settings) -> None:
+    """Seeds 275 and 277. The new work can have a hold of its own without another round row."""
+    steps = [Step((OPEN, YES, ASKS)), Step((Event("source", ("remove",)), Event("steers", ("edit",))))]
+    with played(steps, settings) as world:
+        [question] = explorations.every(world.conn)
+        assert question.status is ExplorationStatus.STUCK
+        assert not invariants.check(world)
+
+
+def test_an_old_result_that_stops_edited_work_is_seen(settings: Settings) -> None:
+    steps = [
+        Step((OPEN, YES, Event("round_does", ("slow_ask",)))),
+        Step((Event("steers", ("edit",)), Event("finishes"))),
+    ]
+    with (
+        mock.patch.object(explorations, "new_input", autospec=True, return_value=False),
+        played(steps, settings) as world,
+    ):
+        assert "operator_controls_rounds" in {v.invariant for v in invariants.check(world)}

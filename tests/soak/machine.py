@@ -6,11 +6,13 @@ import shutil
 import tempfile
 import time
 import traceback
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final
 
+from canopy.core import explorations, records
+from canopy.core.vocab import CheckInStatus, ExplorationStatus
 from tests.soak import invariants
 from tests.soak.events import Event, Step
 from tests.soak.invariants import Violation
@@ -80,9 +82,8 @@ def play(
     broke_at: int | None = None
     try:
         with opened(tmp, settings) as world:
-            steps = [*plan, *(SETTLING if settle else ())]
-            for n, step in enumerate(steps, start=1):
-                found = _step(world, step, "settled" if settle and n == len(steps) else "always", findings)
+            for n, (step, when) in enumerate(_steps(world, plan, settle=settle), start=1):
+                found = _step(world, step, when, findings)
                 if found:
                     broke_at = n
                     break
@@ -100,6 +101,41 @@ def play(
     finally:
         if not keep:
             _remove(tmp)
+
+
+def _steps(world: World, plan: Sequence[Step], *, settle: bool) -> Iterator[tuple[Step, invariants.When]]:
+    for step in plan:
+        yield step, "always"
+    if settle:
+        # Seed 23 had queued tasks using one worker throughout all six ticks. Give each outstanding leg
+        # one quiet tick, bounded once here so a stuck task cannot extend its own test.
+        live = (
+            records.select(records.TaskCheckIn)
+            .where("status IN (?,?)", CheckInStatus.ALLOWED, CheckInStatus.PENDING)
+            .all(world.conn)
+        )
+        extra = sum(c.max_returns - c.number + 1 + int(c.status is CheckInStatus.ALLOWED) for c in live)
+        # One chore slot can go to earlier questions on every tick. Bound the extra turns by the
+        # unspent round budgets at the start of quiet time, even if nothing ever starts.
+        rounds = _remaining_rounds(world)
+        for step in SETTLING[:-1]:
+            yield step, "always"
+        for _ in range(extra):
+            yield SETTLING[-1], "always"
+        for _ in range(rounds):
+            if not any(invariants.exploration_makes_progress(world)):
+                break
+            yield SETTLING[-1], "always"
+        yield SETTLING[-1], "settled"
+
+
+def _remaining_rounds(world: World) -> int:
+    waiting = {key for key, _ in world.research.pending}
+    return sum(
+        max(0, e.max_rounds - len(explorations.rounds_of(world.conn, e.id)))
+        for e in explorations.every(world.conn)
+        if e.status is ExplorationStatus.OPEN and e.id not in waiting
+    )
 
 
 def _step(world: World, step: Step, when: invariants.When, findings: Collection[int]) -> list[Violation]:
@@ -126,6 +162,8 @@ class Shrinker:
     #: Told each time a smaller plan is found.
     on_smaller: Callable[[Sequence[Step]], None] = field(default=lambda _plan: None)
     played: int = 0
+    #: Keep the same open promises enabled on every replay.
+    findings: Collection[int] = ()
 
     def shrink(self, broken: Played) -> Played:
         """The smallest plan found that breaks an invariant `broken` broke, as it played."""
@@ -146,7 +184,7 @@ class Shrinker:
         if self.played >= self.budget:
             return None
         self.played += 1
-        found = play(plan, self.settings, settle=settle)
+        found = play(plan, self.settings, settle=settle, findings=self.findings)
         if names & {v.invariant for v in found.violations}:
             self.on_smaller(plan)
             return found

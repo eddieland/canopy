@@ -29,8 +29,9 @@ from typing import TYPE_CHECKING, Any, Final, Literal, override
 from unittest import mock
 
 from canopy.cli.main import main
-from canopy.core import context, db, pause
+from canopy.core import config, context, db, pause, records
 from canopy.core.vocab import ResumeReason, RunKind, RunStatus
+from canopy.explorations import sources
 from canopy.infra import logs, procs
 from canopy.loop import spawns
 from canopy.runtime.implementation import Version
@@ -61,6 +62,7 @@ from tests.soak import deaths, detached, events
 from tests.soak.clock import Clock
 from tests.soak.events import REPLIER, Step
 from tests.soak.inline import FAKES_DIR, FIRST_PID, Died, InlineRunner, Proc, canopy_args
+from tests.soak.research import Research, task_reply
 
 if TYPE_CHECKING:
     from canopy.core.context import Context
@@ -197,8 +199,11 @@ class World:
     env: CanopyEnv
     pool: GitPool
     settings: Settings
+    capacity: config.Capacity
     runner: InlineRunner = field(default_factory=InlineRunner)
     clock: Clock = field(default_factory=Clock)
+    research: Research = field(default_factory=Research)
+    task_final_leg: bool = False
     tickets: list[Ticket] = field(default_factory=list)
     #: How many steps it has played.
     steps: int = 0
@@ -279,6 +284,8 @@ class World:
         self.steps += 1
         for event in step.events:
             events.happens(self, event)
+        if self.research.current:
+            self.research.snapshot(self)
         self._publish()
         cursors = self._cursors()
         ticked = self._tick()
@@ -363,6 +370,10 @@ class World:
         if role == "canopy-overseer":
             script = self._overseer_script(stdin or argv[-1])
             return {f"FAKE_OVERSEER_{name}": value for name, value in script.items()}
+        if role == "canopy-exploration":
+            return self.research.agent(self)
+        if role == "canopy-worker-private":
+            return task_reply(self)
         if role.startswith("canopy-worker"):
             return self._worker(argv)
         return {}
@@ -438,12 +449,40 @@ class World:
                 if self.slow[proc.pid] <= self.steps:
                     told.append(f"{what} {self._goes_on(proc)}")
                 continue
+            args = canopy_args(proc.args)
+            if args[0] == "_explore":
+                told.append(f"{what} {self._round(proc, int(args[1]))}")
+                continue
+            if args[0] == "_task":
+                self.task_final_leg = (
+                    records.select(records.TaskCheckIn)
+                    .where("child_id = ? AND number = max_returns", int(args[1]))
+                    .exists(self.conn)
+                )
+                told.append(f"{what} exits {self.runner.execute(proc)}")
+                continue
             told.append(f"{what} {self._plays_out(proc)}")
             started = True
         if started:
             self.coming = Runs()
         self._note_untidied()
         return f"; {', '.join(told)}" if told else ""
+
+    def _round(self, proc: Proc, round_id: int) -> str:
+        self.research.active_round = round_id
+        fate = self.research.fate
+        try:
+            if fate in {"slow", "slow_ask", "dies"}:
+                if not self._reaches(proc, "working"):
+                    return "ended before its agent started"
+                if fate == "dies":
+                    self.kill(proc)
+                else:
+                    self.slow[proc.pid] = self.steps + 3
+                return fate
+            return f"exits {self.runner.execute(proc)} ({fate})"
+        finally:
+            self.research.fate = "repeat"
 
     def _plays_out(self, proc: Proc) -> str:
         """What becomes of the detached run `proc`, just started, as this step has it. Returns it, for the story."""
@@ -499,7 +538,7 @@ class World:
             self._conn = None
         if not detached.start(self.runner, proc, stage, self.clock):
             return False
-        if stage == "working":
+        if stage == "working" and canopy_args(proc.args)[0] == "_run":
             found = self.conn.execute("SELECT id, worker_pid FROM runs WHERE pid = ?", (proc.pid,)).fetchone()
             assert found is not None, "an agent is at work for a run whose process never claimed it"
             # Without it nothing could end the agent once its run is gone, and no invariant would know of it.
@@ -516,6 +555,8 @@ class World:
             self.coming = kept
             return f"starts at last, and exits {code}"
         code = detached.goes_on(proc, self.clock)
+        if canopy_args(proc.args)[0] == "_explore":
+            return f"goes on, and exits {code}"
         self.agents = {pid: run for pid, run in self.agents.items() if run != int(proc.log_path.stem)}
         return f"goes on, and exits {code}"
 
@@ -699,7 +740,13 @@ def opened(tmp: Path, settings: Settings | None = None) -> Generator[World]:
         runtime=settings.runtime,
     )
     env.write_shared(SHARED_TOML)
-    env.write_user(user_toml(settings.runtime))
+    # Timed returns require the default private worker command (§50).
+    env.write_user(
+        "\n".join(
+            line for line in user_toml(settings.runtime).splitlines() if not line.startswith("private_worker_cmd")
+        )
+        + "\n",
+    )
     env.state_dir.mkdir(mode=0o700)
     variables = {
         "HOME": str(home),
@@ -728,7 +775,7 @@ def opened(tmp: Path, settings: Settings | None = None) -> Generator[World]:
             env.user_file,
             {
                 "connect": {"sources": {"jira": {"kind": "tracker", "cmd": "connector jira"}}},
-                "capacity": {"max_workers": settings.max_workers},
+                "capacity": {"max_workers": settings.max_workers, "max_explorations": 1},
                 # As few as config takes, so two runs of one tick are enough to hold the next (DESIGN §15).
                 "policy": {"outage_runs": 2},
                 "trust": {"authorized_repliers": [REPLIER], "trusted_reviewers": [REPLIER]},
@@ -736,7 +783,9 @@ def opened(tmp: Path, settings: Settings | None = None) -> Generator[World]:
             },
         )
         pool = _seed_pool(env, tmp, settings.slots)
-        world = World(tmp, env, pool, settings, clock=clock)
+        world = World(tmp, env, pool, settings, config.load(root).capacity, clock=clock)
+        stack.enter_context(deaths.around(sources, "_copy_source", before=world.research.copying))
+        world.runner.on_page = world.research.request
         world.runner.on_agent = world._plays  # noqa: SLF001  (the world is the runner's agents)
         stack.enter_context(clock.installed())
         stack.enter_context(mock.patch.object(procs, "kill_group", world._kill_group))  # noqa: SLF001
