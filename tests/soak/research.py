@@ -38,7 +38,7 @@ class Research:
     edited: set[tuple[int, int]] = field(default_factory=set)
     stopped: dict[int, int] = field(default_factory=dict)
     #: Sequence numbers at the last new input, independent of the host clock.
-    inputs: dict[int,int]=field(default_factory=dict)
+    inputs: dict[int, int] = field(default_factory=dict)
     before: int = 0
     quiet: dict[int, int] = field(default_factory=dict)
     active_round: int = 0
@@ -90,9 +90,9 @@ class Research:
             explorations.propose(conn, key, source, reason="Check newer timings")
             self.pending.add((key, source.name))
         elif action in {"yes", "no"}:
-            self._decide(world, sources, n, accept=action=="yes")
+            self._decide(world, sources, n, accept=action == "yes")
         elif action in {"remove", "change"}:
-            self._change_file(world,sources,remove=action=="remove")
+            self._change_file(world, sources, remove=action == "remove")
         elif action == "edit":
             explorations.edit(
                 conn,
@@ -100,12 +100,12 @@ class Research:
                 question=f"Why did build {world.next_id()} slow down?",
             )
             self.edited.add((key, n))
-            self.inputs[key]=n
+            self.inputs[key] = n
         elif action == "stop":
             world.operator("stop", f"exploration:{key}")
             self.stopped[key] = n
         elif action == "advise":
-            self.inputs[key]=n
+            self.inputs[key] = n
             world.operator("reply", f"exploration:{key}", "Check the timings again.")
         elif action == "budget":
             explorations.set_budget(
@@ -115,29 +115,29 @@ class Research:
                 max_cost_usd=(found.max_cost_usd or 2) + 1,
             )
 
-    def _change_file(self,world:World,sources:Sequence[records.ExplorationSource],*,remove:bool)->None:
-        local=next((s for s in sources if s.kind is ExplorationSourceKind.FILE),None)
+    def _change_file(self, world: World, sources: Sequence[records.ExplorationSource], *, remove: bool) -> None:
+        local = next((s for s in sources if s.kind is ExplorationSourceKind.FILE), None)
         if local:
-            path=Path(local.path)
+            path = Path(local.path)
             if remove:
                 path.unlink(missing_ok=True)
             else:
                 path.write_text(f"New timings at step {world.steps}")
 
-    def _decide(self,world:World,sources:Sequence[records.ExplorationSource],n:int,*,accept:bool)->None:
-        waiting=next((s for s in sources if s.state is SourceState.PROPOSED),None)
+    def _decide(self, world: World, sources: Sequence[records.ExplorationSource], n: int, *, accept: bool) -> None:
+        waiting = next((s for s in sources if s.state is SourceState.PROPOSED), None)
         if waiting is None:
             return
-        key=waiting.exploration_id
-        explorations.decide(world.conn,key,waiting.id,accept=accept)
-        self.pending.remove((key,waiting.name))
+        key = waiting.exploration_id
+        explorations.decide(world.conn, key, waiting.id, accept=accept)
+        self.pending.remove((key, waiting.name))
         if accept:
-            self.inputs[key]=n
-            self.accepted[key,waiting.name]=n
+            self.inputs[key] = n
+            self.accepted[key, waiting.name] = n
             if waiting.kind is ExplorationSourceKind.PAGE:
                 self.urls.add(waiting.path)
-                pages.schedule(world.conn,key,waiting.id,daily=True)
-                self.refresh(world,key,waiting.id)
+                pages.schedule(world.conn, key, waiting.id, daily=True)
+                self.refresh(world, key, waiting.id)
 
     def refresh(self, world: World, key: int, source_id: int) -> None:
         """Ask for a check. The shared host may still be cooling down."""
@@ -150,9 +150,9 @@ class Research:
         finally:
             ctx.conn.close()
 
-    def copying(self,source:records.ExplorationSource,*_args:object,**_kwargs:object)->None:
+    def copying(self, source: records.ExplorationSource, *_args: object, **_kwargs: object) -> None:
         """Observe even a copy attempt abandoned before the journal records a round."""
-        if (source.exploration_id,source.name) not in self.accepted:
+        if (source.exploration_id, source.name) not in self.accepted:
             self.unauthorized.append(f"attempted to copy unapproved source {source.id}")
 
     def request(self, argv: Sequence[str], address: str) -> procs.Result:
@@ -169,18 +169,28 @@ class Research:
 
     def agent(self, world: World) -> dict[str, str]:
         """Read the same files again or ask for help, answering the advice owed at launch."""
+        # A held round runs in a fork. Keep evidence of invocations outside the journal it checks.
+        with (world.tmp / "round-agents").open("a") as log:
+            print(self.active_round, file=log)
         made = exploration_rounds.get(world.conn, self.active_round)
         assert made
         given = [
             item for name, files in exploration_rounds.given_of(made).items() for item in reads(*files, source=name)
         ]
         answers = [{"advice": i, "answer": "Checked."} for i in json.loads(made.duties_json)["answer"]]
-        if self.fate in {"asks","slow_ask"}:
-            sent=report("stuck", question="Which build?", answers=answers)
-        elif self.fate=="done":
-            sent=report("done",rule_met=True,conclusion="The build waited.",brief=brief(),reads=given,answers=answers)
+        if self.fate in {"asks", "slow_ask"}:
+            sent = report("stuck", question="Which build?", answers=answers)
+        elif self.fate == "done":
+            sent = report(
+                "done",
+                rule_met=True,
+                conclusion="The build waited.",
+                brief=brief(),
+                reads=given,
+                answers=answers,
+            )
         else:
-            sent=report("unchanged",reads=given,answers=answers)
+            sent = report("unchanged", reads=given, answers=answers)
         return {
             f"FAKE_EXPLORATION_{k}": v for k, v in reported(sent.model_dump(mode="json", exclude_none=True), ()).items()
         }

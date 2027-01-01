@@ -451,10 +451,12 @@ class World:
                 continue
             args = canopy_args(proc.args)
             if args[0] == "_explore":
-                told.append(f"{what} {self._round(proc,int(args[1]))}")
+                told.append(f"{what} {self._round(proc, int(args[1]))}")
                 continue
             if args[0] == "_task":
-                self.task_returning=records.select(records.TaskCheckIn).where("child_id = ?",int(args[1])).exists(self.conn)
+                self.task_returning = (
+                    records.select(records.TaskCheckIn).where("child_id = ?", int(args[1])).exists(self.conn)
+                )
                 told.append(f"{what} exits {self.runner.execute(proc)}")
                 continue
             told.append(f"{what} {self._plays_out(proc)}")
@@ -464,21 +466,21 @@ class World:
         self._note_untidied()
         return f"; {', '.join(told)}" if told else ""
 
-    def _round(self,proc:Proc,round_id:int)->str:
-        self.research.active_round=round_id
-        fate=self.research.fate
+    def _round(self, proc: Proc, round_id: int) -> str:
+        self.research.active_round = round_id
+        fate = self.research.fate
         try:
-            if fate in {"slow","slow_ask","dies"}:
-                if not self._reaches(proc,"working"):
+            if fate in {"slow", "slow_ask", "dies"}:
+                if not self._reaches(proc, "working"):
                     return "ended before its agent started"
-                if fate=="dies":
+                if fate == "dies":
                     self.kill(proc)
                 else:
-                    self.slow[proc.pid]=self.steps+3
+                    self.slow[proc.pid] = self.steps + 3
                 return fate
             return f"exits {self.runner.execute(proc)} ({fate})"
         finally:
-            self.research.fate="repeat"
+            self.research.fate = "repeat"
 
     def _plays_out(self, proc: Proc) -> str:
         """What becomes of the detached run `proc`, just started, as this step has it. Returns it, for the story."""
@@ -780,7 +782,7 @@ def opened(tmp: Path, settings: Settings | None = None) -> Generator[World]:
         )
         pool = _seed_pool(env, tmp, settings.slots)
         world = World(tmp, env, pool, settings, config.load(root).capacity, clock=clock)
-        stack.enter_context(deaths.around(sources,"_copy_source",before=world.research.copying))
+        stack.enter_context(deaths.around(sources, "_copy_source", before=world.research.copying))
         world.runner.on_page = world.research.request
         world.runner.on_agent = world._plays  # noqa: SLF001  (the world is the runner's agents)
         stack.enter_context(clock.installed())

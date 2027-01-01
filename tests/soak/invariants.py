@@ -7,7 +7,7 @@ all. An invariant reads the journal and the fakes' state; it never runs canopy.
 `always` invariants hold between any two steps. A `settled` one holds only once the world has been left alone for a
 few quiet steps (`machine.SETTLING`): it is how "nothing is stuck forever" is asked.
 
-One with a `finding` is a promise canopy breaks today, as the issue of that number says: it is asked only by the test
+One with a `finding` is a promise canopy breaks today (negative numbers are local). It is asked only by the test
 that shows the finding (`play`'s `findings`), until the fix makes it one of the rest.
 """
 
@@ -584,6 +584,11 @@ def ticket_capacity_is_reserved(world: World) -> Iterator[str]:
 
 @invariant("DESIGN §47, M78 stage 1: one chore run and one charge per round, even after death")
 def rounds_paid_once(world: World) -> Iterator[str]:
+    log = world.tmp / "round-agents"
+    if log.exists():
+        launched = log.read_text().splitlines()
+        if len(set(launched)) != len(launched):
+            yield f"an agent ran twice for one round: {launched}"
     runs = {c.id: c for c in records.select(records.ChoreRun).where("chore LIKE 'exploration:%'").all(world.conn)}
     for r in records.select(records.ExplorationRound).all(world.conn):
         run = runs.pop(r.run_id, None)
@@ -637,13 +642,20 @@ def exploration_makes_progress(world: World) -> Iterator[str]:
         ref = f"exploration:{e.id}"
         if e.status is ExplorationStatus.STOPPED:
             continue
-        if any(key == e.id for key, _ in world.research.pending) or e.status is not ExplorationStatus.OPEN:
-            if ref not in notices or not notices[ref].detail.strip():
+        count = sum(key == e.id for key, _ in world.research.pending)
+        if count or e.status is not ExplorationStatus.OPEN:
+            if (
+                ref not in notices
+                or not notices[ref].detail.strip()
+                or (count and f"{count} source decision" not in notices[ref].detail)
+            ):
                 yield f"{ref} is silent about its hold"
+            continue
+        if not world.capacity.max_explorations or not world.capacity.max_chores:
             continue
         last = explorations.latest_round(world.conn, e.id)
         if not last or last.outcome is None or last.n <= world.research.quiet.get(e.id, 0):
-            yield f"{ref} has no finished new round or explanation after six quiet ticks"
+            yield f"{ref} has no finished new round or explanation after the quiet ticks"
 
 
 @invariant("TRUST_MODEL T3, DESIGN §47: no early round without advice, new wording, approval or changed text")
@@ -663,40 +675,43 @@ def round_cadence(world: World) -> Iterator[str]:
 
 
 # Local findings use negative numbers. No GitHub issues were opened for this investigation.
-@invariant("DESIGN §47 Speaking up: a stuck or unread ended notice persists until cleared",finding=-1)
-def a_proposal_hides_no_notice(world:World)->Iterator[str]:
-    visible={(i.ticket_key,i.reason) for i in exploration_items.items(world.conn)}
+@invariant("DESIGN §47 Speaking up: a stuck or unread ended notice persists until cleared", finding=-1)
+def a_proposal_hides_no_notice(world: World) -> Iterator[str]:
+    visible = {(i.ticket_key, i.reason) for i in exploration_items.items(world.conn)}
     for e in explorations.every(world.conn):
         if e.status is ExplorationStatus.STUCK:
-            reason="exploration_stuck"
-        elif e.status in {ExplorationStatus.DONE,ExplorationStatus.SPENT} and not e.seen_at:
-            reason="exploration_ended"
+            reason = "exploration_stuck"
+        elif e.status in {ExplorationStatus.DONE, ExplorationStatus.SPENT} and not e.seen_at:
+            reason = "exploration_ended"
         else:
             continue
-        if (f"exploration:{e.id}",reason) not in visible:
+        if (f"exploration:{e.id}", reason) not in visible:
             yield f"exploration:{e.id} lost {reason}"
 
 
-@invariant("TRUST_MODEL T3, DESIGN §47 The brief: three consecutive failed rounds leave work stuck",finding=-2)
-def failed_rounds_stop(world:World)->Iterator[str]:
+@invariant("TRUST_MODEL T3, DESIGN §47 The brief: three consecutive failed rounds leave work stuck", finding=-2)
+def failed_rounds_stop(world: World) -> Iterator[str]:
     for e in explorations.every(world.conn):
         if e.status is not ExplorationStatus.OPEN:
             continue
-        last=explorations.rounds_of(world.conn,e.id)
-        after=max(world.research.inputs.get(e.id,0),max((s.after_round or 0 for s in explorations.resources(world.conn,e.id)),default=0))
+        last = explorations.rounds_of(world.conn, e.id)
+        after = max(
+            world.research.inputs.get(e.id, 0),
+            max((s.after_round or 0 for s in explorations.resources(world.conn, e.id)), default=0),
+        )
         # Check the state immediately after the third close, including a reconcile that also started another.
-        closed=[r for r in last if r.n>after and r.outcome is not None]
-        if len(closed)>=3 and all(r.outcome is RoundOutcome.FAILED for r in closed[-3:]):
+        closed = [r for r in last if r.n > after and r.outcome is not None]
+        if len(closed) >= 3 and all(r.outcome is RoundOutcome.FAILED for r in closed[-3:]):
             yield f"exploration:{e.id} still open after failures through round {closed[-1].n}"
 
 
-@invariant("DESIGN §47 Advice and edits: new advice makes the next round due within budget",finding=-3)
-def advice_survives_a_running_round(world:World)->Iterator[str]:
+@invariant("DESIGN §47 Advice and edits: new advice makes the next round due within budget", finding=-3)
+def advice_survives_a_running_round(world: World) -> Iterator[str]:
     for e in explorations.every(world.conn):
-        if e.status not in {ExplorationStatus.STUCK,ExplorationStatus.DONE}:
+        if e.status not in {ExplorationStatus.STUCK, ExplorationStatus.DONE}:
             continue
-        last=explorations.latest_round(world.conn,e.id)
-        if not last or last.outcome not in {RoundOutcome.STUCK,RoundOutcome.DONE}:
+        last = explorations.latest_round(world.conn, e.id)
+        if not last or last.outcome not in {RoundOutcome.STUCK, RoundOutcome.DONE}:
             continue
-        if any(m.id>(last.message_id or 0) for m in explorations.pending_advice(world.conn,e.id)):
+        if any(m.id > (last.message_id or 0) for m in explorations.pending_advice(world.conn, e.id)):
             yield f"round {last.id} left newer advice pending and exploration:{e.id} {e.status}"
