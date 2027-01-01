@@ -1,10 +1,9 @@
 # Exploration soak
 
 The plans below run against the real tick, dispatch, result validation and journal. The page reader and agents
-are fakes. No source is fetched over the network. The plans are in `FINDINGS` in `tests/canopy/test_soak.py`,
-with local negative numbers because this investigation opens no issues. Run them with
-`uv run pytest -q tests/canopy/test_soak.py -k open_finding -rx`. A fix produces a strict XPASS. Enable that
-invariant for all seeds and move its replay to an ordinary test when fixing it.
+are fakes. No source is fetched over the network. The numbers below are local to this investigation.
+Open findings are strict expected failures in `tests/canopy/test_soak.py`. Fixed ones run as ordinary tests
+there and their invariants run on every seed. Run both with `uv run pytest -q tests/canopy/test_soak.py -rx`.
 
 Each line in a plan gives the events **before** a tick and the minutes **after** it. The shrinker deletes steps
 and events and tries one minute for each interval. It finds a small reproducer, with no guarantee of a global
@@ -34,9 +33,11 @@ DESIGN §47, Advice and edits, makes the next round due on advice within budget.
 4. The old result leaves the exploration stuck with the advice still pending.
 5. Even another tick past the cadence starts nothing. The operator has to intervene again.
 
-Likely cause in `src/canopy/core/exploration_rounds.py`, `_stand`. Its check of `new_input` in
-`src/canopy/core/explorations.py` covers edits, approval and page changes but omits newer advice.
-`_due_at` checks advice only after `_waiting` has excluded stuck work. The matching edit replay stays open.
+**Fixed.** A round can answer only the advice it started with. Newer advice makes another round due
+even if the old round asks a question, concludes or brings the run of empty rounds to three. A stop stands
+and a spent budget holds the advice until raised. The replay covers the question and the round tests cover
+all three endings and both holds.
+Seeds 0–49 passed at 15 steps each plus the quiet ticks.
 
 ## Medium — a pending source hides a question or conclusion (−1)
 
