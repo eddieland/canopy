@@ -59,11 +59,13 @@ then skips the standing item. This hides the notice while the source waits. The 
 - The first and third questions have a six-round limit. The second also has a $0.60 limit. A complete fake agent
   invocation reports two $0.125 steps. Starting a third round at $0.50 is allowed. Starting a fourth at $0.75
   requires a budget increase. An unpriced failure still uses a round.
-- A check-in opts in under runtime 2, waits 15 minutes and finishes on return. Round work uses a chore slot.
+- An opted-in task under runtime 2 waits 15 minutes twice and finishes on its second return. A round uses a chore slot.
   Tasks share worker capacity with tickets. DESIGN §50 promises no reserved slot and no exact start instant.
 - Seed 23 at 100 steps exposed a simulation assumption. Six quiet ticks each ran one task and one ticket.
   The new ticket finished on quiet tick eight in the extended replay. Settling now adds one tick per outstanding
-  task leg, counted once before settling. A stalled task cannot keep extending the test.
+  task leg. Earlier questions can use the only chore slot for more than six ticks. If progress still waits,
+  allow up to one extra tick per unspent round of open questions with their sources decided. Both allowances
+  are counted once before settling so stalled work cannot keep extending the test.
 - `round_does("slow_ask")` and `round_does("done")` are targeted scripts. The ordinary draw mixes deaths, held
   rounds, questions and repeated reads. Quiet ticks release held processes and restore page service.
 - This tests attempted copies, snapshots, reported reads, charges and attention text. It cannot establish what
@@ -74,7 +76,7 @@ then skips the standing item. This hides the notice while the source waits. The 
   scoping and draft acceptance, brief revision rules, stale-file reminders, handoff or session continuity.
   They do not establish unbounded fairness. A tick waiting on a real network service is outside this model.
 
-## Run record
+## Original run record (before the review changes)
 
 The scored run covered 280 distinct seeds, 19,460 planned steps and 21,154 steps including quiet ticks.
 It counts the completed replay once for each of three false alarms. Seed 23 passed in 112 steps.
@@ -105,3 +107,12 @@ print(machine.play(plan.draw(seed, 65 if small else 100), world))
 The quick draw remains three seeds of 25 steps each. One comparison during the sweep took 54 seconds on
 `06df5650` and 65 seconds on `77972767` (43 and 51 CPU seconds). The plans now do different work and the machine
 was busy. This is a timing sample, not a stable benchmark.
+
+## Review replay
+
+All 15 seeds passed the ordinary checks in 925 planned steps and 1,034 ticks including settling.
+
+- Seeds 0, 1 and 2 ran 25 steps each. The same 93 ticks took 40.3 seconds on `60863c71` and 41.8 seconds after
+  the review changes in one sequential comparison.
+- Seeds 6 and 23 ran 100 steps each with default settings.
+- Seeds 38, 68, 114, 158, 163, 164, 225, 231, 275 and 277 ran 65 steps each with two slots and up to three tickets.

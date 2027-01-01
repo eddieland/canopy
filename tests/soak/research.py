@@ -201,9 +201,9 @@ class Research:
 
 
 def task_reply(world: World) -> dict[str, str]:
-    """Ask to return in fifteen minutes on the first leg and finish on the next."""
+    """Wait fifteen minutes between legs and finish on the last authorized return."""
     result: dict[str, object] = {"status": "done", "summary": "Compared."}
-    if not world.task_returning:
+    if not world.task_final_leg:
         result = {
             "status": "waiting",
             "summary": "Build running",

@@ -203,7 +203,7 @@ class World:
     runner: InlineRunner = field(default_factory=InlineRunner)
     clock: Clock = field(default_factory=Clock)
     research: Research = field(default_factory=Research)
-    task_returning: bool = False
+    task_final_leg: bool = False
     tickets: list[Ticket] = field(default_factory=list)
     #: How many steps it has played.
     steps: int = 0
@@ -454,8 +454,10 @@ class World:
                 told.append(f"{what} {self._round(proc, int(args[1]))}")
                 continue
             if args[0] == "_task":
-                self.task_returning = (
-                    records.select(records.TaskCheckIn).where("child_id = ?", int(args[1])).exists(self.conn)
+                self.task_final_leg = (
+                    records.select(records.TaskCheckIn)
+                    .where("child_id = ? AND number = max_returns", int(args[1]))
+                    .exists(self.conn)
                 )
                 told.append(f"{what} exits {self.runner.execute(proc)}")
                 continue

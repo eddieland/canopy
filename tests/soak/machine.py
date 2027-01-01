@@ -11,8 +11,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final
 
-from canopy.core import records
-from canopy.core.vocab import CheckInStatus
+from canopy.core import explorations, records
+from canopy.core.vocab import CheckInStatus, ExplorationStatus
 from tests.soak import invariants
 from tests.soak.events import Event, Step
 from tests.soak.invariants import Violation
@@ -114,12 +114,28 @@ def _steps(world: World, plan: Sequence[Step], *, settle: bool) -> Iterator[tupl
             .where("status IN (?,?)", CheckInStatus.ALLOWED, CheckInStatus.PENDING)
             .all(world.conn)
         )
-        extra = sum(2 if c.status is CheckInStatus.ALLOWED else 1 for c in live)
+        extra = sum(c.max_returns - c.number + 1 + int(c.status is CheckInStatus.ALLOWED) for c in live)
+        # One chore slot can go to earlier questions on every tick. Bound the extra turns by the
+        # unspent round budgets at the start of quiet time, even if nothing ever starts.
+        rounds = _remaining_rounds(world)
         for step in SETTLING[:-1]:
             yield step, "always"
         for _ in range(extra):
             yield SETTLING[-1], "always"
+        for _ in range(rounds):
+            if not any(invariants.exploration_makes_progress(world)):
+                break
+            yield SETTLING[-1], "always"
         yield SETTLING[-1], "settled"
+
+
+def _remaining_rounds(world: World) -> int:
+    waiting = {key for key, _ in world.research.pending}
+    return sum(
+        max(0, e.max_rounds - len(explorations.rounds_of(world.conn, e.id)))
+        for e in explorations.every(world.conn)
+        if e.status is ExplorationStatus.OPEN and e.id not in waiting
+    )
 
 
 def _step(world: World, step: Step, when: invariants.When, findings: Collection[int]) -> list[Violation]:

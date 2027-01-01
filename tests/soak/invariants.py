@@ -634,22 +634,20 @@ def operator_controls_rounds(world: World) -> Iterator[str]:
 
 @invariant("DESIGN §47 A round, Speaking up: due work proceeds or tells the operator what waits", when="settled")
 def exploration_makes_progress(world: World) -> Iterator[str]:
-    notices = {
-        i.ticket_key: i
-        for i in exploration_items.items(world.conn)
-        if i.reason in {"exploration_sources", "exploration_stuck", "exploration_ended"}
-    }
+    notices = {(i.ticket_key, i.reason): i.detail.strip() for i in exploration_items.items(world.conn)}
     for e in explorations.every(world.conn):
         ref = f"exploration:{e.id}"
         if e.status is ExplorationStatus.STOPPED:
             continue
         count = sum(key == e.id for key, _ in world.research.pending)
-        if count or e.status is not ExplorationStatus.OPEN:
-            if (
-                ref not in notices
-                or not notices[ref].detail.strip()
-                or (count and f"{count} source decision" not in notices[ref].detail)
-            ):
+        if count:
+            detail = notices.get((ref, exploration_items.DECISIONS), "")
+            if f"{count} source decision" not in detail:
+                yield f"{ref} is silent about its pending sources"
+            continue
+        if e.status is not ExplorationStatus.OPEN:
+            reason = exploration_items.STUCK if e.status is ExplorationStatus.STUCK else exploration_items.ENDED
+            if not notices.get((ref, reason)):
                 yield f"{ref} is silent about its hold"
             continue
         if not world.capacity.max_explorations or not world.capacity.max_chores:
@@ -712,7 +710,12 @@ def advice_survives_a_running_round(world: World) -> Iterator[str]:
         if e.status not in {ExplorationStatus.STUCK, ExplorationStatus.DONE}:
             continue
         last = explorations.latest_round(world.conn, e.id)
-        if not last or last.outcome not in {RoundOutcome.STUCK, RoundOutcome.DONE}:
+        # A reply after a closed round may reopen work that then finds no readable source.
+        if (
+            not last
+            or last.id not in world.research.in_flight
+            or last.outcome not in {RoundOutcome.STUCK, RoundOutcome.DONE}
+        ):
             continue
         if any(m.id > (last.message_id or 0) for m in explorations.pending_advice(world.conn, e.id)):
             yield f"round {last.id} left newer advice pending and exploration:{e.id} {e.status}"
