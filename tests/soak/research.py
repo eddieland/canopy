@@ -39,6 +39,9 @@ class Research:
     stopped: dict[int, int] = field(default_factory=dict)
     #: Sequence numbers at the last new input, independent of the host clock.
     inputs: dict[int, int] = field(default_factory=dict)
+    #: Only a round still running at the edit can conclude on stale wording. A later preparation can
+    #: independently find no readable file and leave the same last round in the journal.
+    in_flight: set[int] = field(default_factory=set)
     before: int = 0
     quiet: dict[int, int] = field(default_factory=dict)
     active_round: int = 0
@@ -46,6 +49,7 @@ class Research:
     def snapshot(self, world: World, *, quiet: bool = False) -> None:
         """Remember which rounds already started before a tick or the quiet suffix."""
         rounds = records.select(records.ExplorationRound).all(world.conn)
+        self.in_flight = {r.id for r in rounds if r.outcome is None}
         self.before = max((r.id for r in rounds), default=0)
         if quiet:
             self.quiet = {r.exploration_id: r.n for r in sorted(rounds, key=lambda r: r.n)}

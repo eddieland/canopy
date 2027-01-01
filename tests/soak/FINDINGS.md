@@ -73,3 +73,35 @@ then skips the standing item. This hides the notice while the source waits. The 
 - These plans do not exhaust the 1,000-fetch limit, file and message size limits, every schedule ordering,
   scoping and draft acceptance, brief revision rules, stale-file reminders, handoff or session continuity.
   They do not establish unbounded fairness. A tick waiting on a real network service is outside this model.
+
+## Run record
+
+The scored run covered 280 distinct seeds, 19,460 planned steps and 21,154 steps including quiet ticks.
+It counts the completed replay once for each of three false alarms. Seed 23 passed in 112 steps.
+Seeds 275 and 277 initially stopped at steps 52 and 41. Both edits came after a question had already ended
+the last round. The next preparation reported a missing file. The check now distinguishes that new hold from
+a result delivered after the edit. Each passed on replay in 71 steps.
+Pilot runs, timing comparisons, shrinking and targeted failures above are separate.
+
+- Seeds 0–35 used 100 steps with the default three slots and twelve-ticket ceiling.
+- Seeds 36–279 used 65 steps with two slots and a three-ticket ceiling to fit more seeds in the hour.
+- 198 original runs logged a round, 232 ran a task and 163 ran both.
+- The first batches ran during development. Seeds 32–34 and 248–279 used `77972767`, including the extra
+  invocation count and the settling allowance. The local findings are targeted checks outside the random draw.
+  After replay no random failure remained unexplained.
+
+Replay a seed from the repository root with the final checks. A replay can have extra settling ticks.
+
+```python
+from tests.soak import machine, plan
+from tests.soak.world import Settings
+
+seed = 23
+small = seed >= 36
+world = Settings(slots=2, max_tickets=3) if small else Settings()
+print(machine.play(plan.draw(seed, 65 if small else 100), world))
+```
+
+The quick draw remains three seeds of 25 steps each. One comparison during the sweep took 54 seconds on
+`06df5650` and 65 seconds on `77972767` (43 and 51 CPU seconds). The plans now do different work and the machine
+was busy. This is a timing sample, not a stable benchmark.

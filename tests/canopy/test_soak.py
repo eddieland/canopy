@@ -788,3 +788,24 @@ def test_an_old_question_cannot_end_the_new_work(settings: Settings) -> None:
         assert old.outcome is RoundOutcome.STUCK
         world.play(Step())
         assert len(explorations.rounds_of(world.conn, 1)) == 2
+
+
+def test_an_edit_after_a_question_can_still_find_no_file(settings: Settings) -> None:
+    """Seeds 275 and 277. The new work can have a hold of its own without another round row."""
+    steps = [Step((OPEN, YES, ASKS)), Step((Event("source", ("remove",)), Event("steers", ("edit",))))]
+    with played(steps, settings) as world:
+        [question] = explorations.every(world.conn)
+        assert question.status is ExplorationStatus.STUCK
+        assert not invariants.check(world)
+
+
+def test_an_old_result_that_stops_edited_work_is_seen(settings: Settings) -> None:
+    steps = [
+        Step((OPEN, YES, Event("round_does", ("slow_ask",)))),
+        Step((Event("steers", ("edit",)), Event("finishes"))),
+    ]
+    with (
+        mock.patch.object(explorations, "new_input", autospec=True, return_value=False),
+        played(steps, settings) as world,
+    ):
+        assert "operator_controls_rounds" in {v.invariant for v in invariants.check(world)}

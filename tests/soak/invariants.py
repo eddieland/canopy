@@ -624,6 +624,7 @@ def operator_controls_rounds(world: World) -> Iterator[str]:
             yield f"exploration:{e.id} continued after stop"
         if (
             last
+            and last.id in world.research.in_flight
             and (e.id, n) in world.research.edited
             and last.outcome in {RoundOutcome.STUCK, RoundOutcome.DONE}
             and e.status in {ExplorationStatus.DONE, ExplorationStatus.STUCK}
