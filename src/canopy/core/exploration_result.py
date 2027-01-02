@@ -303,23 +303,13 @@ class Duties:
     #: Whether to leave the brief smaller than it is.
     prune: bool
 
-    def to_json(
-        self,
-        *,
-        scoping: bool = False,
-        queued_through: int | None = None,
-        late_through: int | None = None,
-    ) -> str:
+    def to_json(self, *, scoping: bool = False) -> str:
         """Write them as the journal keeps a round's duties.
 
         Returns:
-            One line of JSON with the duties and, for a backlog, the last queued and concurrent message ids.
+            One line of JSON: `answer`, `refute`, and `prune`.
         """
         fields: dict[str, object] = {"answer": list(self.answer), "refute": self.refute, "prune": self.prune}
-        if queued_through is not None:
-            fields["queued_through"] = queued_through
-        if late_through is not None:
-            fields["late_through"] = late_through
         if scoping:
             fields["scoping"] = True
         return json.dumps(fields)

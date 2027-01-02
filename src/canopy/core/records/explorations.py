@@ -131,13 +131,12 @@ class ExplorationRound(Row):
     run_id: int
     #: The tick that started it.
     tick_id: int | None
-    #: The newest advice given to this or an earlier round, or None before any was given.
+    #: The newest of the operator's advice when it started; None when there was none.
     message_id: int | None
     #: The snapshot of its sources, a JSON array of `{"name", "digest", "files", "bytes", "left_out", "problem",
     #: "hashes", "given", "too_large", "dates", "skipped"}`: what canopy copied and the text given to the round.
     sources_json: str
     #: What it had to do beside its own next step, `{"answer": [message ids], "refute": key or null, "prune": bool}`.
-    #: On overflow, `queued_through` bounds advice at launch and `late_through` tracks replies sent during a round.
     duties_json: str
     #: How it ended; None while it runs.
     outcome: RoundOutcome | None
