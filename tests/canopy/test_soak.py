@@ -572,11 +572,18 @@ def test_advice_during_a_round_makes_another_due(settings: Settings) -> None:
     assert held.ok, str(held)
 
 
+@pytest.mark.parametrize("ending", ["asks", "done"])
+def test_a_proposal_keeps_the_standing_notice(settings: Settings, ending: str) -> None:
+    steps = [Step((OPEN, YES, Event("round_does", (ending,))), 1), Step((ADD,), 1)]
+    with played(steps, settings) as world:
+        assert not invariants.check(world, "settled")
+        notice = "exploration_stuck" if ending == "asks" else "exploration_ended"
+        assert {item.reason for item in exploration_items.items(world.conn)} == {"exploration_sources", notice}
+
+
 #: Negative numbers refer to local findings in tests/soak/FINDINGS.md. On a fix, enable the check for all
 #: plans and move the example out of the strict expected failures.
 FINDINGS: Final[list[ParameterSet]] = [
-    pytest.param(-1, [Step((OPEN, YES, ASKS), 1), Step((ADD,), 1)], id="stuck notice"),
-    pytest.param(-1, [Step((OPEN, YES, Event("round_does", ("done",))), 1), Step((ADD,), 1)], id="end notice"),
     pytest.param(
         -2,
         [Step((OPEN, Event("jumps", (-90,)), YES, DIES), 31), Step((DIES,), 31), Step((DIES,), 1), Step(minutes=1)],
@@ -744,7 +751,7 @@ def test_source_and_stuck_notices_can_coexist_in_either_order(settings: Settings
         [pending] = [i for i in exploration_items.items(world.conn) if i.reason == exploration_items.DECISIONS]
         for notices in ([pending, stuck], [stuck, pending]):
             with mock.patch.object(exploration_items, "items", autospec=True, return_value=notices):
-                assert not invariants.check(world, "settled", findings={-1})
+                assert not invariants.check(world, "settled")
         with mock.patch.object(exploration_items, "items", autospec=True, return_value=[stuck]):
             assert list(invariants.exploration_makes_progress(world))
 
@@ -787,9 +794,9 @@ def test_a_task_returns_as_an_edited_round_is_due(settings: Settings) -> None:
 
 def test_a_missing_notice_is_seen(settings: Settings) -> None:
     with played([Step((OPEN, YES, ASKS))], settings) as world:
-        assert not invariants.check(world, findings={-1})
+        assert not invariants.check(world)
         with mock.patch.object(exploration_items, "items", autospec=True, return_value=[]):
-            assert [v.invariant for v in invariants.check(world, findings={-1})] == ["a_proposal_hides_no_notice"]
+            assert [v.invariant for v in invariants.check(world)] == ["a_proposal_hides_no_notice"]
 
 
 def test_three_dead_rounds_held_open_are_seen(settings: Settings) -> None:

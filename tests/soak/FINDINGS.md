@@ -23,6 +23,15 @@ Likely cause in `src/canopy/core/exploration_rounds.py`, `_flat`. The query disc
 earlier than `status_at`. All three started after opening in journal order but before opening by the clock.
 The independent round and dollar limits still apply.
 
+**Still open.** A clock setback is rare and costs one extra round in this replay. Counting by journal order
+without a column recording when work reopened allowed more paid rounds in ordinary use. Keep the strict
+expected failure until a replacement also passes these two checks from review (TRUST_MODEL T3).
+
+- Queue four replies before round one. Fail each round and answer one waiting reply at a time. On main the
+  third failure stops work. Treating a change in the pending messages as fresh advice delayed the stop to round six.
+- Change an approved page daily before each round. On main three consecutive failures still stop work.
+  Resetting the count on each page change let failures use the entire budget.
+
 ## High — advice can wait indefinitely behind an old result (−3)
 
 DESIGN §47, Advice and edits, makes the next round due on advice within budget.
@@ -52,8 +61,17 @@ DESIGN §47, Speaking up, keeps a stuck item until the operator acts on it and a
 4. Only `exploration_sources` remains. The exploration is still stuck.
 5. Substitute a successful conclusion in step one and the unread `exploration_ended` item disappears the same way.
 
-Likely cause in `src/canopy/core/exploration_items.py`, `items`. A waiting proposal adds the decision count and
-then skips the standing item. This hides the notice while the source waits. The underlying rows remain intact.
+**Fixed.** The decision count and the standing notice now appear together. Both endings have replays.
+Seed 1 at 50 steps showed that the progress check itself kept just one notice per exploration. It now looks
+up the reason as well, so it checks the source count even when the standing notice comes last.
+Seeds 0–49 passed at 15 steps each plus the quiet ticks. The longer replay of seed 1 passed too.
+
+## Open — an old browser window can clear a newer ending
+
+Open the brief in a browser, then let the budget run out without a new brief version. Mark the old page read.
+On main the browser sends the brief version and the server checks only that version before marking the
+exploration read. The unread ending disappears even though the operator never saw it. A read needs to identify
+the ending as well as the version it covers.
 
 ## How to interpret the checks
 

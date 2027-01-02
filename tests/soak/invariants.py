@@ -674,7 +674,7 @@ def round_cadence(world: World) -> Iterator[str]:
 
 
 # Local findings use negative numbers. No GitHub issues were opened for this investigation.
-@invariant("DESIGN §47 Speaking up: a stuck or unread ended notice persists until cleared", finding=-1)
+@invariant("DESIGN §47 Speaking up: a stuck or unread ended notice persists until cleared")
 def a_proposal_hides_no_notice(world: World) -> Iterator[str]:
     visible = {(i.ticket_key, i.reason) for i in exploration_items.items(world.conn)}
     for e in explorations.every(world.conn):
