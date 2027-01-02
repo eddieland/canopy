@@ -42,9 +42,14 @@ DESIGN §47, Advice and edits, makes the next round due on advice within budget.
 4. The old result leaves the exploration stuck with the advice still pending.
 5. Even another tick past the cadence starts nothing. The operator has to intervene again.
 
-Likely cause in `src/canopy/core/exploration_rounds.py`, `_stand`. Its check of `new_input` in
-`src/canopy/core/explorations.py` covers edits, approval and page changes but omits newer advice.
-`_due_at` checks advice only after `_waiting` has excluded stuck work. The matching edit replay stays open.
+**Fixed.** A round can answer only the advice it started with. Newer advice makes another round due
+even if the old round asks a question, concludes or brings the run of empty rounds to three. A stop stands
+and a spent budget holds the advice until raised. The replay covers the question and the round tests cover
+all three endings and both holds.
+A round answers at most 20 replies. If more than 20 arrive during one round, those past the 20th still wait
+behind a question of the next round until the operator writes again. Carrying them over took a second set of
+marks in the journal, too much for a case that nobody has met.
+Seeds 0–49 passed at 15 steps each plus the quiet ticks.
 
 ## Medium — a pending source hides a question or conclusion (−1)
 

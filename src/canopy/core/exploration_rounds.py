@@ -412,12 +412,16 @@ def _due_at(conn: sqlite3.Connection, exploration: records.Exploration) -> datet
     Due at once if no round has started or the operator has advised or edited since the last start.
     """
     last = explorations.latest_round(conn, exploration.id)
-    if last is None or explorations.new_input(conn, exploration.id, last.n):
-        return None
-    seen = last.message_id or 0
-    if any(m.id > seen for m in explorations.pending_advice(conn, exploration.id)):
+    if last is None or _new_input(conn, last):
         return None
     return db.parse_time(last.started_at) + timedelta(minutes=exploration.every_minutes)
+
+
+def _new_input(conn: sqlite3.Connection, found: records.ExplorationRound) -> bool:
+    """Return whether the next round has work this one started too early to see."""
+    return explorations.new_input(conn, found.exploration_id, found.n) or any(
+        m.id > (found.message_id or 0) for m in explorations.pending_advice(conn, found.exploration_id)
+    )
 
 
 def _keep(
@@ -512,8 +516,9 @@ def _stand(conn: sqlite3.Connection, found: records.ExplorationRound, outcome: R
     # The operator's stop stays, and so does a standing the operator's budget gave it while the round ran.
     if exploration is None or exploration.status is not ExplorationStatus.OPEN:
         return
+    fresh = _new_input(conn, found)
     scope = explorations.pending_scope(conn, exploration_id)
-    if scope and not scope.round_id and not explorations.new_input(conn, exploration_id, found.n):
+    if scope and not scope.round_id and not fresh:
         over = exploration_budget.over_budget(exploration, exploration_budget.spent(conn, exploration_id))
         set_to = ExplorationStatus.SPENT if over else ExplorationStatus.STUCK
         explorations.set_status(
@@ -523,8 +528,8 @@ def _stand(conn: sqlite3.Connection, found: records.ExplorationRound, outcome: R
             over or "no usable draft, advise or edit to retry scoping",
         )
         return
-    # A round on the old wording keeps its result and costs a round, but cannot end work on the new question.
-    if not explorations.new_input(conn, exploration_id, found.n):
+    # Keep the result and charge the round, but leave newer instructions for the next round.
+    if not fresh:
         if outcome is RoundOutcome.DONE:
             explorations.set_status(
                 conn,
